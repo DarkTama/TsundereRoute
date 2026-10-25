@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +34,7 @@ type InterfaceStats struct {
 	Name                 string     `json:"name"`
 	ConfiguredName       string     `json:"configured_name"`
 	IP                   string     `json:"ip"`
+	GatewayIP            string     `json:"gateway_ip"`
 	State                ProbeState `json:"state"`
 	Metric               int        `json:"metric"`
 	ConsecutiveFailures  int        `json:"consecutive_failures"`
@@ -46,19 +46,22 @@ type InterfaceStats struct {
 	PacketLoss           float64    `json:"packet_loss"` // 0.0 to 100.0%
 	LastCheck            time.Time  `json:"last_check"`
 	LastError            string     `json:"last_error"`
+	ProbeMode            string     `json:"probe_mode"`  // "direct" | "vpn_fallback"
+	VPNDetected          string     `json:"vpn_detected"` // Name of active tunnel adapter (e.g. "CloudflareWARP")
 	History              []Sample   `json:"history"`
 }
 
 // Prober monitors health of primary and secondary interfaces
 type Prober struct {
-	mu           sync.RWMutex
-	cfg          *config.Config
-	metricMgr    *routing.MetricManager
-	stats        map[string]*InterfaceStats
-	maxHistory   int
-	stopCh       chan struct{}
-	running      bool
-	onCycleDone  func(stats map[string]*InterfaceStats)
+	mu          sync.RWMutex
+	cfg         *config.Config
+	metricMgr   *routing.MetricManager
+	ops         ProbeOps
+	stats       map[string]*InterfaceStats
+	maxHistory  int
+	stopCh      chan struct{}
+	running     bool
+	onCycleDone func(stats map[string]*InterfaceStats)
 }
 
 // NewProber initializes a Prober
@@ -66,6 +69,7 @@ func NewProber(cfg *config.Config, metricMgr *routing.MetricManager) *Prober {
 	p := &Prober{
 		cfg:        cfg,
 		metricMgr:  metricMgr,
+		ops:        &DefaultProbeOps{},
 		stats:      make(map[string]*InterfaceStats),
 		maxHistory: 30, // 30 samples window
 		stopCh:     make(chan struct{}),
@@ -77,10 +81,18 @@ func NewProber(cfg *config.Config, metricMgr *routing.MetricManager) *Prober {
 	return p
 }
 
+// SetProbeOps overrides the ProbeOps implementation (for testing)
+func (p *Prober) SetProbeOps(ops ProbeOps) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ops = ops
+}
+
 func (p *Prober) initAdapter(name string) {
 	p.stats[name] = &InterfaceStats{
 		ConfiguredName: name,
 		State:          StateUnknown,
+		ProbeMode:      "direct",
 		History:        make([]Sample, 0, p.maxHistory),
 	}
 }
@@ -119,10 +131,10 @@ func (p *Prober) Stop() {
 }
 
 func (p *Prober) loop() {
-	// Initial immediate check
 	p.probeAll()
 
-	interval := time.Duration(p.cfg.ProbeIntervalMs) * time.Millisecond
+	cfg := p.cfg.Clone()
+	interval := time.Duration(cfg.ProbeIntervalMs) * time.Millisecond
 	if interval < 500*time.Millisecond {
 		interval = 2000 * time.Millisecond
 	}
@@ -135,6 +147,13 @@ func (p *Prober) loop() {
 		case <-p.stopCh:
 			return
 		case <-ticker.C:
+			// Check updated interval safely
+			curCfg := p.cfg.Clone()
+			newInterval := time.Duration(curCfg.ProbeIntervalMs) * time.Millisecond
+			if newInterval >= 500*time.Millisecond && newInterval != interval {
+				interval = newInterval
+				ticker.Reset(interval)
+			}
 			p.probeAll()
 		}
 	}
@@ -148,7 +167,6 @@ func (p *Prober) ProbeAll() {
 func (p *Prober) probeAll() {
 	cfg := p.cfg.Clone()
 
-	// Probe primary and secondary concurrently
 	var wg sync.WaitGroup
 	adapters := []string{cfg.PrimaryAdapter, cfg.SecondaryAdapter}
 
@@ -162,7 +180,6 @@ func (p *Prober) probeAll() {
 
 	wg.Wait()
 
-	// Notify callback if registered
 	p.mu.RLock()
 	cb := p.onCycleDone
 	snapshot := p.cloneStatsUnlocked()
@@ -174,95 +191,143 @@ func (p *Prober) probeAll() {
 }
 
 func (p *Prober) probeAdapter(configuredName string, cfg *config.Config) {
-	// 1. Resolve real adapter name on Windows
-	realName, _ := routing.ResolveAdapterName(configuredName)
-
-	// 2. Query metric
-	currentMetric := 0
-	if p.metricMgr != nil {
-		if m, err := p.metricMgr.GetInterfaceMetric(realName); err == nil {
-			currentMetric = m
-		}
-	}
-
-	// 3. Find interface and assigned IPv4
-	ip, err := findInterfaceIPv4(realName)
-	if err != nil {
-		// Try with original configuredName as fallback
-		ip, err = findInterfaceIPv4(configuredName)
-	}
+	p.mu.RLock()
+	ops := p.ops
+	p.mu.RUnlock()
 
 	now := time.Now()
+	timeout := time.Duration(cfg.ProbeTimeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 1500 * time.Millisecond
+	}
+
+	// Layered Health Check:
+	// a. Link: adapter oper-status Up + has IPv4 + has default gateway
+	detail, err := ops.GetAdapterDetail(configuredName)
 
 	p.mu.Lock()
 	stat, exists := p.stats[configuredName]
 	if !exists {
 		stat = &InterfaceStats{
 			ConfiguredName: configuredName,
+			ProbeMode:      "direct",
 			History:        make([]Sample, 0, p.maxHistory),
 		}
 		p.stats[configuredName] = stat
 	}
-	stat.Name = realName
-	stat.Metric = currentMetric
 	stat.LastCheck = now
 
-	if err != nil || ip == nil {
-		// Disconnected or no IP
-		stat.IP = ""
+	// If adapter not found or not connected or no IPv4 or no gateway
+	if err != nil || detail == nil || detail.OperStatus != 1 || detail.IPv4 == nil || detail.GatewayIPv4 == nil {
 		stat.State = StateDisconnected
-		stat.LastError = "No active IPv4 address or cable unplugged"
+		if detail != nil {
+			stat.Name = detail.Name
+			stat.Metric = detail.Metric
+			if detail.IPv4 != nil {
+				stat.IP = detail.IPv4.String()
+			} else {
+				stat.IP = ""
+			}
+			if detail.GatewayIPv4 != nil {
+				stat.GatewayIP = detail.GatewayIPv4.String()
+			} else {
+				stat.GatewayIP = ""
+			}
+		} else {
+			stat.IP = ""
+			stat.GatewayIP = ""
+		}
+		stat.LastError = "No active IPv4 address, cable unplugged, or no default gateway"
+		stat.ProbeMode = "direct"
+		stat.VPNDetected = ""
 		stat.ConsecutiveSuccesses = 0
 		stat.ConsecutiveFailures++
-
-		// Record failed sample
-		stat.recordSample(Sample{
-			Timestamp: now,
-			LatencyMs: 0,
-			Success:   false,
-		}, p.maxHistory)
-
+		stat.recordSample(Sample{Timestamp: now, LatencyMs: 0, Success: false}, p.maxHistory)
 		stat.recomputeMetrics(cfg)
 		p.mu.Unlock()
 		return
 	}
 
-	stat.IP = ip.String()
+	stat.Name = detail.Name
+	stat.IP = detail.IPv4.String()
+	stat.GatewayIP = detail.GatewayIPv4.String()
+	stat.Metric = detail.Metric
 	p.mu.Unlock()
 
-	// 4. Dial probe targets
-	timeout := time.Duration(cfg.ProbeTimeoutMs) * time.Millisecond
-	if timeout <= 0 {
-		timeout = 1500 * time.Millisecond
+	// b. Gateway: ICMP echo to default gateway, sourced from adapter IP
+	gwLatency, gwErr := ops.PingGateway(detail.IPv4, detail.GatewayIPv4, timeout)
+	if gwErr != nil {
+		p.mu.Lock()
+		stat.State = StateDown
+		stat.LastError = fmt.Sprintf("Default gateway (%s) unreachable: %v", detail.GatewayIPv4, gwErr)
+		stat.ProbeMode = "direct"
+		stat.VPNDetected = ""
+		stat.ConsecutiveSuccesses = 0
+		stat.ConsecutiveFailures++
+		stat.recordSample(Sample{Timestamp: now, LatencyMs: 0, Success: false}, p.maxHistory)
+		stat.recomputeMetrics(cfg)
+		stat.State = StateDown // Force StateDown on gateway unreachable
+		p.mu.Unlock()
+		return
 	}
 
-	latency, probeErr := probeTargets(ip, cfg.ProbeTargets, timeout)
+	// c. Internet: bound TCP probe
+	latency, probeErr := p.probeTargets(detail.IPv4, cfg.ProbeTargets, timeout)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if probeErr != nil {
-		stat.LastError = probeErr.Error()
-		stat.ConsecutiveFailures++
-		stat.ConsecutiveSuccesses = 0
-		stat.recordSample(Sample{
-			Timestamp: now,
-			LatencyMs: 0,
-			Success:   false,
-		}, p.maxHistory)
-	} else {
+	if probeErr == nil {
+		// Normal internet healthy
+		stat.State = StateHealthy
+		stat.ProbeMode = "direct"
+		stat.VPNDetected = ""
 		stat.LastError = ""
 		stat.LatencyMs = latency
 		stat.ConsecutiveSuccesses++
 		stat.ConsecutiveFailures = 0
-		stat.recordSample(Sample{
-			Timestamp: now,
-			LatencyMs: latency,
-			Success:   true,
-		}, p.maxHistory)
-	}
+		stat.recordSample(Sample{Timestamp: now, LatencyMs: latency, Success: true}, p.maxHistory)
+		stat.recomputeMetrics(cfg)
 
-	stat.recomputeMetrics(cfg)
+	} else if IsWSAEACCES(probeErr) {
+		// Probe blocked by VPN tunnel (e.g. Cloudflare WARP WFP filter)
+		vpnName := ops.DetectVPN()
+		if vpnName == "" {
+			vpnName = "CloudflareWARP"
+		}
+
+		ncsiOK, _ := ops.CheckNCSI(detail.IfIndex)
+		if ncsiOK {
+			// Gateway ok + tunnel-blocked + NCSI Internet -> HEALTHY
+			stat.State = StateHealthy
+			stat.ProbeMode = "vpn_fallback"
+			stat.VPNDetected = vpnName
+			stat.LastError = fmt.Sprintf("Internet probe blocked by VPN tunnel (%s); using gateway + Windows NCSI", vpnName)
+			stat.LatencyMs = gwLatency
+			stat.ConsecutiveSuccesses++
+			stat.ConsecutiveFailures = 0
+			stat.recordSample(Sample{Timestamp: now, LatencyMs: gwLatency, Success: true}, p.maxHistory)
+			stat.recomputeMetrics(cfg)
+			stat.State = StateHealthy
+		} else {
+			stat.ProbeMode = "vpn_fallback"
+			stat.VPNDetected = vpnName
+			stat.LastError = fmt.Sprintf("Internet probe blocked by VPN tunnel (%s) and Windows NCSI reports no internet", vpnName)
+			stat.ConsecutiveSuccesses = 0
+			stat.ConsecutiveFailures++
+			stat.recordSample(Sample{Timestamp: now, LatencyMs: 0, Success: false}, p.maxHistory)
+			stat.recomputeMetrics(cfg)
+		}
+
+	} else {
+		// Normal internet failure (timeout, network unreachable, etc.)
+		stat.ProbeMode = "direct"
+		stat.LastError = probeErr.Error()
+		stat.ConsecutiveSuccesses = 0
+		stat.ConsecutiveFailures++
+		stat.recordSample(Sample{Timestamp: now, LatencyMs: 0, Success: false}, p.maxHistory)
+		stat.recomputeMetrics(cfg)
+	}
 }
 
 func (s *InterfaceStats) recordSample(sample Sample, maxHistory int) {
@@ -332,8 +397,7 @@ func (s *InterfaceStats) recomputeMetrics(cfg *config.Config) {
 	}
 }
 
-// probeTargets probes targets in parallel and returns the fastest round-trip latency
-func probeTargets(localIP net.IP, targets []string, timeout time.Duration) (float64, error) {
+func (p *Prober) probeTargets(localIP net.IP, targets []string, timeout time.Duration) (float64, error) {
 	if len(targets) == 0 {
 		return 0, fmt.Errorf("no probe targets defined")
 	}
@@ -347,29 +411,14 @@ func probeTargets(localIP net.IP, targets []string, timeout time.Duration) (floa
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
+	p.mu.RLock()
+	ops := p.ops
+	p.mu.RUnlock()
+
 	for _, target := range targets {
 		go func(dst string) {
-			addr := dst
-			if !strings.Contains(addr, ":") {
-				addr = net.JoinHostPort(addr, "53")
-			}
-
-			start := time.Now()
-			dialer := &net.Dialer{
-				LocalAddr: &net.TCPAddr{
-					IP: localIP,
-				},
-				Timeout: timeout,
-			}
-
-			conn, err := dialer.DialContext(ctx, "tcp", addr)
-			if err != nil {
-				resCh <- result{err: err}
-				return
-			}
-			_ = conn.Close()
-			latency := float64(time.Since(start).Microseconds()) / 1000.0 // in ms
-			resCh <- result{latency: latency}
+			lat, err := ops.DialTarget(ctx, localIP, dst, timeout)
+			resCh <- result{latency: lat, err: err}
 		}(target)
 	}
 
@@ -397,79 +446,6 @@ func probeTargets(localIP net.IP, targets []string, timeout time.Duration) (floa
 		return 0, lastErr
 	}
 	return 0, fmt.Errorf("all probe targets failed")
-}
-
-// findInterfaceIPv4 finds the active IPv4 address assigned to a network interface
-func findInterfaceIPv4(targetName string) (net.IP, error) {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil, err
-	}
-
-	targetLower := strings.ToLower(strings.TrimSpace(targetName))
-
-	// Find interface by exact or prefix/substring name
-	var matchedIface *net.Interface
-	for i := range ifaces {
-		if strings.ToLower(ifaces[i].Name) == targetLower {
-			matchedIface = &ifaces[i]
-			break
-		}
-	}
-
-	if matchedIface == nil {
-		for i := range ifaces {
-			if strings.HasPrefix(strings.ToLower(ifaces[i].Name), targetLower) {
-				matchedIface = &ifaces[i]
-				break
-			}
-		}
-	}
-
-	if matchedIface == nil {
-		for i := range ifaces {
-			if strings.Contains(strings.ToLower(ifaces[i].Name), targetLower) {
-				matchedIface = &ifaces[i]
-				break
-			}
-		}
-	}
-
-	if matchedIface == nil {
-		return nil, fmt.Errorf("interface %s not found in system", targetName)
-	}
-
-	// Verify interface is up
-	if matchedIface.Flags&net.FlagUp == 0 {
-		return nil, fmt.Errorf("interface %s is down", matchedIface.Name)
-	}
-
-	addrs, err := matchedIface.Addrs()
-	if err != nil {
-		return nil, err
-	}
-
-	for _, addr := range addrs {
-		var ip net.IP
-		switch v := addr.(type) {
-		case *net.IPNet:
-			ip = v.IP
-		case *net.IPAddr:
-			ip = v.IP
-		}
-
-		if ip == nil || ip.IsLoopback() {
-			continue
-		}
-
-		// We want IPv4
-		ipv4 := ip.To4()
-		if ipv4 != nil {
-			return ipv4, nil
-		}
-	}
-
-	return nil, fmt.Errorf("interface %s has no active IPv4 address", matchedIface.Name)
 }
 
 // GetStats returns stats for a specific adapter

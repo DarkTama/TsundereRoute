@@ -3,13 +3,18 @@ package routing
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"log"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // InterfaceInfo contains details about a network interface
@@ -21,24 +26,65 @@ type InterfaceInfo struct {
 	Name   string `json:"name"`
 }
 
+// SavedMetric records state needed to restore an adapter's metric
+type SavedMetric struct {
+	AdapterName        string `json:"adapter_name"`
+	IfIndex            uint32 `json:"if_index"`
+	OriginalMetric     int    `json:"original_metric"`
+	UseAutomaticMetric bool   `json:"use_automatic_metric"`
+}
+
+// MetricBackupFile represents the on-disk state file for crash recovery
+type MetricBackupFile struct {
+	Timestamp time.Time    `json:"timestamp"`
+	Primary   *SavedMetric `json:"primary,omitempty"`
+	Secondary *SavedMetric `json:"secondary,omitempty"`
+}
+
 // MetricManager manages Windows IPv4 interface metrics
 type MetricManager struct {
 	mu sync.Mutex
 
-	primaryName             string
-	secondaryName           string
-	originalPrimaryMetric   int
-	originalSecondaryMetric int
-	hasBackedUpPrimary      bool
-	hasBackedUpSecondary    bool
+	primaryName   string
+	secondaryName string
+
+	primarySaved   *SavedMetric
+	secondarySaved *SavedMetric
+
+	backupFilePath string
 }
 
 // NewMetricManager creates a new MetricManager
 func NewMetricManager(primaryName, secondaryName string) *MetricManager {
-	return &MetricManager{
-		primaryName:   primaryName,
-		secondaryName: secondaryName,
+	mgr := &MetricManager{
+		primaryName:    primaryName,
+		secondaryName:  secondaryName,
+		backupFilePath: getMetricBackupPath(),
 	}
+
+	// Attempt to recover from a previous crash/abrupt exit if stale backup exists
+	mgr.RestoreStaleBackup()
+
+	return mgr
+}
+
+func getMetricBackupPath() string {
+	if runtime.GOOS != "windows" {
+		return filepath.Join(os.TempDir(), "TsundereRoute", "metric-backup.json")
+	}
+
+	programData := os.Getenv("ProgramData")
+	if programData == "" {
+		programData = `C:\ProgramData`
+	}
+	return filepath.Join(programData, "TsundereRoute", "metric-backup.json")
+}
+
+// SetBackupFilePath overrides the backup file path (useful for testing)
+func (m *MetricManager) SetBackupFilePath(path string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.backupFilePath = path
 }
 
 // IsElevated checks whether the current process has Windows Administrator privileges
@@ -52,7 +98,7 @@ func IsElevated() bool {
 	return ret != 0
 }
 
-// GetAllInterfaces queries all IPv4 interfaces using netsh
+// GetAllInterfaces queries all IPv4 interfaces using native Win32 first, netsh fallback
 func GetAllInterfaces() ([]InterfaceInfo, error) {
 	if runtime.GOOS != "windows" {
 		return []InterfaceInfo{
@@ -61,6 +107,29 @@ func GetAllInterfaces() ([]InterfaceInfo, error) {
 		}, nil
 	}
 
+	adapters, err := GetAdaptersAddressesNative()
+	if err == nil && len(adapters) > 0 {
+		var results []InterfaceInfo
+		for _, a := range adapters {
+			state := "disconnected"
+			if a.OperStatus == 1 { // windows.IfOperStatusUp
+				state = "connected"
+			}
+			results = append(results, InterfaceInfo{
+				Index:  int(a.IfIndex),
+				Metric: a.Metric,
+				MTU:    1500,
+				State:  state,
+				Name:   a.Name,
+			})
+		}
+		return results, nil
+	}
+
+	return getAllInterfacesNetsh()
+}
+
+func getAllInterfacesNetsh() ([]InterfaceInfo, error) {
 	cmd := exec.Command("netsh", "interface", "ipv4", "show", "interfaces")
 	out, err := cmd.Output()
 	if err != nil {
@@ -70,7 +139,6 @@ func GetAllInterfaces() ([]InterfaceInfo, error) {
 	var results []InterfaceInfo
 	scanner := bufio.NewScanner(bytes.NewReader(out))
 
-	// Skip header lines until separator
 	seenSeparator := false
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -110,50 +178,21 @@ func GetAllInterfaces() ([]InterfaceInfo, error) {
 	return results, nil
 }
 
-// ResolveAdapterName resolves a configured adapter name (e.g. "Ethernet")
-// to the actual Windows interface name (e.g. "Ethernet" or "Ethernet 2").
-func ResolveAdapterName(configuredName string) (string, error) {
-	if runtime.GOOS != "windows" {
-		return configuredName, nil
-	}
-
-	ifaces, err := GetAllInterfaces()
-	if err != nil {
-		return configuredName, err
-	}
-
-	lowerTarget := strings.ToLower(strings.TrimSpace(configuredName))
-
-	// 1. Exact match (case insensitive)
-	for _, iface := range ifaces {
-		if strings.ToLower(iface.Name) == lowerTarget {
-			return iface.Name, nil
-		}
-	}
-
-	// 2. Prefix match (e.g. "Ethernet 2" starts with "Ethernet")
-	for _, iface := range ifaces {
-		if strings.HasPrefix(strings.ToLower(iface.Name), lowerTarget) {
-			return iface.Name, nil
-		}
-	}
-
-	// 3. Substring match
-	for _, iface := range ifaces {
-		if strings.Contains(strings.ToLower(iface.Name), lowerTarget) {
-			return iface.Name, nil
-		}
-	}
-
-	return configuredName, fmt.Errorf("interface matching %q not found", configuredName)
-}
-
 // GetInterfaceMetric queries the current metric of a specific interface
 func (m *MetricManager) GetInterfaceMetric(name string) (int, error) {
 	if runtime.GOOS != "windows" {
 		return 20, nil
 	}
 
+	detail, err := ResolveAdapterDetail(name)
+	if err == nil {
+		return detail.Metric, nil
+	}
+
+	return m.getInterfaceMetricNetsh(name)
+}
+
+func (m *MetricManager) getInterfaceMetricNetsh(name string) (int, error) {
 	realName, err := ResolveAdapterName(name)
 	if err != nil {
 		realName = name
@@ -180,10 +219,11 @@ func (m *MetricManager) GetInterfaceMetric(name string) (int, error) {
 		}
 	}
 
-	return 0, fmt.Errorf("metric not found in output for interface %s", realName)
+	return 0, fmt.Errorf("metric not found in netsh output for interface %s", realName)
 }
 
-// BackupOriginalMetrics records current metrics so they can be restored cleanly
+// BackupOriginalMetrics records current metrics and UseAutomaticMetric flag,
+// persisting them to a state file on disk in case of sudden exit.
 func (m *MetricManager) BackupOriginalMetrics(primaryName, secondaryName string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -191,29 +231,142 @@ func (m *MetricManager) BackupOriginalMetrics(primaryName, secondaryName string)
 	m.primaryName = primaryName
 	m.secondaryName = secondaryName
 
-	if pMet, err := m.GetInterfaceMetric(primaryName); err == nil {
-		m.originalPrimaryMetric = pMet
-		m.hasBackedUpPrimary = true
+	if pDetail, err := ResolveAdapterDetail(primaryName); err == nil {
+		m.primarySaved = &SavedMetric{
+			AdapterName:        pDetail.Name,
+			IfIndex:            pDetail.IfIndex,
+			OriginalMetric:     pDetail.Metric,
+			UseAutomaticMetric: pDetail.UseAutomaticMetric,
+		}
 	}
 
-	if sMet, err := m.GetInterfaceMetric(secondaryName); err == nil {
-		m.originalSecondaryMetric = sMet
-		m.hasBackedUpSecondary = true
+	if sDetail, err := ResolveAdapterDetail(secondaryName); err == nil {
+		m.secondarySaved = &SavedMetric{
+			AdapterName:        sDetail.Name,
+			IfIndex:            sDetail.IfIndex,
+			OriginalMetric:     sDetail.Metric,
+			UseAutomaticMetric: sDetail.UseAutomaticMetric,
+		}
 	}
+
+	m.persistBackupLocked()
 }
 
-// SetInterfaceMetric updates an interface IPv4 metric using netsh
+func (m *MetricManager) persistBackupLocked() {
+	if m.backupFilePath == "" {
+		return
+	}
+
+	if m.primarySaved == nil && m.secondarySaved == nil {
+		return
+	}
+
+	data, err := json.MarshalIndent(MetricBackupFile{
+		Timestamp: time.Now(),
+		Primary:   m.primarySaved,
+		Secondary: m.secondarySaved,
+	}, "", "  ")
+	if err != nil {
+		return
+	}
+
+	dir := filepath.Dir(m.backupFilePath)
+	_ = os.MkdirAll(dir, 0755)
+	_ = os.WriteFile(m.backupFilePath, data, 0600)
+}
+
+// RestoreStaleBackup checks for a leftover backup file from a crash and restores it
+func (m *MetricManager) RestoreStaleBackup() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.backupFilePath == "" {
+		return
+	}
+
+	data, err := os.ReadFile(m.backupFilePath)
+	if err != nil {
+		return // File does not exist or cannot be read
+	}
+
+	var bf MetricBackupFile
+	if err := json.Unmarshal(data, &bf); err != nil {
+		_ = os.Remove(m.backupFilePath)
+		return
+	}
+
+	log.Printf("[TsundereRoute] Found stale metric backup from %v. Restoring original metrics...", bf.Timestamp)
+
+	if bf.Primary != nil {
+		_ = m.restoreAdapterMetric(bf.Primary)
+	}
+	if bf.Secondary != nil {
+		_ = m.restoreAdapterMetric(bf.Secondary)
+	}
+
+	_ = os.Remove(m.backupFilePath)
+}
+
+func (m *MetricManager) restoreAdapterMetric(saved *SavedMetric) error {
+	if saved == nil {
+		return nil
+	}
+
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+
+	if saved.IfIndex > 0 {
+		err := setIpInterfaceMetricNative(saved.IfIndex, saved.OriginalMetric, saved.UseAutomaticMetric)
+		if err == nil {
+			return nil
+		}
+	}
+
+	// Fallback using adapter name
+	if detail, err := ResolveAdapterDetail(saved.AdapterName); err == nil {
+		errNative := setIpInterfaceMetricNative(detail.IfIndex, saved.OriginalMetric, saved.UseAutomaticMetric)
+		if errNative == nil {
+			return nil
+		}
+	}
+
+	// Fallback using netsh
+	if saved.UseAutomaticMetric {
+		cmd := exec.Command("netsh", "interface", "ipv4", "set", "interface",
+			fmt.Sprintf("interface=%s", saved.AdapterName),
+			"metric=default",
+			"store=active",
+		)
+		return cmd.Run()
+	}
+
+	return m.setInterfaceMetricNetsh(saved.AdapterName, saved.OriginalMetric)
+}
+
+// SetInterfaceMetric updates an interface IPv4 metric (disabling automatic metric)
 func (m *MetricManager) SetInterfaceMetric(name string, metric int) error {
 	if runtime.GOOS != "windows" {
 		return nil
 	}
 
+	detail, err := ResolveAdapterDetail(name)
+	if err == nil {
+		errNative := setIpInterfaceMetricNative(detail.IfIndex, metric, false)
+		if errNative == nil {
+			return nil
+		}
+	}
+
+	return m.setInterfaceMetricNetsh(name, metric)
+}
+
+func (m *MetricManager) setInterfaceMetricNetsh(name string, metric int) error {
 	realName, err := ResolveAdapterName(name)
 	if err != nil {
 		realName = name
 	}
 
-	// netsh interface ipv4 set interface "Ethernet" metric=10 store=active
 	cmd := exec.Command("netsh", "interface", "ipv4", "set", "interface",
 		fmt.Sprintf("interface=%s", realName),
 		fmt.Sprintf("metric=%d", metric),
@@ -250,17 +403,25 @@ func (m *MetricManager) ApplyPair(primaryName string, primaryMetric int, seconda
 	return nil
 }
 
-// Restore restores original saved metrics on shutdown
+// Restore restores original saved metrics and automatic metric flags on shutdown
 func (m *MetricManager) Restore() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if m.hasBackedUpPrimary && m.primaryName != "" {
-		_ = m.SetInterfaceMetric(m.primaryName, m.originalPrimaryMetric)
+	if m.primarySaved != nil {
+		if err := m.restoreAdapterMetric(m.primarySaved); err != nil {
+			log.Printf("[TsundereRoute] Error restoring primary metric: %v", err)
+		}
 	}
 
-	if m.hasBackedUpSecondary && m.secondaryName != "" {
-		_ = m.SetInterfaceMetric(m.secondaryName, m.originalSecondaryMetric)
+	if m.secondarySaved != nil {
+		if err := m.restoreAdapterMetric(m.secondarySaved); err != nil {
+			log.Printf("[TsundereRoute] Error restoring secondary metric: %v", err)
+		}
+	}
+
+	if m.backupFilePath != "" {
+		_ = os.Remove(m.backupFilePath)
 	}
 }
 
@@ -268,5 +429,15 @@ func (m *MetricManager) Restore() {
 func (m *MetricManager) GetOriginalMetrics() (primary int, hasPrimary bool, secondary int, hasSecondary bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.originalPrimaryMetric, m.hasBackedUpPrimary, m.originalSecondaryMetric, m.hasBackedUpSecondary
+
+	if m.primarySaved != nil {
+		primary = m.primarySaved.OriginalMetric
+		hasPrimary = true
+	}
+	if m.secondarySaved != nil {
+		secondary = m.secondarySaved.OriginalMetric
+		hasSecondary = true
+	}
+
+	return primary, hasPrimary, secondary, hasSecondary
 }
