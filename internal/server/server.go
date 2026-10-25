@@ -103,7 +103,27 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		origin := r.Header.Get("Origin")
+
+		// Allow requests with no Origin (direct browser navigation, same-origin, curl)
+		// or matching localhost / 127.0.0.1
+		isAllowed := origin == "" ||
+			origin == "http://127.0.0.1" || origin == "http://localhost" ||
+			strings.HasPrefix(origin, "http://127.0.0.1:") ||
+			strings.HasPrefix(origin, "http://localhost:")
+
+		// Block cross-origin mutating POST requests (CSRF protection)
+		if r.Method == http.MethodPost && !isAllowed {
+			http.Error(w, "Forbidden: Cross-origin POST not allowed", http.StatusForbidden)
+			return
+		}
+
+		if isAllowed && origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+		} else if origin == "" {
+			w.Header().Set("Access-Control-Allow-Origin", "http://127.0.0.1")
+		}
+
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 
@@ -305,7 +325,9 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 
 	// Send initial status immediately
 	initialData, _ := json.Marshal(s.engine.GetStatus())
-	fmt.Fprintf(w, "data: %s\n\n", initialData)
+	lastPayload := string(initialData)
+	lastSent := time.Now()
+	fmt.Fprintf(w, "data: %s\n\n", lastPayload)
 	flusher.Flush()
 
 	ticker := time.NewTicker(3 * time.Second)
@@ -316,18 +338,31 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-subCh:
-			data, err := json.Marshal(s.engine.GetStatus())
+			// Coalesce rapid notifications (max ~1 push/s)
+			elapsed := time.Since(lastSent)
+			if elapsed < 1*time.Second {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(1*time.Second - elapsed):
+				}
+			}
+
+			st := s.engine.GetStatus()
+			data, err := json.Marshal(st)
 			if err == nil {
-				fmt.Fprintf(w, "data: %s\n\n", data)
-				flusher.Flush()
+				payload := string(data)
+				if payload != lastPayload {
+					fmt.Fprintf(w, "data: %s\n\n", payload)
+					flusher.Flush()
+					lastPayload = payload
+					lastSent = time.Now()
+				}
 			}
 		case <-ticker.C:
-			// Periodic heartbeat & refresh
-			data, err := json.Marshal(s.engine.GetStatus())
-			if err == nil {
-				fmt.Fprintf(w, "data: %s\n\n", data)
-				flusher.Flush()
-			}
+			// Send heartbeat comment ping to keep connection alive without re-sending full status
+			fmt.Fprintf(w, ": ping\n\n")
+			flusher.Flush()
 		}
 	}
 }

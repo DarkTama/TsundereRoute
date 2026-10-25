@@ -684,6 +684,9 @@ select:focus, input:focus {
   background: var(--bg-input);
   border-left: 3px solid var(--border-subtle);
   font-size: 0.82rem;
+}
+
+.event-entry.anim-fade-in {
   animation: fadeIn 0.3s ease;
 }
 

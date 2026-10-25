@@ -59,6 +59,11 @@
   const elBtnOpenSettings = document.getElementById('btn-open-settings');
   const elBtnPoke = document.getElementById('btn-poke-tsundere');
 
+  // Cache to skip redundant section re-renders
+  let lastPrimaryHash = '';
+  let lastSecondaryHash = '';
+  let lastBadgesHash = '';
+
   // Fun random poke quotes
   const pokeQuotes = [
     "H-hey! Don't touch me like that, you pervert!",
@@ -74,7 +79,6 @@
     loadWifiProfiles();
     setupEventListeners();
 
-    // Start local clock ticker
     setInterval(updateUptimeDisplay, 1000);
   }
 
@@ -92,7 +96,6 @@
         };
 
         sseSource.onerror = function() {
-          // SSE dropped, close and fallback to polling
           if (sseSource) {
             sseSource.close();
             sseSource = null;
@@ -133,96 +136,126 @@
   function renderStatus(st) {
     if (!st) return;
 
-    // 1. Admin badge
-    if (st.is_admin) {
-      elAdminBadge.className = 'badge badge-admin admin-true';
-      elAdminText.textContent = 'Admin Elevated';
-      elAdminBadge.title = 'Running as Administrator: Route metric modifications enabled';
-    } else {
-      elAdminBadge.className = 'badge badge-admin admin-false';
-      elAdminText.textContent = 'Non-Admin (Read-Only)';
-      elAdminBadge.title = 'Requires Run as Administrator to switch interface metrics';
-    }
+    // 1. Badges & Quote (render only if changed)
+    const badgesHash = `${st.is_admin}|${st.active_link}|${st.mode}|${st.tsundere_quote}`;
+    if (badgesHash !== lastBadgesHash) {
+      lastBadgesHash = badgesHash;
 
-    // 2. Active Link badge
-    const activeLink = st.active_link;
-    if (activeLink === 'primary') {
-      elActiveLinkText.textContent = `Active Link: ${st.primary ? st.primary.configured_name : 'Primary'}`;
-      elActiveLinkBadge.className = 'badge badge-active-link';
-      elCardPrimary.classList.add('is-active-link');
-      elCardSecondary.classList.remove('is-active-link');
-      elPrimaryPriority.textContent = 'Active (High)';
-      elPrimaryPriority.style.color = 'var(--color-cyan)';
-      elSecondaryPriorityTag(false);
-    } else if (activeLink === 'secondary') {
-      elActiveLinkText.textContent = `Failover Active: ${st.secondary ? st.secondary.configured_name : 'Wi-Fi'}`;
-      elActiveLinkBadge.className = 'badge badge-active-link';
-      elCardPrimary.classList.remove('is-active-link');
-      elCardSecondary.classList.add('is-active-link');
-      elPrimaryPriority.textContent = 'Standby (Low)';
-      elPrimaryPriority.style.color = 'var(--text-muted)';
-      elSecondaryPriorityTag(true);
-    } else {
-      elActiveLinkText.textContent = 'No Active Link';
-      elActiveLinkBadge.className = 'badge';
-      elCardPrimary.classList.remove('is-active-link');
-      elCardSecondary.classList.remove('is-active-link');
-      elPrimaryPriority.textContent = 'Offline';
-      elPrimaryPriority.style.color = 'var(--color-crimson)';
-      elSecondaryPriorityTag(false);
-    }
+      // Admin badge
+      if (st.is_admin) {
+        elAdminBadge.className = 'badge badge-admin admin-true';
+        elAdminText.textContent = 'Admin Elevated';
+        elAdminBadge.title = 'Running as Administrator: Route metric modifications enabled';
+      } else {
+        elAdminBadge.className = 'badge badge-admin admin-false';
+        elAdminText.textContent = 'Non-Admin (Read-Only)';
+        elAdminBadge.title = 'Requires Run as Administrator to switch interface metrics';
+      }
 
-    // 3. Tsundere Quote
-    if (st.tsundere_quote) {
-      if (elTsundereQuote.textContent !== `"${st.tsundere_quote}"`) {
+      // Active Link badge
+      const activeLink = st.active_link;
+      if (activeLink === 'primary') {
+        elActiveLinkText.textContent = `Active Link: ${st.primary ? st.primary.configured_name : 'Primary'}`;
+        elActiveLinkBadge.className = 'badge badge-active-link';
+        elCardPrimary.classList.add('is-active-link');
+        elCardSecondary.classList.remove('is-active-link');
+        elPrimaryPriority.textContent = 'Active (High)';
+        elPrimaryPriority.style.color = 'var(--color-cyan)';
+      } else if (activeLink === 'secondary') {
+        elActiveLinkText.textContent = `Failover Active: ${st.secondary ? st.secondary.configured_name : 'Wi-Fi'}`;
+        elActiveLinkBadge.className = 'badge badge-active-link';
+        elCardPrimary.classList.remove('is-active-link');
+        elCardSecondary.classList.add('is-active-link');
+        elPrimaryPriority.textContent = 'Standby (Low)';
+        elPrimaryPriority.style.color = 'var(--text-muted)';
+      } else {
+        elActiveLinkText.textContent = 'No Active Link';
+        elActiveLinkBadge.className = 'badge';
+        elCardPrimary.classList.remove('is-active-link');
+        elCardSecondary.classList.remove('is-active-link');
+        elPrimaryPriority.textContent = 'Offline';
+        elPrimaryPriority.style.color = 'var(--color-crimson)';
+      }
+
+      // Tsundere Quote
+      if (st.tsundere_quote && elTsundereQuote.textContent !== `"${st.tsundere_quote}"`) {
         elTsundereQuote.textContent = `"${st.tsundere_quote}"`;
         triggerAvatarWiggle();
       }
+
+      updateModeButtons(st.mode);
     }
 
-    // 4. Primary Adapter Stats
+    // 2. Primary Adapter Stats
     if (st.primary) {
       const p = st.primary;
-      elPrimaryName.textContent = `Primary: ${p.configured_name}${p.name && p.name !== p.configured_name ? ` (${p.name})` : ''}`;
-      elPrimaryIp.textContent = p.ip ? `IPv4: ${p.ip}` : 'IPv4: No active address';
-      updateStatusBadge(elPrimaryBadge, p.state);
-      elPrimaryMetric.textContent = p.metric > 0 ? p.metric : '--';
-      elPrimaryLatency.textContent = p.latency_ms > 0 ? `${p.latency_ms.toFixed(1)} ms` : '-- ms';
-      elPrimaryLoss.textContent = `${p.packet_loss.toFixed(0)}%`;
-      elPrimaryAvgLatency.textContent = p.avg_latency_ms > 0 ? `Avg: ${p.avg_latency_ms.toFixed(1)} ms` : 'Avg: -- ms';
-      elPrimaryLastError.textContent = p.last_error ? `Note: ${p.last_error}` : `Last probe: ${formatTime(p.last_check)}`;
+      const pHist = p.history || [];
+      const lastSample = pHist.length > 0 ? pHist[pHist.length - 1].latency_ms : 0;
+      const primaryHash = `${p.state}|${p.ip}|${p.metric}|${p.latency_ms}|${p.packet_loss}|${p.avg_latency_ms}|${p.last_error}|${p.probe_mode}|${pHist.length}|${lastSample}`;
 
-      renderSparkline(elPrimaryLine, elPrimaryFill, p.history || [], 'primary');
+      if (primaryHash !== lastPrimaryHash) {
+        lastPrimaryHash = primaryHash;
+
+        elPrimaryName.textContent = `Primary: ${p.configured_name}${p.name && p.name !== p.configured_name ? ` (${p.name})` : ''}`;
+        elPrimaryIp.textContent = p.ip ? `IPv4: ${p.ip}` : 'IPv4: No active address';
+        updateStatusBadge(elPrimaryBadge, p.state);
+        elPrimaryMetric.textContent = p.metric > 0 ? p.metric : '--';
+        elPrimaryLatency.textContent = p.latency_ms > 0 ? `${p.latency_ms.toFixed(1)} ms` : '-- ms';
+        elPrimaryLoss.textContent = `${p.packet_loss.toFixed(0)}%`;
+        elPrimaryAvgLatency.textContent = p.avg_latency_ms > 0 ? `Avg: ${p.avg_latency_ms.toFixed(1)} ms` : 'Avg: -- ms';
+
+        let noteText = '';
+        if (p.last_error) {
+          noteText = `Note: ${p.last_error}`;
+        } else if (p.probe_mode === 'vpn_fallback') {
+          noteText = `Note: Probe blocked by VPN (${p.vpn_detected || 'WARP'}); using gateway + NCSI`;
+        } else {
+          noteText = `Last probe: ${formatTime(p.last_check)}`;
+        }
+        elPrimaryLastError.textContent = noteText;
+
+        renderSparkline(elPrimaryLine, elPrimaryFill, pHist, 'primary');
+      }
     }
 
-    // 5. Secondary Adapter Stats
+    // 3. Secondary Adapter Stats
     if (st.secondary) {
       const s = st.secondary;
-      elSecondaryName.textContent = `Secondary: ${s.configured_name}${s.name && s.name !== s.configured_name ? ` (${s.name})` : ''}`;
-      elSecondaryIp.textContent = s.ip ? `IPv4: ${s.ip}` : 'IPv4: No active address';
-      updateStatusBadge(elSecondaryBadge, s.state);
-      elSecondaryMetric.textContent = s.metric > 0 ? s.metric : '--';
-      elSecondaryLatency.textContent = s.latency_ms > 0 ? `${s.latency_ms.toFixed(1)} ms` : '-- ms';
-      elSecondaryLoss.textContent = `${s.packet_loss.toFixed(0)}%`;
-      elSecondarySsid.textContent = st.wifi_current_ssid ? st.wifi_current_ssid : 'Disconnected';
-      elSecondaryAvgLatency.textContent = s.avg_latency_ms > 0 ? `Avg: ${s.avg_latency_ms.toFixed(1)} ms` : 'Avg: -- ms';
-      elSecondaryLastError.textContent = s.last_error ? `Note: ${s.last_error}` : `Last probe: ${formatTime(s.last_check)}`;
+      const sHist = s.history || [];
+      const lastSample = sHist.length > 0 ? sHist[sHist.length - 1].latency_ms : 0;
+      const secondaryHash = `${s.state}|${s.ip}|${s.metric}|${s.latency_ms}|${s.packet_loss}|${s.avg_latency_ms}|${s.last_error}|${st.wifi_ssid_status}|${st.wifi_current_ssid}|${sHist.length}|${lastSample}`;
 
-      renderSparkline(elSecondaryLine, elSecondaryFill, s.history || [], 'secondary');
+      if (secondaryHash !== lastSecondaryHash) {
+        lastSecondaryHash = secondaryHash;
+
+        elSecondaryName.textContent = `Secondary: ${s.configured_name}${s.name && s.name !== s.configured_name ? ` (${s.name})` : ''}`;
+        elSecondaryIp.textContent = s.ip ? `IPv4: ${s.ip}` : 'IPv4: No active address';
+        updateStatusBadge(elSecondaryBadge, s.state);
+        elSecondaryMetric.textContent = s.metric > 0 ? s.metric : '--';
+        elSecondaryLatency.textContent = s.latency_ms > 0 ? `${s.latency_ms.toFixed(1)} ms` : '-- ms';
+        elSecondaryLoss.textContent = `${s.packet_loss.toFixed(0)}%`;
+
+        // Distinguish wifi_ssid_status
+        if (st.wifi_ssid_status === 'connected') {
+          elSecondarySsid.textContent = st.wifi_current_ssid || 'Connected';
+          elSecondarySsid.title = 'Connected to Wi-Fi SSID';
+        } else if (st.wifi_ssid_status === 'unknown') {
+          elSecondarySsid.textContent = 'Unknown (Location req)';
+          elSecondarySsid.title = 'Windows Location permission needed to display SSID name';
+        } else {
+          elSecondarySsid.textContent = 'Disconnected';
+          elSecondarySsid.title = 'Wi-Fi interface disconnected';
+        }
+
+        elSecondaryAvgLatency.textContent = s.avg_latency_ms > 0 ? `Avg: ${s.avg_latency_ms.toFixed(1)} ms` : 'Avg: -- ms';
+        elSecondaryLastError.textContent = s.last_error ? `Note: ${s.last_error}` : `Last probe: ${formatTime(s.last_check)}`;
+
+        renderSparkline(elSecondaryLine, elSecondaryFill, sHist, 'secondary');
+      }
     }
 
-    // 6. Mode selector state
-    updateModeButtons(st.mode);
-
-    // 7. Events log
+    // 4. Events timeline (incremental render)
     renderEvents(st.recent_events || []);
-  }
-
-  function elSecondaryPriorityTag(isActive) {
-    const parent = elSecondarySsid.parentElement;
-    if (parent) {
-      // Keep SSID field for Wi-Fi
-    }
   }
 
   function updateStatusBadge(badgeEl, state) {
@@ -273,14 +306,13 @@
     const height = 55;
     const padding = 5;
 
-    // Find min and max
-    let max = 60; // minimum baseline scale
+    let max = 60;
     for (const pt of history) {
       if (pt.success && pt.latency_ms > max) {
         max = pt.latency_ms;
       }
     }
-    max = Math.min(max, 500); // cap max graph scale
+    max = Math.min(max, 500);
 
     const step = width / (history.length - 1);
     let pathD = '';
@@ -300,38 +332,69 @@
 
     lineEl.setAttribute('d', pathD);
 
-    // Build area fill path
     const lastX = ((history.length - 1) * step).toFixed(1);
     const fillD = `${pathD} L ${lastX},${height} L 0,${height} Z`;
     fillEl.setAttribute('d', fillD);
     fillEl.style.fill = kind === 'primary' ? 'var(--color-cyan)' : 'var(--color-tsundere-pink)';
   }
 
-  // Render Event Log
+  // Incremental Render Event Log keyed by ID
   function renderEvents(events) {
     if (!events || events.length === 0) {
-      elEventsContainer.innerHTML = '<div class="empty-log">Listening for network events...</div>';
+      if (!elEventsContainer.querySelector('.empty-log')) {
+        elEventsContainer.innerHTML = '<div class="empty-log">Listening for network events...</div>';
+      }
       return;
     }
 
-    // Show latest at the top
+    const emptyLog = elEventsContainer.querySelector('.empty-log');
+    if (emptyLog) {
+      emptyLog.remove();
+    }
+
+    const currentIds = new Set(events.map(ev => String(ev.id)));
+
+    // Remove nodes that are no longer in events list
+    const existingNodes = elEventsContainer.querySelectorAll('.event-entry[data-id]');
+    existingNodes.forEach(node => {
+      const id = node.getAttribute('data-id');
+      if (!currentIds.has(id)) {
+        node.remove();
+      }
+    });
+
+    // Newest first (events array is chronological, so reverse it)
     const rev = [...events].reverse();
-    const html = rev.map(ev => {
-      const timeStr = formatTime(ev.timestamp);
-      const level = (ev.level || 'info').toLowerCase();
-      return `
-        <div class="event-entry level-${level}">
-          <span class="event-time">${timeStr}</span>
+    let previousNode = null;
+
+    rev.forEach((ev, index) => {
+      const idStr = String(ev.id);
+      let node = elEventsContainer.querySelector(`.event-entry[data-id="${idStr}"]`);
+      if (!node) {
+        // Create only new nodes with animation
+        node = document.createElement('div');
+        const level = (ev.level || 'info').toLowerCase();
+        node.className = `event-entry level-${level} anim-fade-in`;
+        node.setAttribute('data-id', idStr);
+        node.innerHTML = `
+          <span class="event-time">${formatTime(ev.timestamp)}</span>
           <span class="event-tag">${escapeHtml(ev.title || level)}</span>
           <div class="event-body">
             <span class="event-msg">${escapeHtml(ev.message)}</span>
             ${ev.quote ? `<span class="event-quote">"${escapeHtml(ev.quote)}"</span>` : ''}
           </div>
-        </div>
-      `;
-    }).join('');
+        `;
 
-    elEventsContainer.innerHTML = html;
+        if (index === 0) {
+          elEventsContainer.prepend(node);
+        } else if (previousNode && previousNode.nextSibling) {
+          elEventsContainer.insertBefore(node, previousNode.nextSibling);
+        } else {
+          elEventsContainer.appendChild(node);
+        }
+      }
+      previousNode = node;
+    });
   }
 
   function updateUptimeDisplay() {
@@ -540,7 +603,6 @@
     });
   }
 
-  // Start on DOM ready
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
   } else {
