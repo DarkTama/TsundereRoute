@@ -72,7 +72,7 @@
     const dpr = window.devicePixelRatio || 1;
     const w = Math.floor(rect.width);
     const h = Math.floor(rect.height);
-    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+    if (w > 0 && h > 0 && (canvas.width !== w * dpr || canvas.height !== h * dpr)) {
       canvas.width = w * dpr;
       canvas.height = h * dpr;
     }
@@ -326,6 +326,9 @@
     const w = canvas.width;
     const h = canvas.height;
 
+    // Reset transform to 1:1 identity for exact device-pixel drawing
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
     // Dark background
     ctx.fillStyle = '#080a0f';
     ctx.fillRect(0, 0, w, h);
@@ -343,23 +346,32 @@
     if (count === 0) return;
 
     const maxRTT = getMaxRTTScale(visibleSamples);
-    const barWidth = Math.max(1, w / samplesPerView);
 
-    // Subtle horizontal gridlines
+    // Subtle horizontal gridlines (sharp on pixel boundary)
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(0, h * 0.25); ctx.lineTo(w, h * 0.25);
-    ctx.moveTo(0, h * 0.50); ctx.lineTo(w, h * 0.50);
-    ctx.moveTo(0, h * 0.75); ctx.lineTo(w, h * 0.75);
+    const y25 = Math.round(h * 0.25) + 0.5;
+    const y50 = Math.round(h * 0.50) + 0.5;
+    const y75 = Math.round(h * 0.75) + 0.5;
+    ctx.moveTo(0, y25); ctx.lineTo(w, y25);
+    ctx.moveTo(0, y50); ctx.lineTo(w, y50);
+    ctx.moveTo(0, y75); ctx.lineTo(w, y75);
     ctx.stroke();
+
+    const padTop = Math.max(1, Math.round(2 * dpr));
+    const padBottom = Math.max(1, Math.round(2 * dpr));
+    const availH = Math.max(1, h - padTop - padBottom);
 
     for (let i = 0; i < count; i++) {
       const s = visibleSamples[i]; // [t, rtt, status]
       const rtt = s[1];
       const status = s[2];
       // Draw from right to left or left to right aligned to end
-      const x = (samplesPerView - count + i) * barWidth;
+      const col = samplesPerView - count + i;
+      const x0 = Math.floor(col * (w / samplesPerView));
+      const x1 = Math.floor((col + 1) * (w / samplesPerView));
+      const barW = Math.max(1, x1 - x0);
 
       if (status === 0) {
         // OK: Green vertical bar
@@ -371,17 +383,17 @@
         } else {
           ratio = Math.min(1.0, Math.max(0.04, rtt / maxRTT));
         }
-        const barH = ratio * (h - 4);
+        const barH = Math.max(1, Math.round(ratio * availH));
         ctx.fillStyle = '#00ff9d';
-        ctx.fillRect(x, h - barH, Math.max(1, barWidth - 0.5), barH);
+        ctx.fillRect(x0, h - padBottom - barH, barW, barH);
       } else if (status === 2) {
         // Blocked: distinct amber/orange full vertical bar
         ctx.fillStyle = '#ffb703';
-        ctx.fillRect(x, 2, Math.max(1, barWidth - 0.5), h - 4);
+        ctx.fillRect(x0, padTop, barW, availH);
       } else {
         // Timeout or Error: red line / full vertical bar
         ctx.fillStyle = '#ff3366';
-        ctx.fillRect(x, 2, Math.max(1, barWidth - 0.5), h - 4);
+        ctx.fillRect(x0, padTop, barW, availH);
       }
     }
   }
@@ -395,8 +407,8 @@
     const cssW = Math.floor(rect.width) || Math.floor(canvas.width / dpr);
     const cssH = Math.floor(rect.height) || 36;
 
-    ctx.save();
-    ctx.scale(dpr, dpr);
+    // Reset transform completely before scaling to prevent compounding double-scaling geprek
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Dark background matching timeline card
     ctx.fillStyle = '#080a0f';
@@ -445,7 +457,8 @@
       ctx.fillText(label, textX, 15);
     }
 
-    ctx.restore();
+    // Reset transform back to 1:1 identity
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
   // --- Controls & API actions ---
