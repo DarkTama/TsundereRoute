@@ -220,7 +220,7 @@ func (s *Server) handleWifiProfiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	profiles, err := s.wifiMgr.ListProfiles()
+	profiles, err := s.wifiMgr.RefreshProfiles()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

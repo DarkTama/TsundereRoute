@@ -398,6 +398,7 @@ type EngineStatus struct {
 	Primary          *probe.InterfaceStats          `json:"primary"`
 	Secondary        *probe.InterfaceStats          `json:"secondary"`
 	WifiCurrentSSID  string                         `json:"wifi_current_ssid"`
+	WifiSSIDStatus   string                         `json:"wifi_ssid_status"` // "connected" | "disconnected" | "unknown"
 	WifiProfiles     []string                       `json:"wifi_profiles"`
 	RecentEvents     []Event                        `json:"recent_events"`
 	InterfacesSystem []routing.InterfaceInfo        `json:"interfaces_system"`
@@ -418,9 +419,10 @@ func (e *Engine) GetStatus() EngineStatus {
 	sStat := e.prober.GetStats(cfg.SecondaryAdapter)
 
 	var currentSSID string
+	var ssidStatus string = "disconnected"
 	var profiles []string
 	if e.wifiMgr != nil {
-		currentSSID, _ = e.wifiMgr.GetCurrentSSID(cfg.SecondaryAdapter)
+		currentSSID, ssidStatus, _ = e.wifiMgr.GetCurrentSSID(cfg.SecondaryAdapter)
 		profiles, _ = e.wifiMgr.ListProfiles()
 	}
 
@@ -435,6 +437,7 @@ func (e *Engine) GetStatus() EngineStatus {
 		Primary:          pStat,
 		Secondary:        sStat,
 		WifiCurrentSSID:  currentSSID,
+		WifiSSIDStatus:   ssidStatus,
 		WifiProfiles:     profiles,
 		RecentEvents:     events,
 		InterfacesSystem: sysIfaces,

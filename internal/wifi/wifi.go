@@ -8,6 +8,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/DarkTama/TsundereRoute/internal/routing"
 )
 
 // NetworkInfo represents an available Wi-Fi network
@@ -22,22 +25,67 @@ type NetworkInfo struct {
 // WifiManager handles Wi-Fi connections, profiles, and scanning
 type WifiManager struct {
 	mu sync.Mutex
+
+	cachedProfiles  []string
+	lastProfileScan time.Time
+
+	cachedSSID       string
+	cachedSSIDStatus string // "connected" | "disconnected" | "unknown"
+	lastSSIDCheck    time.Time
+
+	// Custom profile fetcher for testing
+	profileFetcher func() ([]string, error)
+	ssidFetcher    func(iface string) (string, string, error)
 }
 
 // NewWifiManager creates a new WifiManager instance
 func NewWifiManager() *WifiManager {
-	return &WifiManager{}
+	return &WifiManager{
+		cachedSSIDStatus: "disconnected",
+	}
 }
 
-// ListProfiles returns all configured Wi-Fi profiles on the system
+// SetFetchers allows setting mock fetchers for unit testing
+func (w *WifiManager) SetFetchers(
+	pf func() ([]string, error),
+	sf func(iface string) (string, string, error),
+) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.profileFetcher = pf
+	w.ssidFetcher = sf
+}
+
+// ListProfiles returns all configured Wi-Fi profiles, cached for up to 30 seconds
 func (w *WifiManager) ListProfiles() ([]string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if time.Since(w.lastProfileScan) < 30*time.Second && len(w.cachedProfiles) > 0 {
+		return append([]string(nil), w.cachedProfiles...), nil
+	}
+
+	if w.profileFetcher != nil {
+		p, err := w.profileFetcher()
+		if err == nil {
+			w.cachedProfiles = p
+			w.lastProfileScan = time.Now()
+		}
+		return p, err
+	}
+
 	if runtime.GOOS != "windows" {
-		return []string{"DemoHotspot", "HomeWifi"}, nil
+		w.cachedProfiles = []string{"DemoHotspot", "HomeWifi"}
+		w.lastProfileScan = time.Now()
+		return w.cachedProfiles, nil
 	}
 
 	cmd := exec.Command("netsh", "wlan", "show", "profiles")
 	out, err := cmd.Output()
 	if err != nil {
+		if len(w.cachedProfiles) > 0 {
+			return append([]string(nil), w.cachedProfiles...), nil
+		}
 		return nil, fmt.Errorf("failed to run netsh wlan show profiles: %w", err)
 	}
 
@@ -57,37 +105,136 @@ func (w *WifiManager) ListProfiles() ([]string, error) {
 		}
 	}
 
+	w.cachedProfiles = profiles
+	w.lastProfileScan = time.Now()
 	return profiles, nil
 }
 
-// ScanNetworks returns list of visible wireless networks (requires elevation on modern Win11)
-func (w *WifiManager) ScanNetworks() ([]string, error) {
+// RefreshProfiles forces a cache refresh for profiles
+func (w *WifiManager) RefreshProfiles() ([]string, error) {
+	w.mu.Lock()
+	w.lastProfileScan = time.Time{} // Invalidate cache
+	w.mu.Unlock()
+	return w.ListProfiles()
+}
+
+// GetCurrentSSID returns the currently connected SSID and its status:
+// status: "connected" | "disconnected" | "unknown"
+func (w *WifiManager) GetCurrentSSID(iface string) (ssid string, status string, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	// Use cache if within 10 seconds
+	if time.Since(w.lastSSIDCheck) < 10*time.Second && w.lastSSIDCheck != (time.Time{}) {
+		return w.cachedSSID, w.cachedSSIDStatus, nil
+	}
+
+	if w.ssidFetcher != nil {
+		s, st, err := w.ssidFetcher(iface)
+		if err == nil {
+			w.cachedSSID = s
+			w.cachedSSIDStatus = st
+			w.lastSSIDCheck = time.Now()
+		}
+		return s, st, err
+	}
+
 	if runtime.GOOS != "windows" {
-		return []string{"DemoHotspot", "HomeWifi"}, nil
+		w.cachedSSID = "Connected-Wi-Fi"
+		w.cachedSSIDStatus = "connected"
+		w.lastSSIDCheck = time.Now()
+		return w.cachedSSID, w.cachedSSIDStatus, nil
 	}
 
-	cmd := exec.Command("netsh", "wlan", "show", "networks")
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("failed to scan networks via netsh: %w", err)
+	// 1. Check adapter OperStatus natively (zero subprocesses)
+	detail, errDetail := routing.ResolveAdapterDetail(iface)
+	if errDetail == nil && detail != nil {
+		if detail.OperStatus != 1 || detail.IPv4 == nil {
+			w.cachedSSID = ""
+			w.cachedSSIDStatus = "disconnected"
+			w.lastSSIDCheck = time.Now()
+			return "", "disconnected", nil
+		}
 	}
 
-	var ssids []string
-	scanner := bufio.NewScanner(bytes.NewReader(out))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(line, "SSID") && strings.Contains(line, ":") {
-			parts := strings.SplitN(line, ":", 2)
-			if len(parts) == 2 {
-				name := strings.TrimSpace(parts[1])
-				if name != "" {
-					ssids = append(ssids, name)
+	// 2. Wi-Fi adapter is physically Up. Attempt to get SSID.
+	// First, try netsh wlan show interfaces
+	args := []string{"wlan", "show", "interfaces"}
+	if iface != "" {
+		args = append(args, fmt.Sprintf("interface=%s", iface))
+	}
+
+	cmd := exec.Command("netsh", args...)
+	out, err := cmd.CombinedOutput()
+	outStr := string(out)
+
+	// Check if netsh failed with Location permission error
+	locationDenied := strings.Contains(strings.ToLower(outStr), "location permission") ||
+		strings.Contains(strings.ToLower(outStr), "error 5")
+
+	if err == nil && !locationDenied {
+		scanner := bufio.NewScanner(bytes.NewReader(out))
+		var foundSSID string
+		var stateConnected bool
+
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if strings.HasPrefix(line, "State") && strings.Contains(line, ":") {
+				parts := strings.SplitN(line, ":", 2)
+				if len(parts) == 2 && strings.TrimSpace(parts[1]) == "connected" {
+					stateConnected = true
 				}
+			}
+			if strings.HasPrefix(line, "SSID") && !strings.HasPrefix(line, "BSSID") && strings.Contains(line, ":") {
+				parts := strings.SplitN(line, ":", 2)
+				if len(parts) == 2 {
+					foundSSID = strings.TrimSpace(parts[1])
+				}
+			}
+		}
+
+		if stateConnected && foundSSID != "" {
+			w.cachedSSID = foundSSID
+			w.cachedSSIDStatus = "connected"
+			w.lastSSIDCheck = time.Now()
+			return foundSSID, "connected", nil
+		} else if !stateConnected {
+			w.cachedSSID = ""
+			w.cachedSSIDStatus = "disconnected"
+			w.lastSSIDCheck = time.Now()
+			return "", "disconnected", nil
+		}
+	}
+
+	// 3. Fallback: Query Windows Network Connection Profile (does NOT require Location permission)
+	if detail != nil && detail.IfIndex > 0 {
+		psCmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+			fmt.Sprintf("(Get-NetConnectionProfile -InterfaceIndex %d).Name", detail.IfIndex),
+		)
+		psOut, psErr := psCmd.Output()
+		if psErr == nil {
+			profileName := strings.TrimSpace(string(psOut))
+			if profileName != "" {
+				w.cachedSSID = profileName
+				w.cachedSSIDStatus = "connected"
+				w.lastSSIDCheck = time.Now()
+				return profileName, "connected", nil
 			}
 		}
 	}
 
-	return ssids, nil
+	// 4. If adapter is Up but SSID could not be read due to location permission
+	if locationDenied {
+		w.cachedSSID = "Unknown (Location permission needed)"
+		w.cachedSSIDStatus = "unknown"
+		w.lastSSIDCheck = time.Now()
+		return w.cachedSSID, "unknown", nil
+	}
+
+	w.cachedSSID = ""
+	w.cachedSSIDStatus = "disconnected"
+	w.lastSSIDCheck = time.Now()
+	return "", "disconnected", nil
 }
 
 // Connect attempts to connect to a Wi-Fi network using an existing profile
@@ -113,6 +260,8 @@ func (w *WifiManager) Connect(profileName string, ssid string, iface string) err
 		return fmt.Errorf("failed to connect Wi-Fi (%s): %w", strings.TrimSpace(string(out)), err)
 	}
 
+	// Invalidate SSID cache so next check queries immediately
+	w.lastSSIDCheck = time.Time{}
 	return nil
 }
 
@@ -136,38 +285,6 @@ func (w *WifiManager) Disconnect(iface string) error {
 		return fmt.Errorf("failed to disconnect Wi-Fi (%s): %w", strings.TrimSpace(string(out)), err)
 	}
 
+	w.lastSSIDCheck = time.Time{}
 	return nil
-}
-
-// GetCurrentSSID returns the currently connected SSID on Wi-Fi
-func (w *WifiManager) GetCurrentSSID(iface string) (string, error) {
-	if runtime.GOOS != "windows" {
-		return "Connected-Wi-Fi", nil
-	}
-
-	args := []string{"wlan", "show", "interfaces"}
-	if iface != "" {
-		args = append(args, fmt.Sprintf("interface=%s", iface))
-	}
-
-	cmd := exec.Command("netsh", args...)
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("failed to query wlan interfaces: %w", err)
-	}
-
-	scanner := bufio.NewScanner(bytes.NewReader(out))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		// Look for "SSID                   : <SSID>"
-		// Note: "BSSID" also exists, so check exact prefix "SSID"
-		if strings.HasPrefix(line, "SSID") && !strings.HasPrefix(line, "BSSID") {
-			parts := strings.SplitN(line, ":", 2)
-			if len(parts) == 2 {
-				return strings.TrimSpace(parts[1]), nil
-			}
-		}
-	}
-
-	return "", nil
 }
