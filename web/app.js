@@ -408,6 +408,8 @@
       alert(`Network error executing action: ${e.message}`);
     }
   };
+
+  function updateStatusBadge(badgeEl, state) {
     badgeEl.textContent = state;
     badgeEl.className = 'adapter-status-badge';
     switch (state) {
