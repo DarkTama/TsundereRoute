@@ -14,6 +14,7 @@ import (
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/engine"
+	"github.com/DarkTama/TsundereRoute/internal/pingmon"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
 	"github.com/DarkTama/TsundereRoute/internal/server"
@@ -99,7 +100,15 @@ func main() {
 	wifiMgr := wifi.NewWifiManager()
 	prober := probe.NewProber(cfg, metricMgr)
 	eng := engine.NewEngine(cfg, metricMgr, wifiMgr, prober)
-	srv := server.NewServer(cfg, cfgPath, eng, wifiMgr)
+
+	pmonDeps := pingmon.SystemDeps(func() string { return cfg.PrimaryAdapter })
+	pmon := pingmon.New(pmonDeps)
+	pmon.Apply(cfg.PingMon)
+	if cfg.PingMon.Autostart {
+		pmon.Start()
+	}
+
+	srv := server.NewServer(cfg, cfgPath, eng, wifiMgr, pmon)
 
 	// Start engine & probing
 	eng.Start()
@@ -107,6 +116,7 @@ func main() {
 	// Register console close / logoff / shutdown hook so metrics are restored on abrupt exit
 	routing.RegisterShutdownHook(func() {
 		eng.Stop()
+		pmon.Close()
 	})
 
 	// Handle graceful shutdown
@@ -120,6 +130,7 @@ func main() {
 
 		// Restore network metrics
 		eng.Stop()
+		pmon.Close()
 		_ = srv.Close()
 
 		time.Sleep(500 * time.Millisecond)

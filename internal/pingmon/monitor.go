@@ -468,6 +468,7 @@ type Status struct {
 	IntervalMs  int            `json:"interval_ms"`
 	TimeoutMs   int            `json:"timeout_ms"`
 	Source      string         `json:"source"`
+	Adapters    []string       `json:"adapters,omitempty"`
 	RateWarning string         `json:"rate_warning,omitempty"`
 	LogMode     string         `json:"log_mode"`
 	LogDir      string         `json:"log_dir,omitempty"`
@@ -488,7 +489,7 @@ func (m *Monitor) Status() Status {
 	c := m.cfg
 	ts := append([]*target(nil), m.targets...)
 	st := Status{Running: m.running, Gen: m.gen.Load(), NowMs: m.deps.Now().UnixMilli(), Preset: c.ActivePreset,
-		IntervalMs: c.IntervalMs, TimeoutMs: c.TimeoutMs, Source: c.Source, LogMode: c.LogMode}
+		IntervalMs: c.IntervalMs, TimeoutMs: c.TimeoutMs, Source: c.Source, Adapters: m.AdapterNames(), LogMode: c.LogMode}
 	lw := m.logw
 	m.mu.RUnlock()
 

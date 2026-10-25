@@ -1,16 +1,19 @@
 package server
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/engine"
+	"github.com/DarkTama/TsundereRoute/internal/pingmon"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
 	"github.com/DarkTama/TsundereRoute/web"
 )
@@ -21,16 +24,18 @@ type Server struct {
 	configPath string
 	engine     *engine.Engine
 	wifiMgr    *wifi.WifiManager
+	pingmon    *pingmon.Monitor
 	httpServer *http.Server
 }
 
 // NewServer creates a new dashboard Server
-func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMgr *wifi.WifiManager) *Server {
+func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMgr *wifi.WifiManager, pmon *pingmon.Monitor) *Server {
 	s := &Server{
 		cfg:        cfg,
 		configPath: configPath,
 		engine:     eng,
 		wifiMgr:    wifiMgr,
+		pingmon:    pmon,
 	}
 
 	mux := http.NewServeMux()
@@ -68,6 +73,15 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/events/clear", s.handleClearEvents)
 	mux.HandleFunc("/api/events", s.handleSSE)
 
+	// PingMon API
+	mux.HandleFunc("/api/pingmon/status", s.handlePingMonStatus)
+	mux.HandleFunc("/api/pingmon/history", s.handlePingMonHistory)
+	mux.HandleFunc("/api/pingmon/stream", s.handlePingMonStream)
+	mux.HandleFunc("/api/pingmon/start", s.handlePingMonStart)
+	mux.HandleFunc("/api/pingmon/stop", s.handlePingMonStop)
+	mux.HandleFunc("/api/pingmon/config", s.handlePingMonConfig)
+	mux.HandleFunc("/api/pingmon/export.csv", s.handlePingMonExportCSV)
+
 	// Embedded Static Assets
 	webFS, err := web.GetFileSystem()
 	if err != nil {
@@ -87,6 +101,9 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		if path == "" {
 			path = "index.html"
+		} else if path == "pingtracer" || path == "pingtracer/" {
+			path = "pingtracer.html"
+			r.URL.Path = "/pingtracer.html"
 		}
 
 		f, openErr := webFS.Open(path)
@@ -365,4 +382,200 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+func (s *Server) handlePingMonStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.pingmon == nil {
+		http.Error(w, "pingmon not initialized", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.pingmon.Status())
+}
+
+func (s *Server) handlePingMonHistory(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.pingmon == nil {
+		http.Error(w, "pingmon not initialized", http.StatusServiceUnavailable)
+		return
+	}
+	target := r.URL.Query().Get("target")
+	if target == "" {
+		http.Error(w, "missing target parameter", http.StatusBadRequest)
+		return
+	}
+	var since int64
+	if sStr := r.URL.Query().Get("since"); sStr != "" {
+		since, _ = strconv.ParseInt(sStr, 10, 64)
+	}
+	hist, ok := s.pingmon.History(target, since)
+	if !ok {
+		http.Error(w, "target not found", http.StatusNotFound)
+		return
+	}
+	if hist == nil {
+		hist = [][3]float64{}
+	}
+	writeJSON(w, http.StatusOK, hist)
+}
+
+type ssePingMonPayload struct {
+	Delta  map[string][][3]float64 `json:"delta"`
+	Status pingmon.Status          `json:"status"`
+}
+
+func (s *Server) handlePingMonStream(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	if s.pingmon == nil {
+		http.Error(w, "pingmon not initialized", http.StatusServiceUnavailable)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	cursors := make(map[string]int64)
+	// Initial delta seeds cursors
+	_ = s.pingmon.Delta(cursors)
+
+	initialPayload := ssePingMonPayload{
+		Delta:  map[string][][3]float64{},
+		Status: s.pingmon.Status(),
+	}
+	initialData, _ := json.Marshal(initialPayload)
+	fmt.Fprintf(w, "data: %s\n\n", initialData)
+	flusher.Flush()
+
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			delta := s.pingmon.Delta(cursors)
+			st := s.pingmon.Status()
+			payload := ssePingMonPayload{
+				Delta:  delta,
+				Status: st,
+			}
+			data, err := json.Marshal(payload)
+			if err == nil {
+				fmt.Fprintf(w, "data: %s\n\n", data)
+				flusher.Flush()
+			}
+		}
+	}
+}
+
+func (s *Server) handlePingMonStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.pingmon == nil {
+		http.Error(w, "pingmon not initialized", http.StatusServiceUnavailable)
+		return
+	}
+	s.pingmon.Start()
+	writeJSON(w, http.StatusOK, s.pingmon.Status())
+}
+
+func (s *Server) handlePingMonStop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.pingmon == nil {
+		http.Error(w, "pingmon not initialized", http.StatusServiceUnavailable)
+		return
+	}
+	s.pingmon.Stop()
+	writeJSON(w, http.StatusOK, s.pingmon.Status())
+}
+
+func (s *Server) handlePingMonConfig(w http.ResponseWriter, r *http.Request) {
+	if s.pingmon == nil {
+		http.Error(w, "pingmon not initialized", http.StatusServiceUnavailable)
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, s.pingmon.Config())
+
+	case http.MethodPost:
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+			return
+		}
+
+		// Try unmarshaling as config.PingMonConfig directly
+		var newCfg config.PingMonConfig
+		if err := json.Unmarshal(body, &newCfg); err != nil {
+			// If wrapped in {"pingmon": ...}
+			var wrapper struct {
+				PingMon config.PingMonConfig `json:"pingmon"`
+			}
+			if err2 := json.Unmarshal(body, &wrapper); err2 != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid JSON: %v", err)})
+				return
+			}
+			newCfg = wrapper.PingMon
+		}
+
+		if err := newCfg.Validate(); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		s.pingmon.Apply(newCfg)
+		if s.cfg != nil {
+			_ = s.cfg.SetPingMon(newCfg)
+			if s.configPath != "" {
+				_ = config.Save(s.configPath, s.cfg)
+			}
+		}
+
+		writeJSON(w, http.StatusOK, s.pingmon.Config())
+
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handlePingMonExportCSV(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.pingmon == nil {
+		http.Error(w, "pingmon not initialized", http.StatusServiceUnavailable)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", "attachment; filename=\"pingmon-export.csv\"")
+
+	cw := csv.NewWriter(w)
+	_ = cw.Write(pingmon.LogHeader)
+	rows := s.pingmon.ExportRows()
+	for _, row := range rows {
+		_ = cw.Write(row)
+	}
+	cw.Flush()
 }
