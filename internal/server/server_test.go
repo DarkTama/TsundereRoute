@@ -93,13 +93,24 @@ func TestServerAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected /api/config to return 200, got %d", recConfig.Code)
 	}
 
-	// 4. Static asset check (GET /)
+	// 4. Static asset check (GET / and GET /pingtracer)
 	reqRoot := httptest.NewRequest(http.MethodGet, "/", nil)
 	recRoot := httptest.NewRecorder()
 	mux.ServeHTTP(recRoot, reqRoot)
 
 	if recRoot.Code != http.StatusOK {
 		t.Fatalf("expected / to return 200, got %d", recRoot.Code)
+	}
+
+	reqTracer := httptest.NewRequest(http.MethodGet, "/pingtracer", nil)
+	recTracer := httptest.NewRecorder()
+	mux.ServeHTTP(recTracer, reqTracer)
+
+	if recTracer.Code != http.StatusOK {
+		t.Fatalf("expected /pingtracer to return 200, got %d", recTracer.Code)
+	}
+	if !strings.Contains(recTracer.Body.String(), "Ping Tracer") {
+		t.Errorf("expected /pingtracer to serve pingtracer.html, got: %s", recTracer.Body.String()[:100])
 	}
 
 	// 5. PingMon GET /api/pingmon/status

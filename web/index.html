@@ -182,6 +182,25 @@
       </section>
     </main>
 
+    <!-- Ping Tracer Summary Card -->
+    <section class="card pingmon-summary-card" id="card-pingmon">
+      <div class="card-header pingmon-card-header">
+        <div class="adapter-title-group">
+          <span class="adapter-type-icon">📈</span>
+          <div>
+            <h2 class="adapter-title">Ping Tracer</h2>
+            <span class="adapter-ip" id="pingmon-summary-status">Loading monitor status...</span>
+          </div>
+        </div>
+        <div class="header-actions">
+          <a href="/pingtracer" class="btn btn-secondary btn-small" style="text-decoration:none; display:inline-flex; align-items:center; gap:4px;">Detail →</a>
+        </div>
+      </div>
+      <div class="pingmon-targets-list" id="pingmon-targets-container">
+        <div class="empty-log" id="pingmon-loading-notice">Connecting to Ping Tracer...</div>
+      </div>
+    </section>
+
     <!-- Controls & Hotspot Row -->
     <section class="controls-section">
       <!-- Mode Switcher -->

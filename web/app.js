@@ -78,6 +78,7 @@
     setupSSE();
     loadWifiProfiles();
     setupEventListeners();
+    initPingMon();
 
     setInterval(updateUptimeDisplay, 1000);
   }
@@ -601,6 +602,244 @@
     elAvatarIcon.addEventListener('click', function() {
       elBtnPoke.click();
     });
+  }
+
+  // --- Ping Tracer Summary Component ---
+  const elPingmonStatus = document.getElementById('pingmon-summary-status');
+  const elPingmonTargets = document.getElementById('pingmon-targets-container');
+  const pingmonTargetRows = new Map();
+  let pingmonSSE = null;
+  let pingmonPollTimer = null;
+
+  function initPingMon() {
+    if (!elPingmonTargets) return;
+    setupPingMonSSE();
+  }
+
+  function setupPingMonSSE() {
+    if (window.EventSource) {
+      try {
+        pingmonSSE = new EventSource('/api/pingmon/stream');
+        pingmonSSE.onmessage = function(e) {
+          try {
+            const data = JSON.parse(e.data);
+            handlePingMonUpdate(data);
+          } catch (err) {
+            console.error('Failed to parse pingmon SSE event:', err);
+          }
+        };
+        pingmonSSE.onerror = function() {
+          if (pingmonSSE) {
+            pingmonSSE.close();
+            pingmonSSE = null;
+          }
+          startPingMonPolling();
+        };
+        return;
+      } catch (err) {
+        console.warn('Pingmon SSE failed, falling back to polling:', err);
+      }
+    }
+    startPingMonPolling();
+  }
+
+  function startPingMonPolling() {
+    if (pingmonPollTimer) return;
+    pollPingMon();
+    pingmonPollTimer = setInterval(pollPingMon, 2000);
+  }
+
+  async function pollPingMon() {
+    try {
+      const res = await fetch('/api/pingmon/status');
+      if (res.ok) {
+        const data = await res.json();
+        handlePingMonUpdate({ status: data, delta: {} });
+      }
+    } catch (e) {
+      console.warn('Pingmon poll error:', e);
+    }
+  }
+
+  function handlePingMonUpdate(payload) {
+    const st = payload.status || payload;
+    const delta = payload.delta || {};
+    if (!st || !st.Targets && !st.targets) return;
+
+    const targets = st.targets || st.Targets || [];
+    const running = st.running !== undefined ? st.running : st.Running;
+    const preset = st.preset || st.Preset || 'Default';
+    const interval = st.interval_ms || st.IntervalMs || 1000;
+    const source = st.source || st.Source || 'auto';
+
+    if (elPingmonStatus) {
+      elPingmonStatus.textContent = `Preset: ${preset} | ${running ? 'Running' : 'Stopped'} | Interval: ${interval}ms | Source: ${source}`;
+    }
+
+    const loadingNotice = document.getElementById('pingmon-loading-notice');
+    if (loadingNotice && targets.length > 0) {
+      loadingNotice.remove();
+    }
+
+    const activeIds = new Set();
+    for (const t of targets) {
+      const id = t.id || t.ID;
+      activeIds.add(id);
+
+      let entry = pingmonTargetRows.get(id);
+      if (!entry) {
+        const row = document.createElement('div');
+        row.className = 'pingmon-target-row';
+
+        const info = document.createElement('div');
+        info.className = 'pingmon-target-info';
+        const nameEl = document.createElement('div');
+        nameEl.className = 'pingmon-target-name';
+        const statsEl = document.createElement('div');
+        statsEl.className = 'pingmon-target-stats';
+        info.appendChild(nameEl);
+        info.appendChild(statsEl);
+
+        const right = document.createElement('div');
+        right.className = 'pingmon-target-right';
+        const canvas = document.createElement('canvas');
+        canvas.width = 180;
+        canvas.height = 26;
+        canvas.className = 'pingmon-mini-canvas';
+        const badge = document.createElement('span');
+        badge.className = 'pingmon-health-badge health-good';
+        badge.textContent = 'OK';
+        right.appendChild(canvas);
+        right.appendChild(badge);
+
+        row.appendChild(info);
+        row.appendChild(right);
+        elPingmonTargets.appendChild(row);
+
+        entry = {
+          row: row,
+          nameEl: nameEl,
+          statsEl: statsEl,
+          badge: badge,
+          canvas: canvas,
+          ctx: canvas.getContext('2d'),
+          samples: [],
+          lastDisplay: '',
+          lastStatsText: '',
+          lastBadgeClass: '',
+          lastBadgeText: ''
+        };
+        pingmonTargetRows.set(id, entry);
+
+        // Fetch initial history
+        fetch('/api/pingmon/history?target=' + encodeURIComponent(id))
+          .then(r => r.json())
+          .then(hist => {
+            if (Array.isArray(hist)) {
+              entry.samples = hist.slice(-60);
+              renderMiniCanvas(entry);
+            }
+          })
+          .catch(() => {});
+      }
+
+      // Update name if changed
+      const disp = t.display || t.Display || t.name || t.Name || id;
+      if (entry.lastDisplay !== disp) {
+        entry.nameEl.textContent = disp;
+        entry.lastDisplay = disp;
+      }
+
+      // Update stats if changed
+      const s = t.stats || t.Stats || {};
+      const loss = s.loss_pct !== undefined ? s.loss_pct : (s.LossPct || 0);
+      const last = (s.last_ms !== undefined ? s.last_ms : s.Last) >= 0 ? (s.last_ms !== undefined ? s.last_ms : s.Last).toFixed(1) + 'ms' : '--';
+      const avg = (s.avg_ms !== undefined ? s.avg_ms : s.Avg) >= 0 ? (s.avg_ms !== undefined ? s.avg_ms : s.Avg).toFixed(1) + 'ms' : '--';
+      const max = (s.max_ms !== undefined ? s.max_ms : s.Max) >= 0 ? (s.max_ms !== undefined ? s.max_ms : s.Max).toFixed(1) + 'ms' : '--';
+      const statsText = `Loss: ${loss.toFixed(1)}% | Last: ${last} | Avg: ${avg} | Max: ${max}`;
+      if (entry.lastStatsText !== statsText) {
+        entry.statsEl.textContent = statsText;
+        entry.lastStatsText = statsText;
+      }
+
+      // Update badge if changed
+      let bClass = 'health-good';
+      let bText = 'OK';
+      const isBlocked = t.blocked !== undefined ? t.blocked : t.Blocked;
+      const sent = s.sent !== undefined ? s.sent : (s.Sent || 0);
+      const okCount = s.ok !== undefined ? s.ok : (s.OK || 0);
+      if (isBlocked) {
+        bClass = 'health-bad';
+        bText = 'BLOCKED';
+      } else if (loss >= 20 || (okCount === 0 && sent > 0)) {
+        bClass = 'health-bad';
+        bText = loss.toFixed(0) + '% LOSS';
+      } else if (loss > 0 || ((s.last_ms !== undefined ? s.last_ms : s.Last) > 150)) {
+        bClass = 'health-warn';
+        bText = loss.toFixed(0) + '% LOSS';
+      }
+      if (entry.lastBadgeClass !== bClass) {
+        entry.badge.className = 'pingmon-health-badge ' + bClass;
+        entry.lastBadgeClass = bClass;
+      }
+      if (entry.lastBadgeText !== bText) {
+        entry.badge.textContent = bText;
+        entry.lastBadgeText = bText;
+      }
+
+      // Append delta samples and render
+      if (delta[id] && delta[id].length > 0) {
+        entry.samples = entry.samples.concat(delta[id]).slice(-60);
+        renderMiniCanvas(entry);
+      }
+    }
+
+    // Remove inactive rows
+    for (const [id, entry] of pingmonTargetRows.entries()) {
+      if (!activeIds.has(id)) {
+        entry.row.remove();
+        pingmonTargetRows.delete(id);
+      }
+    }
+  }
+
+  function renderMiniCanvas(entry) {
+    const ctx = entry.ctx;
+    const w = entry.canvas.width;
+    const h = entry.canvas.height;
+    ctx.fillStyle = '#080a0f';
+    ctx.fillRect(0, 0, w, h);
+
+    const maxBars = 60;
+    const samples = entry.samples;
+    const n = samples.length;
+    if (n === 0) return;
+
+    const barWidth = w / maxBars;
+    for (let i = 0; i < maxBars; i++) {
+      const idx = n - maxBars + i;
+      if (idx < 0 || idx >= n) continue;
+      const s = samples[idx]; // [t, rtt, status]
+      const rtt = s[1];
+      const status = s[2];
+      const x = i * barWidth;
+
+      if (status === 0) {
+        // OK: green bar scaled up to 150ms
+        const ratio = Math.min(1.0, Math.max(0.12, rtt / 150));
+        const barH = ratio * (h - 2);
+        ctx.fillStyle = '#00ff9d';
+        ctx.fillRect(x, h - barH, Math.max(1, barWidth - 1), barH);
+      } else if (status === 2) {
+        // Blocked: orange bar
+        ctx.fillStyle = '#ffb703';
+        ctx.fillRect(x, 1, Math.max(1, barWidth - 1), h - 2);
+      } else {
+        // Timeout or Error: red bar
+        ctx.fillStyle = '#ff3366';
+        ctx.fillRect(x, 1, Math.max(1, barWidth - 1), h - 2);
+      }
+    }
   }
 
   if (document.readyState === 'loading') {

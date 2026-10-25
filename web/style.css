@@ -822,3 +822,112 @@ select:focus, input:focus {
   gap: 10px;
   margin-top: 20px;
 }
+
+/* Ping Tracer Summary Card */
+.pingmon-summary-card {
+  padding: 16px 20px;
+}
+
+.pingmon-card-header {
+  margin-bottom: 12px;
+}
+
+.pingmon-targets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pingmon-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 14px;
+  background: var(--bg-main);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  transition: border-color var(--transition-fast);
+}
+
+.pingmon-target-row:hover {
+  border-color: var(--border-highlight);
+}
+
+.pingmon-target-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 220px;
+}
+
+.pingmon-target-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.pingmon-target-stats {
+  font-size: 0.75rem;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+}
+
+.pingmon-target-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pingmon-mini-canvas {
+  width: 180px;
+  height: 26px;
+  border-radius: 4px;
+  background: #080a0f;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: block;
+}
+
+.pingmon-health-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  min-width: 55px;
+  text-align: center;
+}
+
+.health-good {
+  background: rgba(0, 255, 157, 0.15);
+  color: var(--color-emerald);
+  border: 1px solid rgba(0, 255, 157, 0.3);
+}
+
+.health-warn {
+  background: rgba(255, 183, 3, 0.15);
+  color: var(--color-amber);
+  border: 1px solid rgba(255, 183, 3, 0.3);
+}
+
+.health-bad {
+  background: rgba(255, 51, 102, 0.15);
+  color: var(--color-crimson);
+  border: 1px solid rgba(255, 51, 102, 0.3);
+}
+
+@media (max-width: 768px) {
+  .pingmon-target-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .pingmon-target-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .pingmon-mini-canvas {
+    flex-grow: 1;
+    width: auto;
+  }
+}

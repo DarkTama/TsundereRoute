@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ping Tracer - TsundereRoute</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📊</text></svg>">
+  <style>
+    .tracer-container {
+      max-width: 1400px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .tracer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .tracer-title-group {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .btn-back {
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--text-main);
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      transition: all var(--transition-fast);
+    }
+
+    .btn-back:hover {
+      background: var(--bg-card-hover);
+      border-color: var(--color-tsundere-pink);
+    }
+
+    .tracer-controls-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+    }
+
+    .control-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .control-group label {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .tracer-select, .tracer-input {
+      background: var(--bg-input);
+      color: var(--text-main);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 6px 10px;
+      font-size: 0.82rem;
+      font-family: var(--font-sans);
+    }
+
+    .tracer-select:focus, .tracer-input:focus {
+      outline: none;
+      border-color: var(--color-tsundere-pink);
+    }
+
+    .tracer-targets-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .target-canvas-card {
+      position: relative;
+      background: #080a0f;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .target-canvas-header {
+      position: absolute;
+      top: 6px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    .target-label-badge {
+      background: rgba(12, 15, 23, 0.88);
+      backdrop-filter: blur(4px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 3px 10px;
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text-main);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .target-actions {
+      pointer-events: auto;
+    }
+
+    .btn-remove-target {
+      background: rgba(255, 51, 102, 0.15);
+      border: 1px solid rgba(255, 51, 102, 0.3);
+      color: var(--color-crimson);
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all var(--transition-fast);
+    }
+
+    .btn-remove-target:hover {
+      background: var(--color-crimson);
+      color: #fff;
+    }
+
+    .target-canvas {
+      width: 100%;
+      height: 74px;
+      display: block;
+      cursor: crosshair;
+    }
+
+    .time-axis-card {
+      background: #080a0f;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+
+    .time-axis-canvas {
+      width: 100%;
+      height: 24px;
+      display: block;
+    }
+
+    .tracer-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+
+    .footer-left {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .footer-stats-tag {
+      font-family: var(--font-mono);
+      color: var(--text-main);
+    }
+
+    .footer-shortcut-hint {
+      color: var(--text-dim);
+    }
+
+    .footer-shortcut-hint kbd {
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: 3px;
+      padding: 1px 4px;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="tracer-container">
+    <!-- Header -->
+    <header class="tracer-header">
+      <div class="tracer-title-group">
+        <a href="/" class="btn-back">← Dashboard</a>
+        <div class="logo-text">
+          <h1>📊 Ping Tracer</h1>
+          <span class="tagline">Real-Time Multi-Host Latency & Packet Loss Monitor</span>
+        </div>
+      </div>
+
+      <div class="header-badges">
+        <div class="badge" id="tracer-status-badge">
+          <span class="pulse-dot"></span>
+          <span id="tracer-status-text">Connecting...</span>
+        </div>
+        <button id="btn-export-csv" class="btn btn-secondary btn-small">📥 Export CSV</button>
+      </div>
+    </header>
+
+    <!-- Controls Bar -->
+    <section class="tracer-controls-bar">
+      <!-- Start/Stop & Preset -->
+      <div class="control-group">
+        <button id="btn-toggle-running" class="btn btn-primary btn-small">⏸ Stop</button>
+        <label for="select-preset">Preset:</label>
+        <select id="select-preset" class="tracer-select"></select>
+      </div>
+
+      <!-- Add Target -->
+      <div class="control-group">
+        <input type="text" id="input-new-target" class="tracer-input" placeholder="Hostname, IP or 'gateway'" style="width: 200px;">
+        <button id="btn-add-target" class="btn btn-secondary btn-small">+ Add Target</button>
+      </div>
+
+      <!-- Scale -->
+      <div class="control-group">
+        <label for="select-scale">Scale:</label>
+        <select id="select-scale" class="tracer-select">
+          <option value="linear">Linear (Auto)</option>
+          <option value="log">Logarithmic</option>
+          <option value="fixed100">Fixed 100ms</option>
+          <option value="fixed200" selected>Fixed 200ms</option>
+          <option value="fixed500">Fixed 500ms</option>
+        </select>
+      </div>
+
+      <!-- Time Navigation -->
+      <div class="control-group">
+        <label>Time Nav:</label>
+        <button id="btn-nav-home" class="btn btn-secondary btn-small" title="Oldest (Home)">|&lt;&lt;</button>
+        <button id="btn-nav-pgup" class="btn btn-secondary btn-small" title="Page Back (PgUp)">&lt;</button>
+        <button id="btn-nav-pgdn" class="btn btn-secondary btn-small" title="Page Forward (PgDn)">&gt;</button>
+        <button id="btn-nav-end" class="btn btn-secondary btn-small" title="Live (End)">&gt;&gt;|</button>
+        <button id="btn-nav-live" class="btn btn-primary btn-small" title="Pin to Live">● Live</button>
+      </div>
+    </section>
+
+    <!-- Canvas List Container -->
+    <main class="tracer-targets-wrap" id="tracer-canvas-list">
+      <div class="empty-log" id="tracer-loading-placeholder">Loading Ping Tracer sessions...</div>
+    </main>
+
+    <!-- Time Axis -->
+    <section class="time-axis-card">
+      <canvas id="time-axis-canvas" class="time-axis-canvas"></canvas>
+    </section>
+
+    <!-- Status Footer -->
+    <footer class="tracer-footer">
+      <div class="footer-left">
+        <div>Total: <span id="footer-sent-total" class="footer-stats-tag">0</span> sent (<span id="footer-ok-total" class="footer-stats-tag" style="color:var(--color-emerald)">0 OK</span>, <span id="footer-fail-total" class="footer-stats-tag" style="color:var(--color-crimson)">0 Fail</span>)</div>
+        <div>Interval: <span id="footer-interval" class="footer-stats-tag">-- ms</span></div>
+        <div>Source: <span id="footer-source" class="footer-stats-tag">auto</span></div>
+        <div>Log Mode: <span id="footer-log-mode" class="footer-stats-tag">failures</span></div>
+      </div>
+      <div class="footer-shortcut-hint">
+        Shortcuts: <kbd>Space</kbd> Start/Stop | <kbd>Home</kbd> Oldest | <kbd>End</kbd> Live | <kbd>PgUp</kbd>/<kbd>PgDn</kbd> Scroll Time
+      </div>
+    </footer>
+  </div>
+
+  <script src="pingtracer.js"></script>
+</body>
+</html>
