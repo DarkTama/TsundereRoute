@@ -75,6 +75,18 @@ type Config struct {
 
 	// PingMon configures the monitoring-only Ping Tracer feature
 	PingMon PingMonConfig `json:"pingmon"`
+
+	// FailoverPolicy sets behavior when primary fails: "auto" (immediate switch) or "ask_first" (interactive prompt)
+	FailoverPolicy string `json:"failover_policy"`
+
+	// EnableWindowsToast toggles native Windows toast notifications
+	EnableWindowsToast bool `json:"enable_windows_toast"`
+
+	// ToastCooldownSec is minimum interval in seconds between toast notifications
+	ToastCooldownSec int `json:"toast_cooldown_sec"`
+
+	// NotifyOnRecovery determines if a notification is sent when primary link recovers
+	NotifyOnRecovery bool `json:"notify_on_recovery"`
 }
 
 // DefaultConfig returns sensible default configurations
@@ -100,6 +112,10 @@ func DefaultConfig() *Config {
 		WifiFailoverThreshold:   3,
 		WifiRoamCooldownSec:     30,
 		PingMon:                 DefaultPingMon(),
+		FailoverPolicy:          "auto",
+		EnableWindowsToast:      true,
+		ToastCooldownSec:        60,
+		NotifyOnRecovery:        true,
 	}
 }
 
@@ -129,6 +145,10 @@ func (c *Config) Clone() *Config {
 		WifiFailoverThreshold:   c.WifiFailoverThreshold,
 		WifiRoamCooldownSec:     c.WifiRoamCooldownSec,
 		PingMon:                 c.PingMon.Clone(),
+		FailoverPolicy:          c.FailoverPolicy,
+		EnableWindowsToast:      c.EnableWindowsToast,
+		ToastCooldownSec:        c.ToastCooldownSec,
+		NotifyOnRecovery:        c.NotifyOnRecovery,
 	}
 }
 
@@ -165,6 +185,10 @@ func (c *Config) UpdateFrom(newCfg *Config) error {
 	c.WifiFailoverThreshold = newCfg.WifiFailoverThreshold
 	c.WifiRoamCooldownSec = newCfg.WifiRoamCooldownSec
 	c.PingMon = newCfg.PingMon.Clone()
+	c.FailoverPolicy = newCfg.FailoverPolicy
+	c.EnableWindowsToast = newCfg.EnableWindowsToast
+	c.ToastCooldownSec = newCfg.ToastCooldownSec
+	c.NotifyOnRecovery = newCfg.NotifyOnRecovery
 
 	return nil
 }
@@ -204,6 +228,14 @@ func (c *Config) Validate() error {
 	}
 	if c.WifiRoamCooldownSec < 1 {
 		c.WifiRoamCooldownSec = 30
+	}
+	if c.FailoverPolicy == "" {
+		c.FailoverPolicy = "auto"
+	} else if c.FailoverPolicy != "auto" && c.FailoverPolicy != "ask_first" {
+		return errors.New("failover_policy must be 'auto' or 'ask_first'")
+	}
+	if c.ToastCooldownSec < 0 {
+		c.ToastCooldownSec = 60
 	}
 	return c.PingMon.Validate()
 }

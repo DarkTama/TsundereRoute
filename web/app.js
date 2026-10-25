@@ -16,6 +16,18 @@
   const elTsundereQuote = document.getElementById('tsundere-dialogue');
   const elAvatarIcon = document.getElementById('avatar-icon');
 
+  // Header Elements
+  const elPolicyBadge = document.getElementById('policy-badge');
+  const elPolicyIcon = document.getElementById('policy-icon');
+  const elPolicyText = document.getElementById('policy-text');
+
+  // Recommendation Banner Elements
+  const elRecBanner = document.getElementById('recommendation-banner');
+  const elRecIcon = document.getElementById('rec-banner-icon');
+  const elRecTitle = document.getElementById('rec-banner-title');
+  const elRecDesc = document.getElementById('rec-banner-desc');
+  const elRecActions = document.getElementById('rec-banner-actions');
+
   // Primary Elements
   const elCardPrimary = document.getElementById('card-primary');
   const elPrimaryName = document.getElementById('primary-name');
@@ -190,6 +202,22 @@
         elPrimaryPriority.style.color = 'var(--color-crimson)';
       }
 
+      // Policy badge
+      const policy = st.failover_policy || 'auto';
+      if (elPolicyBadge) {
+        if (policy === 'ask_first') {
+          elPolicyBadge.className = 'badge badge-policy policy-ask-first';
+          if (elPolicyIcon) elPolicyIcon.textContent = '🔔';
+          if (elPolicyText) elPolicyText.textContent = 'Ask First';
+          elPolicyBadge.title = 'Failover Policy: Ask First (Interactive Prompts)';
+        } else {
+          elPolicyBadge.className = 'badge badge-policy policy-auto';
+          if (elPolicyIcon) elPolicyIcon.textContent = '⚡';
+          if (elPolicyText) elPolicyText.textContent = 'Auto Failover';
+          elPolicyBadge.title = 'Failover Policy: Auto (Immediate Route Switch)';
+        }
+      }
+
       // Tsundere Quote
       if (st.tsundere_quote && elTsundereQuote.textContent !== `"${st.tsundere_quote}"`) {
         elTsundereQuote.textContent = `"${st.tsundere_quote}"`;
@@ -198,6 +226,9 @@
 
       updateModeButtons(st.mode);
     }
+
+    // Render Recommendation Banner if there is a pending recommendation
+    renderRecommendationBanner(st.pending_recommendation);
 
     // 2. Primary Adapter Stats
     if (st.primary) {
@@ -294,7 +325,68 @@
     renderEvents(st.recent_events || []);
   }
 
-  function updateStatusBadge(badgeEl, state) {
+  function renderRecommendationBanner(rec) {
+    if (!elRecBanner) return;
+    if (!rec) {
+      elRecBanner.style.display = 'none';
+      return;
+    }
+
+    elRecBanner.style.display = 'flex';
+    if (elRecTitle) elRecTitle.textContent = rec.title || 'Failover Recommendation';
+    if (elRecDesc) elRecDesc.textContent = rec.message || '';
+
+    if (rec.action === 'switch_primary') {
+      if (elRecIcon) elRecIcon.textContent = '🟢';
+    } else {
+      if (elRecIcon) elRecIcon.textContent = '⚠️';
+    }
+
+    if (elRecActions) {
+      elRecActions.innerHTML = '';
+
+      const btnAction = document.createElement('button');
+      btnAction.className = 'btn-rec-action';
+
+      if (rec.action === 'switch_secondary') {
+        btnAction.textContent = '⚡ Switch Now';
+        btnAction.onclick = () => window.sendAction('switch_secondary');
+      } else if (rec.action === 'switch_primary') {
+        btnAction.textContent = '🔄 Switch Back';
+        btnAction.onclick = () => window.sendAction('switch_primary');
+      } else if (rec.action === 'roam_wifi') {
+        btnAction.textContent = '⚡ Switch Wi-Fi';
+        btnAction.onclick = () => window.sendAction('roam_wifi', rec.target);
+      } else {
+        btnAction.textContent = '⚡ Confirm';
+        btnAction.onclick = () => window.sendAction(rec.action, rec.target);
+      }
+
+      const btnDismiss = document.createElement('button');
+      btnDismiss.className = 'btn-rec-dismiss';
+      btnDismiss.textContent = 'Dismiss';
+      btnDismiss.onclick = () => window.sendAction('ignore');
+
+      elRecActions.appendChild(btnAction);
+      elRecActions.appendChild(btnDismiss);
+    }
+  }
+
+  window.sendAction = async function(cmd, ssid) {
+    try {
+      const res = await fetch('/api/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cmd, ssid })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(`Action Error: ${data.error || 'Failed'}`);
+      }
+    } catch (e) {
+      alert(`Network error executing action: ${e.message}`);
+    }
+  };
     badgeEl.textContent = state;
     badgeEl.className = 'adapter-status-badge';
     switch (state) {
@@ -578,6 +670,24 @@
     document.getElementById('cfg-targets').value = (cfg.probe_targets || []).join(', ');
     document.getElementById('cfg-ssids').value = (cfg.fallback_ssids || []).join(', ');
 
+    // Failover Policy & Toast Notifications
+    const elFailoverPolicy = document.getElementById('cfg-failover-policy');
+    if (elFailoverPolicy) {
+      elFailoverPolicy.value = cfg.failover_policy || 'auto';
+    }
+    const elEnableToast = document.getElementById('cfg-enable-toast');
+    if (elEnableToast) {
+      elEnableToast.checked = cfg.enable_windows_toast !== false;
+    }
+    const elNotifyRecovery = document.getElementById('cfg-notify-recovery');
+    if (elNotifyRecovery) {
+      elNotifyRecovery.checked = cfg.notify_on_recovery !== false;
+    }
+    const elToastCooldown = document.getElementById('cfg-toast-cooldown');
+    if (elToastCooldown) {
+      elToastCooldown.value = cfg.toast_cooldown_sec !== undefined ? cfg.toast_cooldown_sec : 60;
+    }
+
     // Wi-Fi Roaming fields
     if (elCfgAutoWifiRoam) {
       elCfgAutoWifiRoam.checked = cfg.auto_wifi_roaming !== false;
@@ -745,7 +855,11 @@
       auto_wifi_roaming: elCfgAutoWifiRoam ? elCfgAutoWifiRoam.checked : true,
       wifi_failover_threshold: elCfgWifiFailThresh ? (parseInt(elCfgWifiFailThresh.value, 10) || 3) : 3,
       wifi_roam_cooldown_sec: elCfgWifiCooldown ? (parseInt(elCfgWifiCooldown.value, 10) || 30) : 30,
-      wifi_priority_ssids: workingPrioritySSIDs
+      wifi_priority_ssids: workingPrioritySSIDs,
+      failover_policy: document.getElementById('cfg-failover-policy') ? document.getElementById('cfg-failover-policy').value : 'auto',
+      enable_windows_toast: document.getElementById('cfg-enable-toast') ? document.getElementById('cfg-enable-toast').checked : true,
+      notify_on_recovery: document.getElementById('cfg-notify-recovery') ? document.getElementById('cfg-notify-recovery').checked : true,
+      toast_cooldown_sec: document.getElementById('cfg-toast-cooldown') ? (parseInt(document.getElementById('cfg-toast-cooldown').value, 10) || 60) : 60
     };
 
     try {

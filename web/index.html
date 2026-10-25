@@ -28,6 +28,10 @@
           <span class="pulse-dot"></span>
           <span id="active-link-text">Detecting Active Route...</span>
         </div>
+        <div id="policy-badge" class="badge badge-policy" title="Failover Policy">
+          <span id="policy-icon">⚡</span>
+          <span id="policy-text">Auto</span>
+        </div>
         <div class="badge badge-uptime">
           <span>⏱️ <span id="uptime-text">00:00:00</span></span>
         </div>
@@ -76,6 +80,20 @@
           </div>
         </div>
         <button id="btn-poke-tsundere" class="btn-pout" title="Poke for a new remark">💢 Pout</button>
+      </div>
+    </section>
+
+    <!-- Interactive Failover Recommendation Alert Banner -->
+    <section id="recommendation-banner" class="recommendation-banner" style="display: none;">
+      <div class="rec-banner-content">
+        <span class="rec-banner-icon" id="rec-banner-icon">⚠️</span>
+        <div class="rec-banner-text">
+          <h4 id="rec-banner-title">Recommendation</h4>
+          <p id="rec-banner-desc">Description</p>
+        </div>
+      </div>
+      <div class="rec-banner-actions" id="rec-banner-actions">
+        <!-- Buttons injected dynamically -->
       </div>
     </section>
 
@@ -401,6 +419,41 @@
             <label for="cfg-ssids">Fallback Hotspot SSIDs (comma-separated)</label>
             <input type="text" id="cfg-ssids">
             <small>Profiles automatically triggered on Ethernet drop</small>
+          </div>
+
+          <!-- Failover Policy & Toast Notifications Section -->
+          <div class="settings-divider">
+            <span>🔔 Failover Policy & Windows Toast</span>
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-failover-policy">Failover Policy</label>
+            <select id="cfg-failover-policy">
+              <option value="auto">⚡ Auto (Immediate Failover)</option>
+              <option value="ask_first">🔔 Ask First (Interactive Toast Notification)</option>
+            </select>
+            <small>Auto: Switches immediately. Ask First: Prompts interactive Windows toast to avoid draining hotspot quota.</small>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group checkbox-form-group">
+              <label class="checkbox-label" for="cfg-enable-toast">
+                <input type="checkbox" id="cfg-enable-toast">
+                <span><strong>Enable Windows Toast Notifications</strong></span>
+              </label>
+            </div>
+            <div class="form-group checkbox-form-group">
+              <label class="checkbox-label" for="cfg-notify-recovery">
+                <input type="checkbox" id="cfg-notify-recovery">
+                <span><strong>Notify on Connection Recovery</strong></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-toast-cooldown">Toast Notification Cooldown (seconds)</label>
+            <input type="number" id="cfg-toast-cooldown" min="0" required>
+            <small>Prevents notification spam when connection is flapping (default: 60s)</small>
           </div>
 
           <!-- Wi-Fi Roaming Section -->

@@ -67,6 +67,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	// REST API
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/switch", s.handleSwitch)
+	mux.HandleFunc("/api/action", s.handleAction)
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/wifi/profiles", s.handleWifiProfiles)
 	mux.HandleFunc("/api/wifi/connect", s.handleWifiConnect)
@@ -173,6 +174,46 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 type switchReq struct {
 	Mode string `json:"mode"`
+}
+
+type actionReq struct {
+	Cmd  string `json:"cmd"`
+	SSID string `json:"ssid"`
+}
+
+func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+
+	var req actionReq
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+
+	if req.Cmd == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cmd cannot be empty"})
+		return
+	}
+
+	if err := s.engine.ExecuteAction(req.Cmd, req.SSID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"status":        "ok",
+		"cmd":           req.Cmd,
+		"engine_status": s.engine.GetStatus(),
+	})
 }
 
 func (s *Server) handleSwitch(w http.ResponseWriter, r *http.Request) {

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -14,6 +18,7 @@ import (
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/engine"
+	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/pingmon"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
@@ -39,6 +44,7 @@ func main() {
 	portFlag := flag.Int("port", 0, "Override HTTP web dashboard port (e.g. 9099)")
 	primaryFlag := flag.String("primary", "", "Override primary adapter name (e.g. 'Ethernet')")
 	secondaryFlag := flag.String("secondary", "", "Override secondary adapter name (e.g. 'Wi-Fi')")
+	actionFlag := flag.String("action", "", "Execute action command and forward to running daemon (e.g. 'switch_secondary', 'tsundereroute://action?cmd=switch_secondary')")
 	versionFlag := flag.Bool("version", false, "Show version and exit")
 
 	flag.Parse()
@@ -47,9 +53,6 @@ func main() {
 		fmt.Printf("TsundereRoute v%s (Windows Automatic Failover Router)\n", version)
 		os.Exit(0)
 	}
-
-	fmt.Print(banner)
-	fmt.Printf(" Version: v%s\n\n", version)
 
 	// Ensure config file directory exists and load config
 	cfgPath := *configPathFlag
@@ -80,6 +83,38 @@ func main() {
 		cfg.SecondaryAdapter = *secondaryFlag
 	}
 
+	// Handle action command forwarding if -action flag is provided
+	if *actionFlag != "" {
+		cmd, ssid, err := notify.ParseAction(*actionFlag)
+		if err != nil {
+			log.Fatalf("❌ Invalid action argument %q: %v", *actionFlag, err)
+		}
+
+		payload, _ := json.Marshal(map[string]string{
+			"cmd":  cmd,
+			"ssid": ssid,
+		})
+
+		targetURL := fmt.Sprintf("http://%s/api/action", cfg.ListenAddr)
+		client := &http.Client{Timeout: 5 * time.Second}
+		resp, err := client.Post(targetURL, "application/json", bytes.NewReader(payload))
+		if err != nil {
+			log.Fatalf("❌ Failed to forward action to daemon at %s: %v", targetURL, err)
+		}
+		defer resp.Body.Close()
+
+		respBody, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			log.Fatalf("❌ Daemon returned error status %d: %s", resp.StatusCode, string(respBody))
+		}
+
+		fmt.Printf("✅ Action '%s' executed successfully!\n", cmd)
+		os.Exit(0)
+	}
+
+	fmt.Print(banner)
+	fmt.Printf(" Version: v%s\n\n", version)
+
 	// Check Administrator privileges
 	isAdmin := routing.IsElevated()
 	if !isAdmin {
@@ -96,10 +131,17 @@ func main() {
 	}
 
 	// Initialize components
+	if exePath, err := os.Executable(); err == nil {
+		if err := notify.RegisterProtocol(exePath); err != nil {
+			log.Printf("⚠️  Could not register 'tsundereroute://' protocol: %v", err)
+		}
+	}
+
+	notifier := notify.NewNotifier()
 	metricMgr := routing.NewMetricManager(cfg.PrimaryAdapter, cfg.SecondaryAdapter)
 	wifiMgr := wifi.NewWifiManager()
 	prober := probe.NewProber(cfg, metricMgr)
-	eng := engine.NewEngine(cfg, metricMgr, wifiMgr, prober)
+	eng := engine.NewEngine(cfg, metricMgr, wifiMgr, prober, notifier)
 
 	pmonDeps := pingmon.SystemDeps(func() string { return cfg.PrimaryAdapter })
 	pmon := pingmon.New(pmonDeps)

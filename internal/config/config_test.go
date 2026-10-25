@@ -29,6 +29,18 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.WifiRoamCooldownSec != 30 {
 		t.Errorf("expected default WifiRoamCooldownSec to be 30, got %d", cfg.WifiRoamCooldownSec)
 	}
+	if cfg.FailoverPolicy != "auto" {
+		t.Errorf("expected default FailoverPolicy to be 'auto', got %s", cfg.FailoverPolicy)
+	}
+	if !cfg.EnableWindowsToast {
+		t.Errorf("expected default EnableWindowsToast to be true")
+	}
+	if cfg.ToastCooldownSec != 60 {
+		t.Errorf("expected default ToastCooldownSec to be 60, got %d", cfg.ToastCooldownSec)
+	}
+	if !cfg.NotifyOnRecovery {
+		t.Errorf("expected default NotifyOnRecovery to be true")
+	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("default config failed validation: %v", err)
 	}
@@ -84,9 +96,9 @@ func TestConfigValidation(t *testing.T) {
 	}
 
 	cfg = DefaultConfig()
-	cfg.ProbeTargets = nil
+	cfg.FailoverPolicy = "invalid_policy"
 	if err := cfg.Validate(); err == nil {
-		t.Error("expected error on empty probe targets")
+		t.Error("expected error on invalid FailoverPolicy")
 	}
 }
 

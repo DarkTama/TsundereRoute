@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
+	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
 )
@@ -353,5 +354,213 @@ func TestWifiFailbackOnPrimaryRecovery(t *testing.T) {
 
 	if gotTarget != "Office_WiFi" {
 		t.Errorf("expected Wi-Fi to failback to preferred SSID 'Office_WiFi', got '%s'", gotTarget)
+	}
+}
+
+func TestEngineAskFirstPolicyAndActions(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.FailoverPolicy = "ask_first"
+	cfg.EnableWindowsToast = true
+	cfg.ToastCooldownSec = 60
+	cfg.RecoveryThreshold = 2
+
+	mockNotifier := notify.NewMockNotifier()
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, nil, prober, mockNotifier)
+
+	downStats := map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter: {
+			ConfiguredName: cfg.PrimaryAdapter,
+			State:          probe.StateDown,
+		},
+		cfg.SecondaryAdapter: {
+			ConfiguredName: cfg.SecondaryAdapter,
+			State:          probe.StateHealthy,
+		},
+	}
+
+	// 1. Primary goes down. Under ask_first policy, active link must NOT switch automatically!
+	eng.handleProbeCycle(downStats)
+
+	st := eng.GetStatus()
+	if st.ActiveLink != LinkPrimary {
+		t.Fatalf("expected ActiveLink to stay Primary in ask_first mode, got %s", st.ActiveLink)
+	}
+	if st.PendingRecommendation == nil {
+		t.Fatalf("expected PendingRecommendation to be set")
+	}
+	if st.PendingRecommendation.Action != "switch_secondary" {
+		t.Errorf("expected recommendation action 'switch_secondary', got %s", st.PendingRecommendation.Action)
+	}
+
+	// Verify notification sent with interactive action buttons
+	if mockNotifier.Count() != 1 {
+		t.Fatalf("expected 1 toast notification, got %d", mockNotifier.Count())
+	}
+	lastToast := mockNotifier.Last()
+	if len(lastToast.Actions) < 2 {
+		t.Fatalf("expected at least 2 action buttons, got %d", len(lastToast.Actions))
+	}
+	if lastToast.Actions[0].URL != "tsundereroute://action?cmd=switch_secondary" {
+		t.Errorf("expected button URL 'tsundereroute://action?cmd=switch_secondary', got %s", lastToast.Actions[0].URL)
+	}
+	if lastToast.Actions[1].URL != "tsundereroute://action?cmd=ignore" {
+		t.Errorf("expected button URL 'tsundereroute://action?cmd=ignore', got %s", lastToast.Actions[1].URL)
+	}
+
+	// 2. Cooldown check: second cycle with down primary should NOT send another toast
+	eng.handleProbeCycle(downStats)
+	if mockNotifier.Count() != 1 {
+		t.Errorf("expected toast count to remain 1 due to cooldown, got %d", mockNotifier.Count())
+	}
+
+	// 3. User clicks Switch Now: ExecuteAction("switch_secondary", "")
+	if err := eng.ExecuteAction("switch_secondary", ""); err != nil {
+		t.Fatalf("ExecuteAction switch_secondary failed: %v", err)
+	}
+
+	st = eng.GetStatus()
+	if st.ActiveLink != LinkSecondary {
+		t.Errorf("expected ActiveLink to be Secondary after user action, got %s", st.ActiveLink)
+	}
+	if st.PendingRecommendation != nil {
+		t.Errorf("expected PendingRecommendation to be cleared after action, got %+v", st.PendingRecommendation)
+	}
+
+	// 4. Primary recovers while on Secondary: ask_first recommends switch_primary
+	mockNotifier.Clear()
+	cfg.ToastCooldownSec = 0 // allow toast without waiting 60s
+	recoveryStats := map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter: {
+			ConfiguredName:       cfg.PrimaryAdapter,
+			State:                probe.StateHealthy,
+			ConsecutiveSuccesses: 2,
+		},
+		cfg.SecondaryAdapter: {
+			ConfiguredName: cfg.SecondaryAdapter,
+			State:          probe.StateHealthy,
+		},
+	}
+
+	eng.handleProbeCycle(recoveryStats)
+	st = eng.GetStatus()
+	if st.ActiveLink != LinkSecondary {
+		t.Fatalf("expected ActiveLink to remain Secondary until confirmed, got %s", st.ActiveLink)
+	}
+	if st.PendingRecommendation == nil || st.PendingRecommendation.Action != "switch_primary" {
+		t.Fatalf("expected switch_primary recommendation, got %+v", st.PendingRecommendation)
+	}
+	if mockNotifier.Count() != 1 {
+		t.Fatalf("expected 1 recovery notification, got %d", mockNotifier.Count())
+	}
+
+	// 5. User confirms recovery switch
+	if err := eng.ExecuteAction("switch_primary", ""); err != nil {
+		t.Fatalf("ExecuteAction switch_primary failed: %v", err)
+	}
+	st = eng.GetStatus()
+	if st.ActiveLink != LinkPrimary {
+		t.Errorf("expected ActiveLink to be Primary after confirmation, got %s", st.ActiveLink)
+	}
+	if st.PendingRecommendation != nil {
+		t.Errorf("expected PendingRecommendation to be cleared, got %+v", st.PendingRecommendation)
+	}
+}
+
+func TestEngineIgnoreAction(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.FailoverPolicy = "ask_first"
+	mockNotifier := notify.NewMockNotifier()
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, nil, prober, mockNotifier)
+
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateDown},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy},
+	})
+
+	st := eng.GetStatus()
+	if st.PendingRecommendation == nil {
+		t.Fatalf("expected pending recommendation")
+	}
+
+	// User clicks ignore
+	if err := eng.ExecuteAction("ignore", ""); err != nil {
+		t.Fatalf("ExecuteAction ignore failed: %v", err)
+	}
+
+	st = eng.GetStatus()
+	if st.PendingRecommendation != nil {
+		t.Errorf("expected pending recommendation to be cleared on ignore, got %+v", st.PendingRecommendation)
+	}
+	if st.ActiveLink != LinkPrimary {
+		t.Errorf("expected ActiveLink to remain Primary, got %s", st.ActiveLink)
+	}
+}
+
+func TestEngineAskFirstWifiRoaming(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.FailoverPolicy = "ask_first"
+	cfg.AutoWifiRoaming = true
+	cfg.WifiPrioritySSIDs = []string{"Home_WiFi", "Hotspot_Fallback"}
+
+	var mu sync.Mutex
+	connectCalled := false
+
+	wifiMgr := wifi.NewWifiManager()
+	wifiMgr.SetFetchers(
+		func() ([]string, error) {
+			return []string{"Home_WiFi", "Hotspot_Fallback"}, nil
+		},
+		func(iface string) (string, string, error) {
+			return "Home_WiFi", "connected", nil
+		},
+	)
+	wifiMgr.SetConnectHandler(func(profile, ssid, iface string) error {
+		mu.Lock()
+		connectCalled = true
+		mu.Unlock()
+		return nil
+	})
+
+	mockNotifier := notify.NewMockNotifier()
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, wifiMgr, prober, mockNotifier)
+	eng.activeLink = LinkSecondary
+
+	// Secondary Wi-Fi fails
+	stats := map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateDown},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateDown, ConsecutiveFailures: 5},
+	}
+
+	eng.handleProbeCycle(stats)
+
+	mu.Lock()
+	didConnect := connectCalled
+	mu.Unlock()
+
+	// In ask_first mode, should NOT connect immediately
+	if didConnect {
+		t.Errorf("expected ask_first to NOT connect automatically before confirmation")
+	}
+
+	st := eng.GetStatus()
+	if st.PendingRecommendation == nil || st.PendingRecommendation.Action != "roam_wifi" {
+		t.Fatalf("expected roam_wifi recommendation, got %+v", st.PendingRecommendation)
+	}
+
+	// User confirms roam_wifi
+	if err := eng.ExecuteAction("roam_wifi", st.PendingRecommendation.Target); err != nil {
+		t.Fatalf("ExecuteAction roam_wifi failed: %v", err)
+	}
+
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	didConnectAfter := connectCalled
+	mu.Unlock()
+
+	if !didConnectAfter {
+		t.Errorf("expected wifi connection after ExecuteAction roam_wifi")
 	}
 }

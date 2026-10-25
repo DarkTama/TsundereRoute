@@ -1,13 +1,17 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"math/rand"
+	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
+	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
@@ -41,6 +45,15 @@ type Event struct {
 	Quote     string    `json:"quote"`
 }
 
+// Recommendation holds a pending failover recommendation in ask_first mode
+type Recommendation struct {
+	Action    string    `json:"action"` // "switch_secondary" | "switch_primary" | "roam_wifi"
+	Target    string    `json:"target"` // adapter name or SSID
+	Title     string    `json:"title"`
+	Message   string    `json:"message"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 // Engine coordinates prober, routing manager, and wifi failover logic
 type Engine struct {
 	mu           sync.RWMutex
@@ -48,14 +61,17 @@ type Engine struct {
 	metricMgr    *routing.MetricManager
 	wifiMgr      *wifi.WifiManager
 	prober       *probe.Prober
+	notifier     notify.Notifier
 
-	mode         Mode
-	activeLink   ActiveLink
-	currentQuote string
-	startTime    time.Time
-	eventSeq     int64
-	events       []Event
-	maxEvents    int
+	mode                  Mode
+	activeLink            ActiveLink
+	pendingRecommendation *Recommendation
+	lastToastTime         time.Time
+	currentQuote          string
+	startTime             time.Time
+	eventSeq              int64
+	events                []Event
+	maxEvents             int
 
 	lastWifiTrigger time.Time
 	lastWifiRoam    time.Time
@@ -129,12 +145,20 @@ func randomQuote(list []string) string {
 }
 
 // NewEngine creates a new failover Engine
-func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wifi.WifiManager, prober *probe.Prober) *Engine {
+func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wifi.WifiManager, prober *probe.Prober, notifiers ...notify.Notifier) *Engine {
+	var n notify.Notifier
+	if len(notifiers) > 0 && notifiers[0] != nil {
+		n = notifiers[0]
+	} else {
+		n = notify.NewNotifier()
+	}
+
 	e := &Engine{
 		cfg:          cfg,
 		metricMgr:    metricMgr,
 		wifiMgr:      wifiMgr,
 		prober:       prober,
+		notifier:     n,
 		mode:         ModeAuto,
 		activeLink:   LinkPrimary,
 		currentQuote: "TsundereRoute initialized! I-it's not like I'm doing this for your sake or anything!",
@@ -151,6 +175,91 @@ func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wi
 
 	e.addEvent("info", "System Initialized", "TsundereRoute engine started in Auto mode", e.currentQuote)
 	return e
+}
+
+// SetNotifier updates the engine's notifier
+func (e *Engine) SetNotifier(n notify.Notifier) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.notifier = n
+}
+
+func (e *Engine) canSendToastLocked(cfg *config.Config) bool {
+	if !cfg.EnableWindowsToast || e.notifier == nil {
+		return false
+	}
+	cooldown := time.Duration(cfg.ToastCooldownSec) * time.Second
+	if cooldown <= 0 {
+		return true
+	}
+	return time.Since(e.lastToastTime) >= cooldown
+}
+
+// ExecuteAction executes a manual failover action triggered by toast or API
+func (e *Engine) ExecuteAction(cmd, ssid string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	cfg := e.cfg.Clone()
+	switch strings.ToLower(cmd) {
+	case "switch_secondary":
+		e.activeLink = LinkSecondary
+		e.pendingRecommendation = nil
+		quote := "You clicked it yourself! Don't blame me if your hotspot quota disappears!"
+		e.currentQuote = quote
+		e.addEventLocked("warn", "Action Executed", "Switched active metric to Secondary (Wi-Fi) per user request", quote)
+		if e.metricMgr != nil && routing.IsElevated() {
+			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric, cfg.SecondaryAdapter, cfg.SecondaryActiveMetric); err != nil {
+				e.addEventLocked("error", "Metric Apply Error", fmt.Sprintf("Failed to apply secondary metric: %v", err), "")
+			}
+		}
+
+	case "switch_primary":
+		e.activeLink = LinkPrimary
+		e.pendingRecommendation = nil
+		quote := "Hmph, back to cable like you should! Saving your precious mobile data now!"
+		e.currentQuote = quote
+		e.addEventLocked("success", "Action Executed", "Restored active metric to Primary (Ethernet) per user request", quote)
+		if e.metricMgr != nil && routing.IsElevated() {
+			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryActiveMetric, cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric); err != nil {
+				e.addEventLocked("error", "Metric Restore Error", fmt.Sprintf("Failed to restore primary metric: %v", err), "")
+			}
+		}
+
+	case "roam_wifi":
+		target := ssid
+		if target == "" && e.pendingRecommendation != nil && e.pendingRecommendation.Action == "roam_wifi" {
+			target = e.pendingRecommendation.Target
+		}
+		if target == "" {
+			return errors.New("no target SSID specified for roam_wifi")
+		}
+		e.roamingActive = true
+		e.fallbackSSID = target
+		e.lastWifiRoam = time.Now()
+		e.pendingRecommendation = nil
+		quote := fmt.Sprintf("Hopping over to Wi-Fi SSID '%s' as you commanded!", target)
+		e.currentQuote = quote
+		e.addEventLocked("warn", "Wi-Fi Roaming Executed", fmt.Sprintf("Connecting to Wi-Fi profile: %s per user action", target), quote)
+		if e.wifiMgr != nil {
+			go func(t, iface string) {
+				_ = e.wifiMgr.Connect(t, "", iface)
+			}(target, cfg.SecondaryAdapter)
+		}
+
+	case "ignore":
+		e.pendingRecommendation = nil
+		e.lastToastTime = time.Now()
+		quote := "Hmph! Ignoring my advice? Fine, enjoy your packet loss, baka!"
+		e.currentQuote = quote
+		e.addEventLocked("info", "Recommendation Ignored", "Dismissed failover recommendation", quote)
+
+	default:
+		return fmt.Errorf("unknown action command: %q", cmd)
+	}
+
+	e.notifySubscribersLocked()
+	return nil
 }
 
 // Start initiates the engine and applies initial metrics
@@ -325,6 +434,34 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 		return false
 	}
 
+	if cfg.FailoverPolicy == "ask_first" {
+		if e.pendingRecommendation == nil || e.pendingRecommendation.Action != "roam_wifi" || e.pendingRecommendation.Target != targetSSID {
+			e.pendingRecommendation = &Recommendation{
+				Action:    "roam_wifi",
+				Target:    targetSSID,
+				Title:     "Wi-Fi Roaming Recommended",
+				Message:   fmt.Sprintf("Current Wi-Fi is unresponsive. Hop to fallback SSID '%s'?", targetSSID),
+				CreatedAt: time.Now(),
+			}
+			quote := "Current Wi-Fi is unresponsive! Want me to hop over to another hotspot?"
+			e.currentQuote = quote
+			e.addEventLocked("warn", "Wi-Fi Roaming Recommended", fmt.Sprintf("Wi-Fi unresponsive. Recommended hopping to SSID: %s", targetSSID), quote)
+
+			if e.canSendToastLocked(cfg) {
+				e.lastToastTime = time.Now()
+				_ = e.notifier.Notify(notify.Notification{
+					Title:   "🎀 TsundereRoute - Wi-Fi Ngadat!",
+					Message: fmt.Sprintf("Wi-Fi sekarang lagi lelet/RTO! Mau pindah ke hotspot '%s' gak?", targetSSID),
+					Actions: []notify.ActionButton{
+						{Text: "⚡ Switch Wi-Fi", URL: fmt.Sprintf("tsundereroute://action?cmd=roam_wifi&ssid=%s", url.QueryEscape(targetSSID))},
+						{Text: "🛑 Ignore", URL: "tsundereroute://action?cmd=ignore"},
+					},
+				})
+			}
+		}
+		return true
+	}
+
 	e.lastWifiRoam = time.Now()
 	e.roamingActive = true
 	e.fallbackSSID = targetSSID
@@ -431,27 +568,67 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 
 	if primaryIsDown {
 		if secondaryIsUp {
-			// Failover condition: Primary is down, and Secondary is UP
-			if e.activeLink != LinkSecondary {
-				quote := randomQuote(failoverQuotes)
-				e.currentQuote = quote
-				e.activeLink = LinkSecondary
+			if cfg.FailoverPolicy == "ask_first" {
+				if e.activeLink != LinkSecondary {
+					if e.pendingRecommendation == nil || e.pendingRecommendation.Action != "switch_secondary" {
+						e.pendingRecommendation = &Recommendation{
+							Action:    "switch_secondary",
+							Target:    cfg.SecondaryAdapter,
+							Title:     "Switch to Wi-Fi?",
+							Message:   fmt.Sprintf("Primary (%s) is down! Recommend switching priority to Secondary (%s).", pStat.ConfiguredName, sStat.ConfiguredName),
+							CreatedAt: time.Now(),
+						}
+						quote := "Ethernet is completely dead! Should I switch to your hotspot, or are you hoarding your quota?"
+						e.currentQuote = quote
+						e.addEventLocked("warn", "Failover Recommended", fmt.Sprintf("Primary (%s) is down! Recommended: Switch to Secondary (%s)", pStat.ConfiguredName, sStat.ConfiguredName), quote)
 
-				msg := fmt.Sprintf("Primary (%s) is %s and Secondary (%s) is %s. Switching active metric to Secondary",
-					pStat.ConfiguredName, pStat.State, sStat.ConfiguredName, sStat.State)
-				e.addEventLocked("warn", "Failover Engaged", msg, quote)
+						if e.canSendToastLocked(cfg) {
+							e.lastToastTime = time.Now()
+							_ = e.notifier.Notify(notify.Notification{
+								Title:   "🎀 TsundereRoute - Jalur Kabel Ngambek!",
+								Message: "Ethernet lagi 100% RTO tuh! Mau pinjem kuota hotspot kamu gak, baka?!",
+								Actions: []notify.ActionButton{
+									{Text: "⚡ Switch Now", URL: "tsundereroute://action?cmd=switch_secondary"},
+									{Text: "🛑 Ignore", URL: "tsundereroute://action?cmd=ignore"},
+								},
+							})
+						}
+					}
+				}
+			} else {
+				// Failover condition: Primary is down, and Secondary is UP (auto mode)
+				if e.activeLink != LinkSecondary {
+					quote := randomQuote(failoverQuotes)
+					e.currentQuote = quote
+					e.activeLink = LinkSecondary
 
-				if e.metricMgr != nil && routing.IsElevated() {
-					if err := e.metricMgr.ApplyPair(
-						cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric,
-						cfg.SecondaryAdapter, cfg.SecondaryActiveMetric,
-					); err != nil {
-						e.addEventLocked("error", "Metric Apply Error", fmt.Sprintf("Failed to apply failover metrics: %v", err), "")
+					msg := fmt.Sprintf("Primary (%s) is %s and Secondary (%s) is %s. Switching active metric to Secondary",
+						pStat.ConfiguredName, pStat.State, sStat.ConfiguredName, sStat.State)
+					e.addEventLocked("warn", "Failover Engaged", msg, quote)
+
+					if e.metricMgr != nil && routing.IsElevated() {
+						if err := e.metricMgr.ApplyPair(
+							cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric,
+							cfg.SecondaryAdapter, cfg.SecondaryActiveMetric,
+						); err != nil {
+							e.addEventLocked("error", "Metric Apply Error", fmt.Sprintf("Failed to apply failover metrics: %v", err), "")
+						}
+					}
+
+					if e.canSendToastLocked(cfg) {
+						e.lastToastTime = time.Now()
+						_ = e.notifier.Notify(notify.Notification{
+							Title:   "🎀 TsundereRoute",
+							Message: fmt.Sprintf("Ethernet dropped! Switched priority to %s.", sStat.ConfiguredName),
+						})
 					}
 				}
 			}
 		} else {
 			// Secondary is NOT up (DISCONNECTED or DOWN)
+			if e.pendingRecommendation != nil && e.pendingRecommendation.Action == "switch_secondary" {
+				e.pendingRecommendation = nil
+			}
 			// Do NOT switch metrics to dead secondary! Keep primary priority.
 			if e.activeLink == LinkSecondary {
 				e.activeLink = LinkPrimary
@@ -475,21 +652,63 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 		}
 	} else if primaryIsHealthy && pStat.ConsecutiveSuccesses >= cfg.RecoveryThreshold {
 		// Recovery condition: Primary is back and has reached recovery threshold
+		if e.pendingRecommendation != nil && e.pendingRecommendation.Action == "switch_secondary" {
+			e.pendingRecommendation = nil
+		}
+
 		if e.activeLink == LinkSecondary {
-			quote := randomQuote(recoveryQuotes)
-			e.currentQuote = quote
-			e.activeLink = LinkPrimary
+			if cfg.FailoverPolicy == "ask_first" {
+				if e.pendingRecommendation == nil || e.pendingRecommendation.Action != "switch_primary" {
+					e.pendingRecommendation = &Recommendation{
+						Action:    "switch_primary",
+						Target:    cfg.PrimaryAdapter,
+						Title:     "Switch Back to Ethernet?",
+						Message:   fmt.Sprintf("Primary (%s) has recovered! Recommend switching priority back to Primary.", pStat.ConfiguredName),
+						CreatedAt: time.Now(),
+					}
+					quote := "Ethernet is back online! Switch back now so you don't burn through mobile data!"
+					e.currentQuote = quote
+					e.addEventLocked("info", "Recovery Recommended", fmt.Sprintf("Primary (%s) has recovered. Recommended: Switch back to Primary", pStat.ConfiguredName), quote)
 
-			msg := fmt.Sprintf("Primary (%s) has recovered (%d consecutive probes ok). Restoring priority to Primary",
-				pStat.ConfiguredName, pStat.ConsecutiveSuccesses)
-			e.addEventLocked("success", "Failback Restored", msg, quote)
+					if cfg.NotifyOnRecovery && e.canSendToastLocked(cfg) {
+						e.lastToastTime = time.Now()
+						_ = e.notifier.Notify(notify.Notification{
+							Title:   "🟢 TsundereRoute: Ethernet Pulih!",
+							Message: "Ethernet udah sembuh! Balik ke kabel sekarang yuk biar kuota HP kamu hemat!",
+							Actions: []notify.ActionButton{
+								{Text: "🔄 Balik ke Kabel", URL: "tsundereroute://action?cmd=switch_primary"},
+								{Text: "🛑 Ignore", URL: "tsundereroute://action?cmd=ignore"},
+							},
+						})
+					}
+				}
+			} else {
+				quote := randomQuote(recoveryQuotes)
+				e.currentQuote = quote
+				e.activeLink = LinkPrimary
 
-			if e.metricMgr != nil && routing.IsElevated() {
-				if err := e.metricMgr.ApplyPair(
-					cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
-					cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
-				); err != nil {
-					e.addEventLocked("error", "Metric Restore Error", fmt.Sprintf("Failed to restore primary metrics: %v", err), "")
+				msg := fmt.Sprintf("Primary (%s) has recovered (%d consecutive probes ok). Restoring priority to Primary",
+					pStat.ConfiguredName, pStat.ConsecutiveSuccesses)
+				e.addEventLocked("success", "Failback Restored", msg, quote)
+
+				if e.metricMgr != nil && routing.IsElevated() {
+					if err := e.metricMgr.ApplyPair(
+						cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
+						cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
+					); err != nil {
+						e.addEventLocked("error", "Metric Restore Error", fmt.Sprintf("Failed to restore primary metrics: %v", err), "")
+					}
+				}
+
+				if cfg.NotifyOnRecovery && e.canSendToastLocked(cfg) {
+					e.lastToastTime = time.Now()
+					_ = e.notifier.Notify(notify.Notification{
+						Title:   "🟢 TsundereRoute: Ethernet Pulih!",
+						Message: "Ethernet udah sembuh! Balik ke kabel sekarang yuk biar kuota HP kamu hemat!",
+						Actions: []notify.ActionButton{
+							{Text: "🔄 Balik ke Kabel", URL: "tsundereroute://action?cmd=switch_primary"},
+						},
+					})
 				}
 			}
 		} else {
@@ -574,23 +793,25 @@ func (e *Engine) notifySubscribersLocked() {
 
 // EngineStatus is returned by the status API
 type EngineStatus struct {
-	Mode              Mode                           `json:"mode"`
-	ActiveLink        ActiveLink                     `json:"active_link"`
-	TsundereQuote     string                         `json:"tsundere_quote"`
-	IsAdmin           bool                           `json:"is_admin"`
-	UptimeSeconds     uint64                         `json:"uptime_seconds"`
-	Primary           *probe.InterfaceStats          `json:"primary"`
-	Secondary         *probe.InterfaceStats          `json:"secondary"`
-	WifiCurrentSSID   string                         `json:"wifi_current_ssid"`
-	WifiSSIDStatus    string                         `json:"wifi_ssid_status"` // "connected" | "disconnected" | "unknown"
-	WifiProfiles      []string                       `json:"wifi_profiles"`
-	WifiRoamingActive bool                           `json:"wifi_roaming_active"`
-	WifiRoamingStatus string                         `json:"wifi_roaming_status"` // "primary" | "roaming" | "disabled" | "idle"
-	WifiPreferredSSID string                         `json:"wifi_preferred_ssid"`
-	AutoWifiRoaming   bool                           `json:"auto_wifi_roaming"`
-	WifiPrioritySSIDs []string                       `json:"wifi_priority_ssids"`
-	RecentEvents      []Event                        `json:"recent_events"`
-	InterfacesSystem  []routing.InterfaceInfo        `json:"interfaces_system"`
+	Mode                  Mode                           `json:"mode"`
+	ActiveLink            ActiveLink                     `json:"active_link"`
+	FailoverPolicy        string                         `json:"failover_policy"`
+	PendingRecommendation *Recommendation                `json:"pending_recommendation,omitempty"`
+	TsundereQuote         string                         `json:"tsundere_quote"`
+	IsAdmin               bool                           `json:"is_admin"`
+	UptimeSeconds         uint64                         `json:"uptime_seconds"`
+	Primary               *probe.InterfaceStats          `json:"primary"`
+	Secondary             *probe.InterfaceStats          `json:"secondary"`
+	WifiCurrentSSID       string                         `json:"wifi_current_ssid"`
+	WifiSSIDStatus        string                         `json:"wifi_ssid_status"` // "connected" | "disconnected" | "unknown"
+	WifiProfiles          []string                       `json:"wifi_profiles"`
+	WifiRoamingActive     bool                           `json:"wifi_roaming_active"`
+	WifiRoamingStatus     string                         `json:"wifi_roaming_status"` // "primary" | "roaming" | "disabled" | "idle"
+	WifiPreferredSSID     string                         `json:"wifi_preferred_ssid"`
+	AutoWifiRoaming       bool                           `json:"auto_wifi_roaming"`
+	WifiPrioritySSIDs     []string                       `json:"wifi_priority_ssids"`
+	RecentEvents          []Event                        `json:"recent_events"`
+	InterfacesSystem      []routing.InterfaceInfo        `json:"interfaces_system"`
 }
 
 // GetStatus assembles complete system snapshot
@@ -602,6 +823,11 @@ func (e *Engine) GetStatus() EngineStatus {
 	uptime := uint64(time.Since(e.startTime).Seconds())
 	events := append([]Event(nil), e.events...)
 	roamingActive := e.roamingActive
+	var pendingRec *Recommendation
+	if e.pendingRecommendation != nil {
+		recCopy := *e.pendingRecommendation
+		pendingRec = &recCopy
+	}
 	cfg := e.cfg.Clone()
 	e.mu.RUnlock()
 
@@ -639,10 +865,12 @@ func (e *Engine) GetStatus() EngineStatus {
 	sysIfaces, _ := routing.GetAllInterfaces()
 
 	return EngineStatus{
-		Mode:              mode,
-		ActiveLink:        activeLink,
-		TsundereQuote:     quote,
-		IsAdmin:           routing.IsElevated(),
+		Mode:                  mode,
+		ActiveLink:            activeLink,
+		FailoverPolicy:        cfg.FailoverPolicy,
+		PendingRecommendation: pendingRec,
+		TsundereQuote:         quote,
+		IsAdmin:               routing.IsElevated(),
 		UptimeSeconds:     uptime,
 		Primary:           pStat,
 		Secondary:         sStat,

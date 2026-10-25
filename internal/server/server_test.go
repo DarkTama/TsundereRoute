@@ -250,4 +250,34 @@ func TestServerAPIEndpoints(t *testing.T) {
 	if csrfPresetRec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden for cross-origin preset save, got %d", csrfPresetRec.Code)
 	}
+
+	// 12. /api/action testing
+	actionSwitchReq := httptest.NewRequest(http.MethodPost, "/api/action", bytes.NewBufferString(`{"cmd":"switch_secondary"}`))
+	actionSwitchRec := httptest.NewRecorder()
+	mux.ServeHTTP(actionSwitchRec, actionSwitchReq)
+	if actionSwitchRec.Code != http.StatusOK {
+		t.Fatalf("expected /api/action switch_secondary 200, got %d: %s", actionSwitchRec.Code, actionSwitchRec.Body.String())
+	}
+
+	actionIgnoreReq := httptest.NewRequest(http.MethodPost, "/api/action", bytes.NewBufferString(`{"cmd":"ignore"}`))
+	actionIgnoreRec := httptest.NewRecorder()
+	mux.ServeHTTP(actionIgnoreRec, actionIgnoreReq)
+	if actionIgnoreRec.Code != http.StatusOK {
+		t.Fatalf("expected /api/action ignore 200, got %d: %s", actionIgnoreRec.Code, actionIgnoreRec.Body.String())
+	}
+
+	actionInvalidReq := httptest.NewRequest(http.MethodPost, "/api/action", bytes.NewBufferString(`{"cmd":"unknown_cmd"}`))
+	actionInvalidRec := httptest.NewRecorder()
+	mux.ServeHTTP(actionInvalidRec, actionInvalidReq)
+	if actionInvalidRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected /api/action unknown_cmd 400, got %d", actionInvalidRec.Code)
+	}
+
+	csrfActionReq := httptest.NewRequest(http.MethodPost, "/api/action", bytes.NewBufferString(`{"cmd":"switch_secondary"}`))
+	csrfActionReq.Header.Set("Origin", "http://malicious-site.com")
+	csrfActionRec := httptest.NewRecorder()
+	handler.ServeHTTP(csrfActionRec, csrfActionReq)
+	if csrfActionRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for cross-origin action POST, got %d", csrfActionRec.Code)
+	}
 }
