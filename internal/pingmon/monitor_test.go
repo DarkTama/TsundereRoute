@@ -231,3 +231,48 @@ func TestMonitorRateWarning(t *testing.T) {
 		t.Errorf("expected no RateWarning when interval is 1000ms")
 	}
 }
+
+func TestMonitorSaveDeletePreset(t *testing.T) {
+	d := Deps{
+		Pinger: icmp.PingerFunc(func(src, dst net.IP, ttl int, timeout time.Duration) icmp.Result {
+			return icmp.Result{Status: icmp.StatusOK, RTT: 5.0}
+		}),
+		Now: time.Now,
+	}
+
+	m := New(d)
+	cfg := config.DefaultPingMon()
+	cfg.ActivePreset = "Default"
+	cfg.Presets = []config.PingPreset{{Name: "Default", Targets: []string{"1.1.1.1", "8.8.8.8"}}}
+	m.Apply(cfg)
+
+	// Save preset with currently monitored targets
+	newCfg, err := m.SavePreset("Gaming")
+	if err != nil {
+		t.Fatalf("SavePreset failed: %v", err)
+	}
+	if newCfg.ActivePreset != "Gaming" {
+		t.Fatalf("expected ActivePreset Gaming, got %s", newCfg.ActivePreset)
+	}
+	if len(newCfg.Presets) != 2 {
+		t.Fatalf("expected 2 presets, got %d", len(newCfg.Presets))
+	}
+
+	// Delete Default should fail
+	if _, err := m.DeletePreset("Default"); err == nil {
+		t.Fatal("expected error deleting Default preset")
+	}
+
+	// Delete Gaming preset
+	delCfg, err := m.DeletePreset("Gaming")
+	if err != nil {
+		t.Fatalf("DeletePreset failed: %v", err)
+	}
+	if delCfg.ActivePreset != "Default" {
+		t.Fatalf("expected active preset reset to Default, got %s", delCfg.ActivePreset)
+	}
+	if len(delCfg.Presets) != 1 {
+		t.Fatalf("expected 1 preset, got %d", len(delCfg.Presets))
+	}
+}
+

@@ -80,6 +80,8 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/pingmon/start", s.handlePingMonStart)
 	mux.HandleFunc("/api/pingmon/stop", s.handlePingMonStop)
 	mux.HandleFunc("/api/pingmon/config", s.handlePingMonConfig)
+	mux.HandleFunc("/api/pingmon/preset/save", s.handlePingMonPresetSave)
+	mux.HandleFunc("/api/pingmon/preset/delete", s.handlePingMonPresetDelete)
 	mux.HandleFunc("/api/pingmon/export.csv", s.handlePingMonExportCSV)
 
 	// Embedded Static Assets
@@ -556,6 +558,95 @@ func (s *Server) handlePingMonConfig(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *Server) handlePingMonPresetSave(w http.ResponseWriter, r *http.Request) {
+	if s.pingmon == nil {
+		http.Error(w, "pingmon not initialized", http.StatusServiceUnavailable)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		Name    string   `json:"name"`
+		Targets []string `json:"targets,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset name is required"})
+		return
+	}
+
+	var newCfg config.PingMonConfig
+	var err error
+	if len(req.Targets) > 0 {
+		newCfg, err = s.pingmon.SavePresetTargets(req.Name, req.Targets)
+	} else {
+		newCfg, err = s.pingmon.SavePreset(req.Name)
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	if s.cfg != nil {
+		_ = s.cfg.SetPingMon(newCfg)
+		if s.configPath != "" {
+			_ = config.Save(s.configPath, s.cfg)
+		}
+	}
+
+	writeJSON(w, http.StatusOK, newCfg)
+}
+
+func (s *Server) handlePingMonPresetDelete(w http.ResponseWriter, r *http.Request) {
+	if s.pingmon == nil {
+		http.Error(w, "pingmon not initialized", http.StatusServiceUnavailable)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset name is required"})
+		return
+	}
+	if strings.EqualFold(req.Name, "Default") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cannot delete Default preset"})
+		return
+	}
+
+	newCfg, err := s.pingmon.DeletePreset(req.Name)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	if s.cfg != nil {
+		_ = s.cfg.SetPingMon(newCfg)
+		if s.configPath != "" {
+			_ = config.Save(s.configPath, s.cfg)
+		}
+	}
+
+	writeJSON(w, http.StatusOK, newCfg)
 }
 
 func (s *Server) handlePingMonExportCSV(w http.ResponseWriter, r *http.Request) {

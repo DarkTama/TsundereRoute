@@ -191,3 +191,74 @@ func (c *Config) SetPingMon(p PingMonConfig) error {
 	c.mu.Unlock()
 	return nil
 }
+
+// SavePreset adds or updates a preset in PingMonConfig with the given name and targets.
+// It also sets ActivePreset to name.
+func (p *PingMonConfig) SavePreset(name string, targets []string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 64 {
+		return fmt.Errorf("preset name must be non-empty and <= 64 characters")
+	}
+	if len(targets) == 0 {
+		return fmt.Errorf("preset must contain at least one target")
+	}
+	if len(targets) > maxTargetsPerPreset {
+		return fmt.Errorf("preset cannot have more than %d targets", maxTargetsPerPreset)
+	}
+	tseen := map[string]bool{}
+	for _, t := range targets {
+		if err := ValidateTarget(t); err != nil {
+			return fmt.Errorf("preset %q: %w", name, err)
+		}
+		if tseen[t] {
+			return fmt.Errorf("preset %q: duplicate target %q", name, t)
+		}
+		tseen[t] = true
+	}
+
+	found := false
+	for i, ps := range p.Presets {
+		if strings.EqualFold(ps.Name, name) {
+			p.Presets[i].Name = name
+			p.Presets[i].Targets = append([]string(nil), targets...)
+			found = true
+			break
+		}
+	}
+	if !found {
+		if len(p.Presets) >= maxPresets {
+			return fmt.Errorf("maximum number of presets reached (%d)", maxPresets)
+		}
+		p.Presets = append(p.Presets, PingPreset{
+			Name:    name,
+			Targets: append([]string(nil), targets...),
+		})
+	}
+	p.ActivePreset = name
+	return nil
+}
+
+// DeletePreset removes a preset by name. Cannot delete "Default".
+func (p *PingMonConfig) DeletePreset(name string) error {
+	name = strings.TrimSpace(name)
+	if strings.EqualFold(name, "Default") {
+		return fmt.Errorf("cannot delete Default preset")
+	}
+	idx := -1
+	for i, ps := range p.Presets {
+		if strings.EqualFold(ps.Name, name) {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		return fmt.Errorf("preset %q not found", name)
+	}
+
+	p.Presets = append(p.Presets[:idx], p.Presets[idx+1:]...)
+	if strings.EqualFold(p.ActivePreset, name) {
+		p.ActivePreset = "Default"
+	}
+	return nil
+}
+

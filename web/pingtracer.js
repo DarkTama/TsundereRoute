@@ -21,6 +21,8 @@
   const elStatusText = document.getElementById('tracer-status-text');
   const elBtnToggle = document.getElementById('btn-toggle-running');
   const elSelectPreset = document.getElementById('select-preset');
+  const elBtnSavePreset = document.getElementById('btn-save-preset');
+  const elBtnDeletePreset = document.getElementById('btn-delete-preset');
   const elInputNewTarget = document.getElementById('input-new-target');
   const elBtnAddTarget = document.getElementById('btn-add-target');
   const elSelectScale = document.getElementById('select-scale');
@@ -388,24 +390,38 @@
     if (!elTimeAxisCanvas || !timeAxisCtx) return;
     const canvas = elTimeAxisCanvas;
     const ctx = timeAxisCtx;
-    const w = canvas.width;
-    const h = canvas.height;
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.floor(rect.width) || Math.floor(canvas.width / dpr);
+    const cssH = Math.floor(rect.height) || 36;
 
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    // Dark background matching timeline card
     ctx.fillStyle = '#080a0f';
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(0, 0, cssW, cssH);
 
     // Get time span
     const intervalSec = (currentStatus && currentStatus.interval_ms ? currentStatus.interval_ms : 1000) / 1000;
     const totalSpanSec = samplesPerView * intervalSec;
 
+    ctx.strokeStyle = '#30363d';
+    ctx.lineWidth = 1;
     ctx.fillStyle = '#8b949e';
-    ctx.font = '11px sans-serif';
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace';
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    ctx.textBaseline = 'top';
+
+    // Top subtle divider line
+    ctx.beginPath();
+    ctx.moveTo(0, 0.5);
+    ctx.lineTo(cssW, 0.5);
+    ctx.stroke();
 
     const tickSteps = 5;
     for (let i = 0; i <= tickSteps; i++) {
-      const x = (i / tickSteps) * w;
+      const x = Math.round((i / tickSteps) * (cssW - 2)) + 1;
       const offsetSec = Math.round((tickSteps - i) * (totalSpanSec / tickSteps) + (viewOffsetSamples * intervalSec));
       let label = '';
       if (offsetSec === 0) {
@@ -417,8 +433,19 @@
         const s = offsetSec % 60;
         label = s === 0 ? `-${m}m` : `-${m}m${s}s`;
       }
-      ctx.fillText(label, Math.max(25, Math.min(w - 25, x)), h / 2);
+
+      // Draw small vertical tick mark
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 2);
+      ctx.lineTo(x + 0.5, 9);
+      ctx.stroke();
+
+      // Clear integer baseline for labels
+      const textX = Math.max(26, Math.min(cssW - 26, x));
+      ctx.fillText(label, textX, 15);
     }
+
+    ctx.restore();
   }
 
   // --- Controls & API actions ---
@@ -521,9 +548,62 @@
     }
   }
 
+  async function savePreset() {
+    const name = window.prompt('Enter name for preset:');
+    if (!name || !name.trim()) return;
+    const trimmed = name.trim();
+
+    try {
+      const res = await fetch('/api/pingmon/preset/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: trimmed })
+      });
+      if (res.ok) {
+        currentConfig = await res.json();
+        updatePresetDropdown();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert('Failed to save preset: ' + (err.error || res.statusText));
+      }
+    } catch (e) {
+      alert('Failed to save preset: ' + e.message);
+    }
+  }
+
+  async function deletePreset() {
+    if (!elSelectPreset) return;
+    const current = elSelectPreset.value;
+    if (!current || current.toLowerCase() === 'default') {
+      alert('Cannot delete the Default preset.');
+      return;
+    }
+
+    if (!window.confirm(`Delete preset "${current}"?`)) return;
+
+    try {
+      const res = await fetch('/api/pingmon/preset/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: current })
+      });
+      if (res.ok) {
+        currentConfig = await res.json();
+        updatePresetDropdown();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert('Failed to delete preset: ' + (err.error || res.statusText));
+      }
+    } catch (e) {
+      alert('Failed to delete preset: ' + e.message);
+    }
+  }
+
   function setupEventListeners() {
     if (elBtnToggle) elBtnToggle.onclick = toggleRunning;
     if (elSelectPreset) elSelectPreset.onchange = () => switchPreset(elSelectPreset.value);
+    if (elBtnSavePreset) elBtnSavePreset.onclick = savePreset;
+    if (elBtnDeletePreset) elBtnDeletePreset.onclick = deletePreset;
     if (elBtnAddTarget) elBtnAddTarget.onclick = addTarget;
     if (elInputNewTarget) {
       elInputNewTarget.onkeydown = (e) => {

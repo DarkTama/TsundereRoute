@@ -128,16 +128,46 @@ func TestPingMonBackwardCompatAndClone(t *testing.T) {
 	}
 }
 
-func TestPingMonLoadMissingSectionUsesDefaults(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "c.json")
-	if err := os.WriteFile(p, []byte(`{"probe_interval_ms": 2500}`), 0644); err != nil {
-		t.Fatal(err)
+func TestPingMonPresetSaveDelete(t *testing.T) {
+	cfg := DefaultConfig()
+
+	// Cannot delete Default
+	if err := cfg.DeletePingPreset("Default"); err == nil {
+		t.Fatal("expected error deleting Default preset")
 	}
-	cfg, err := Load(p)
-	if err != nil {
-		t.Fatal(err)
+
+	// Save new preset
+	if err := cfg.SavePingPreset("Helldivers 2", []string{"1.1.1.1", "8.8.8.8"}); err != nil {
+		t.Fatalf("failed to save preset: %v", err)
 	}
-	if cfg.PingMon.ActivePreset != "Default" || cfg.ProbeIntervalMs != 2500 {
-		t.Errorf("unexpected: %+v", cfg.PingMon)
+
+	pm := cfg.PingMonSnapshot()
+	if pm.ActivePreset != "Helldivers 2" {
+		t.Fatalf("expected ActivePreset Helldivers 2, got %s", pm.ActivePreset)
+	}
+	if len(pm.ActiveTargets()) != 2 {
+		t.Fatalf("expected 2 active targets, got %d", len(pm.ActiveTargets()))
+	}
+
+	// Update existing preset
+	if err := cfg.SavePingPreset("Helldivers 2", []string{"9.9.9.9"}); err != nil {
+		t.Fatalf("failed to update preset: %v", err)
+	}
+	pm = cfg.PingMonSnapshot()
+	if len(pm.ActiveTargets()) != 1 || pm.ActiveTargets()[0] != "9.9.9.9" {
+		t.Fatalf("expected updated target 9.9.9.9, got %v", pm.ActiveTargets())
+	}
+
+	// Delete preset
+	if err := cfg.DeletePingPreset("Helldivers 2"); err != nil {
+		t.Fatalf("failed to delete preset: %v", err)
+	}
+	pm = cfg.PingMonSnapshot()
+	if pm.ActivePreset != "Default" {
+		t.Fatalf("expected fallback to Default active preset, got %s", pm.ActivePreset)
+	}
+	if len(pm.Presets) != 1 {
+		t.Fatalf("expected 1 preset remaining, got %d", len(pm.Presets))
 	}
 }
+

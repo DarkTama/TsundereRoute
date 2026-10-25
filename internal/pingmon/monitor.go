@@ -625,3 +625,68 @@ func (m *Monitor) AdapterNames() []string {
 	}
 	return n
 }
+
+// CurrentTargets returns target IDs currently being monitored.
+func (m *Monitor) CurrentTargets() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.targets) > 0 {
+		out := make([]string, 0, len(m.targets))
+		for _, t := range m.targets {
+			out = append(out, t.id)
+		}
+		return out
+	}
+	return m.cfg.ActiveTargets()
+}
+
+// SavePresetTargets creates or updates a preset with the specified targets,
+// sets it as ActivePreset, and applies the updated config.
+func (m *Monitor) SavePresetTargets(name string, targets []string) (config.PingMonConfig, error) {
+	if len(targets) == 0 {
+		return m.Config(), errors.New("cannot save preset with empty targets")
+	}
+
+	m.mu.RLock()
+	cfg := m.cfg.Clone()
+	m.mu.RUnlock()
+
+	if err := cfg.SavePreset(name, targets); err != nil {
+		return m.Config(), err
+	}
+	if err := cfg.Validate(); err != nil {
+		return m.Config(), err
+	}
+
+	m.Apply(cfg)
+	return m.Config(), nil
+}
+
+// SavePreset saves the currently monitored targets as a named preset,
+// sets it as ActivePreset, and applies the config.
+func (m *Monitor) SavePreset(name string) (config.PingMonConfig, error) {
+	targets := m.CurrentTargets()
+	if len(targets) == 0 {
+		return m.Config(), errors.New("no targets currently monitored to save")
+	}
+	return m.SavePresetTargets(name, targets)
+}
+
+// DeletePreset removes a preset by name (cannot delete "Default").
+// If the deleted preset was active, switches ActivePreset to "Default".
+func (m *Monitor) DeletePreset(name string) (config.PingMonConfig, error) {
+	m.mu.RLock()
+	cfg := m.cfg.Clone()
+	m.mu.RUnlock()
+
+	if err := cfg.DeletePreset(name); err != nil {
+		return m.Config(), err
+	}
+	if err := cfg.Validate(); err != nil {
+		return m.Config(), err
+	}
+
+	m.Apply(cfg)
+	return m.Config(), nil
+}
+

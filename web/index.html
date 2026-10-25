@@ -182,7 +182,7 @@
       </section>
     </main>
 
-    <!-- Ping Tracer Summary Card -->
+    <!-- Ping Tracer Executive Summary Card -->
     <section class="card pingmon-summary-card" id="card-pingmon">
       <div class="card-header pingmon-card-header">
         <div class="adapter-title-group">
@@ -196,8 +196,49 @@
           <a href="/pingtracer" class="btn btn-secondary btn-small" style="text-decoration:none; display:inline-flex; align-items:center; gap:4px;">Detail →</a>
         </div>
       </div>
-      <div class="pingmon-targets-list" id="pingmon-targets-container">
-        <div class="empty-log" id="pingmon-loading-notice">Connecting to Ping Tracer...</div>
+
+      <!-- Headline Status Banner -->
+      <div class="pingmon-headline-banner banner-stable" id="pingmon-headline-banner">
+        <span id="pingmon-headline-text">Connecting to Ping Tracer...</span>
+      </div>
+
+      <!-- Dual Diagnostic Rows: LAN Gateway vs Internet Uplink -->
+      <div class="pingmon-diag-list" id="pingmon-diag-list">
+        <!-- LAN Gateway Diagnostic Row -->
+        <div class="pingmon-diag-row" id="diag-row-gateway">
+          <div class="pingmon-diag-info">
+            <div class="pingmon-diag-top">
+              <span class="diag-tag">LAN Gateway</span>
+              <span class="diag-target-title" id="diag-gw-title">gateway</span>
+            </div>
+            <div class="pingmon-diag-meta" id="diag-gw-meta">Loss: 0.0% | Latency: --</div>
+          </div>
+          <div class="pingmon-diag-right">
+            <canvas id="diag-gw-canvas" class="pingmon-mini-canvas" width="180" height="26"></canvas>
+            <span class="pingmon-health-badge health-good" id="diag-gw-badge">OK</span>
+          </div>
+        </div>
+
+        <!-- Internet Uplink Diagnostic Row -->
+        <div class="pingmon-diag-row" id="diag-row-internet">
+          <div class="pingmon-diag-info">
+            <div class="pingmon-diag-top">
+              <span class="diag-tag">Internet Uplink</span>
+              <span class="diag-target-title" id="diag-inet-title">1.1.1.1</span>
+            </div>
+            <div class="pingmon-diag-meta" id="diag-inet-meta">Loss: 0.0% | Latency: --</div>
+          </div>
+          <div class="pingmon-diag-right">
+            <canvas id="diag-inet-canvas" class="pingmon-mini-canvas" width="180" height="26"></canvas>
+            <span class="pingmon-health-badge health-good" id="diag-inet-badge">OK</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Footer / Action -->
+      <div class="pingmon-summary-footer">
+        <span class="pingmon-footer-counts" id="pingmon-footer-counts">-- Targets Monitored</span>
+        <a href="/pingtracer" id="pingmon-footer-btn" class="btn btn-primary btn-small" style="text-decoration:none; display:inline-flex; align-items:center; gap:4px;">Open Full Ping Tracer →</a>
       </div>
     </section>
 

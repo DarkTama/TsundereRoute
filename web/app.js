@@ -606,13 +606,36 @@
 
   // --- Ping Tracer Summary Component ---
   const elPingmonStatus = document.getElementById('pingmon-summary-status');
-  const elPingmonTargets = document.getElementById('pingmon-targets-container');
-  const pingmonTargetRows = new Map();
+  const elPingmonHeadline = document.getElementById('pingmon-headline-banner');
+  const elPingmonHeadlineText = document.getElementById('pingmon-headline-text');
+  const elDiagGwTitle = document.getElementById('diag-gw-title');
+  const elDiagGwMeta = document.getElementById('diag-gw-meta');
+  const elDiagGwBadge = document.getElementById('diag-gw-badge');
+  const elDiagGwCanvas = document.getElementById('diag-gw-canvas');
+  const elDiagInetTitle = document.getElementById('diag-inet-title');
+  const elDiagInetMeta = document.getElementById('diag-inet-meta');
+  const elDiagInetBadge = document.getElementById('diag-inet-badge');
+  const elDiagInetCanvas = document.getElementById('diag-inet-canvas');
+  const elPingmonCounts = document.getElementById('pingmon-footer-counts');
+  const elPingmonBtn = document.getElementById('pingmon-footer-btn');
+
+  const diagHistory = {
+    gateway: { id: null, canvas: null, ctx: null, samples: [] },
+    internet: { id: null, canvas: null, ctx: null, samples: [] }
+  };
   let pingmonSSE = null;
   let pingmonPollTimer = null;
 
   function initPingMon() {
-    if (!elPingmonTargets) return;
+    if (!document.getElementById('card-pingmon')) return;
+    if (elDiagGwCanvas) {
+      diagHistory.gateway.canvas = elDiagGwCanvas;
+      diagHistory.gateway.ctx = elDiagGwCanvas.getContext('2d');
+    }
+    if (elDiagInetCanvas) {
+      diagHistory.internet.canvas = elDiagInetCanvas;
+      diagHistory.internet.ctx = elDiagInetCanvas.getContext('2d');
+    }
     setupPingMonSSE();
   }
 
@@ -661,10 +684,108 @@
     }
   }
 
+  function evaluateTarget(t) {
+    const s = t.stats || t.Stats || {};
+    const loss = s.loss_pct !== undefined ? s.loss_pct : (s.LossPct || 0);
+    const sent = s.sent !== undefined ? s.sent : (s.Sent || 0);
+    const ok = s.ok !== undefined ? s.ok : (s.OK || 0);
+    const lastMs = s.last_ms !== undefined ? s.last_ms : (s.Last !== undefined ? s.Last : -1);
+    const avgMs = s.avg_ms !== undefined ? s.avg_ms : (s.Avg !== undefined ? s.Avg : -1);
+    const lastState = t.last_status || t.LastState || '';
+    const blocked = t.blocked !== undefined ? t.blocked : !!t.Blocked;
+
+    const isRTO = lastState === 'timeout' || (sent > 0 && ok === 0) || (sent > 0 && lastMs < 0 && loss >= 100);
+    const isDegraded = blocked || isRTO || loss > 0 || lastState === 'error';
+
+    let score = 0;
+    if (blocked) {
+      score = 3000;
+    } else if (isRTO) {
+      score = 2000 + loss;
+    } else if (lastState === 'error') {
+      score = 1500 + loss;
+    } else if (loss > 0) {
+      score = 1000 + loss;
+    }
+
+    return {
+      loss,
+      sent,
+      ok,
+      lastMs,
+      avgMs,
+      lastState,
+      blocked,
+      isRTO,
+      isDegraded,
+      score
+    };
+  }
+
+  function updateDiagnosticRow(slotKey, target, titleEl, metaEl, badgeEl, delta) {
+    if (!target) return;
+    const id = target.id || target.ID;
+    const disp = target.display || target.Display || target.name || target.Name || id;
+    const ev = evaluateTarget(target);
+
+    if (titleEl) {
+      titleEl.textContent = disp;
+    }
+
+    if (metaEl) {
+      const lastStr = ev.lastMs >= 0 ? `${ev.lastMs.toFixed(1)}ms` : (ev.isRTO ? 'RTO' : '--');
+      const avgStr = ev.avgMs >= 0 ? `${ev.avgMs.toFixed(1)}ms` : '--';
+      metaEl.textContent = `Loss: ${ev.loss.toFixed(1)}% | Latency: ${lastStr} | Avg: ${avgStr}`;
+    }
+
+    if (badgeEl) {
+      let bClass = 'health-good';
+      let bText = 'OK';
+      if (ev.blocked) {
+        bClass = 'health-bad';
+        bText = 'BLOCKED';
+      } else if (ev.isRTO) {
+        bClass = 'health-bad';
+        bText = 'TIMEOUT';
+      } else if (ev.loss >= 20) {
+        bClass = 'health-bad';
+        bText = `${ev.loss.toFixed(0)}% LOSS`;
+      } else if (ev.loss > 0) {
+        bClass = 'health-warn';
+        bText = `${ev.loss.toFixed(0)}% LOSS`;
+      } else if (ev.lastMs > 150) {
+        bClass = 'health-warn';
+        bText = 'HIGH RTT';
+      }
+      badgeEl.className = 'pingmon-health-badge ' + bClass;
+      badgeEl.textContent = bText;
+    }
+
+    const slot = diagHistory[slotKey];
+    if (slot && slot.canvas && slot.ctx) {
+      if (slot.id !== id) {
+        slot.id = id;
+        slot.samples = [];
+        fetch('/api/pingmon/history?target=' + encodeURIComponent(id))
+          .then(r => r.json())
+          .then(hist => {
+            if (Array.isArray(hist) && slot.id === id) {
+              slot.samples = hist.slice(-60);
+              renderMiniSparkline(slot.canvas, slot.ctx, slot.samples);
+            }
+          })
+          .catch(() => {});
+      } else if (delta && delta[id] && delta[id].length > 0) {
+        slot.samples = slot.samples.concat(delta[id]).slice(-60);
+      }
+      renderMiniSparkline(slot.canvas, slot.ctx, slot.samples);
+    }
+  }
+
   function handlePingMonUpdate(payload) {
     const st = payload.status || payload;
     const delta = payload.delta || {};
-    if (!st || !st.Targets && !st.targets) return;
+    if (!st || (!st.Targets && !st.targets)) return;
 
     const targets = st.targets || st.Targets || [];
     const running = st.running !== undefined ? st.running : st.Running;
@@ -676,142 +797,105 @@
       elPingmonStatus.textContent = `Preset: ${preset} | ${running ? 'Running' : 'Stopped'} | Interval: ${interval}ms | Source: ${source}`;
     }
 
-    const loadingNotice = document.getElementById('pingmon-loading-notice');
-    if (loadingNotice && targets.length > 0) {
-      loadingNotice.remove();
-    }
+    // Evaluate all targets
+    let healthyCount = 0;
+    let degradedCount = 0;
+    let worstTarget = null;
+    let worstEval = null;
 
-    const activeIds = new Set();
     for (const t of targets) {
-      const id = t.id || t.ID;
-      activeIds.add(id);
-
-      let entry = pingmonTargetRows.get(id);
-      if (!entry) {
-        const row = document.createElement('div');
-        row.className = 'pingmon-target-row';
-
-        const info = document.createElement('div');
-        info.className = 'pingmon-target-info';
-        const nameEl = document.createElement('div');
-        nameEl.className = 'pingmon-target-name';
-        const statsEl = document.createElement('div');
-        statsEl.className = 'pingmon-target-stats';
-        info.appendChild(nameEl);
-        info.appendChild(statsEl);
-
-        const right = document.createElement('div');
-        right.className = 'pingmon-target-right';
-        const canvas = document.createElement('canvas');
-        canvas.width = 180;
-        canvas.height = 26;
-        canvas.className = 'pingmon-mini-canvas';
-        const badge = document.createElement('span');
-        badge.className = 'pingmon-health-badge health-good';
-        badge.textContent = 'OK';
-        right.appendChild(canvas);
-        right.appendChild(badge);
-
-        row.appendChild(info);
-        row.appendChild(right);
-        elPingmonTargets.appendChild(row);
-
-        entry = {
-          row: row,
-          nameEl: nameEl,
-          statsEl: statsEl,
-          badge: badge,
-          canvas: canvas,
-          ctx: canvas.getContext('2d'),
-          samples: [],
-          lastDisplay: '',
-          lastStatsText: '',
-          lastBadgeClass: '',
-          lastBadgeText: ''
-        };
-        pingmonTargetRows.set(id, entry);
-
-        // Fetch initial history
-        fetch('/api/pingmon/history?target=' + encodeURIComponent(id))
-          .then(r => r.json())
-          .then(hist => {
-            if (Array.isArray(hist)) {
-              entry.samples = hist.slice(-60);
-              renderMiniCanvas(entry);
-            }
-          })
-          .catch(() => {});
+      const ev = evaluateTarget(t);
+      if (ev.isDegraded) {
+        degradedCount++;
+      } else {
+        healthyCount++;
       }
 
-      // Update name if changed
-      const disp = t.display || t.Display || t.name || t.Name || id;
-      if (entry.lastDisplay !== disp) {
-        entry.nameEl.textContent = disp;
-        entry.lastDisplay = disp;
-      }
-
-      // Update stats if changed
-      const s = t.stats || t.Stats || {};
-      const loss = s.loss_pct !== undefined ? s.loss_pct : (s.LossPct || 0);
-      const last = (s.last_ms !== undefined ? s.last_ms : s.Last) >= 0 ? (s.last_ms !== undefined ? s.last_ms : s.Last).toFixed(1) + 'ms' : '--';
-      const avg = (s.avg_ms !== undefined ? s.avg_ms : s.Avg) >= 0 ? (s.avg_ms !== undefined ? s.avg_ms : s.Avg).toFixed(1) + 'ms' : '--';
-      const max = (s.max_ms !== undefined ? s.max_ms : s.Max) >= 0 ? (s.max_ms !== undefined ? s.max_ms : s.Max).toFixed(1) + 'ms' : '--';
-      const statsText = `Loss: ${loss.toFixed(1)}% | Last: ${last} | Avg: ${avg} | Max: ${max}`;
-      if (entry.lastStatsText !== statsText) {
-        entry.statsEl.textContent = statsText;
-        entry.lastStatsText = statsText;
-      }
-
-      // Update badge if changed
-      let bClass = 'health-good';
-      let bText = 'OK';
-      const isBlocked = t.blocked !== undefined ? t.blocked : t.Blocked;
-      const sent = s.sent !== undefined ? s.sent : (s.Sent || 0);
-      const okCount = s.ok !== undefined ? s.ok : (s.OK || 0);
-      if (isBlocked) {
-        bClass = 'health-bad';
-        bText = 'BLOCKED';
-      } else if (loss >= 20 || (okCount === 0 && sent > 0)) {
-        bClass = 'health-bad';
-        bText = loss.toFixed(0) + '% LOSS';
-      } else if (loss > 0 || ((s.last_ms !== undefined ? s.last_ms : s.Last) > 150)) {
-        bClass = 'health-warn';
-        bText = loss.toFixed(0) + '% LOSS';
-      }
-      if (entry.lastBadgeClass !== bClass) {
-        entry.badge.className = 'pingmon-health-badge ' + bClass;
-        entry.lastBadgeClass = bClass;
-      }
-      if (entry.lastBadgeText !== bText) {
-        entry.badge.textContent = bText;
-        entry.lastBadgeText = bText;
-      }
-
-      // Append delta samples and render
-      if (delta[id] && delta[id].length > 0) {
-        entry.samples = entry.samples.concat(delta[id]).slice(-60);
-        renderMiniCanvas(entry);
+      if (!worstEval || ev.score > worstEval.score) {
+        worstEval = ev;
+        worstTarget = t;
       }
     }
 
-    // Remove inactive rows
-    for (const [id, entry] of pingmonTargetRows.entries()) {
-      if (!activeIds.has(id)) {
-        entry.row.remove();
-        pingmonTargetRows.delete(id);
+    // Headline Status Banner
+    if (targets.length === 0) {
+      if (elPingmonHeadlineText) elPingmonHeadlineText.textContent = 'No monitored targets';
+      if (elPingmonHeadline) elPingmonHeadline.className = 'pingmon-headline-banner banner-stable';
+    } else if (!running) {
+      if (elPingmonHeadlineText) elPingmonHeadlineText.textContent = '⏸️ Ping Tracer Stopped';
+      if (elPingmonHeadline) elPingmonHeadline.className = 'pingmon-headline-banner banner-warn';
+    } else if (worstTarget && worstEval && worstEval.score > 0) {
+      const wName = worstTarget.display || worstTarget.name || worstTarget.id;
+      if (worstEval.blocked) {
+        if (elPingmonHeadlineText) elPingmonHeadlineText.textContent = `🔴 Blocked: ${wName} sends blocked by OS/VPN`;
+        if (elPingmonHeadline) elPingmonHeadline.className = 'pingmon-headline-banner banner-error';
+      } else if (worstEval.isRTO) {
+        if (elPingmonHeadlineText) elPingmonHeadlineText.textContent = `🔴 RTO Alert: ${wName} is timing out`;
+        if (elPingmonHeadline) elPingmonHeadline.className = 'pingmon-headline-banner banner-error';
+      } else {
+        const avgStr = worstEval.avgMs >= 0 ? `${Math.round(worstEval.avgMs)}ms` : '--';
+        if (elPingmonHeadlineText) elPingmonHeadlineText.textContent = `⚠️ Packet Loss Alert: ${wName} (${worstEval.loss.toFixed(0)}% loss, avg ${avgStr})`;
+        if (elPingmonHeadline) elPingmonHeadline.className = 'pingmon-headline-banner banner-warn';
       }
+    } else {
+      if (elPingmonHeadlineText) elPingmonHeadlineText.textContent = `🟢 All Targets Stable (0% loss across ${targets.length} hosts)`;
+      if (elPingmonHeadline) elPingmonHeadline.className = 'pingmon-headline-banner banner-stable';
+    }
+
+    // Select LAN Gateway & Internet Uplink targets
+    let gwTarget = targets.find(t => {
+      const id = (t.id || '').toLowerCase();
+      const nm = (t.name || '').toLowerCase();
+      const ip = t.ip || '';
+      return id === 'gateway' || nm === 'gateway' || id.includes('gateway') ||
+             ip.startsWith('192.168.') || ip.startsWith('10.') || ip.startsWith('172.16.');
+    }) || targets[0];
+
+    const publicCandidates = targets.filter(t => t !== gwTarget);
+    let inetTarget = null;
+    if (publicCandidates.length === 0) {
+      inetTarget = gwTarget;
+    } else {
+      let worstPub = null;
+      let worstPubScore = 0;
+      for (const pt of publicCandidates) {
+        const ev = evaluateTarget(pt);
+        if (ev.score > worstPubScore) {
+          worstPubScore = ev.score;
+          worstPub = pt;
+        }
+      }
+      if (worstPubScore > 0 && worstPub) {
+        inetTarget = worstPub;
+      } else {
+        inetTarget = publicCandidates.find(t => (t.id || '').includes('1.1.1.1')) ||
+                     publicCandidates.find(t => (t.id || '').includes('8.8.8.8')) ||
+                     publicCandidates.find(t => (t.id || '').includes('9.9.9.9')) ||
+                     publicCandidates[0];
+      }
+    }
+
+    // Render Dual Diagnostic Rows
+    updateDiagnosticRow('gateway', gwTarget, elDiagGwTitle, elDiagGwMeta, elDiagGwBadge, delta);
+    updateDiagnosticRow('internet', inetTarget, elDiagInetTitle, elDiagInetMeta, elDiagInetBadge, delta);
+
+    // Footer / Action
+    if (elPingmonCounts) {
+      elPingmonCounts.textContent = `${targets.length} Targets Monitored (${healthyCount} Healthy, ${degradedCount} Degraded/Down)`;
+    }
+    if (elPingmonBtn) {
+      elPingmonBtn.textContent = `Open Full Ping Tracer (${targets.length} Targets) →`;
     }
   }
 
-  function renderMiniCanvas(entry) {
-    const ctx = entry.ctx;
-    const w = entry.canvas.width;
-    const h = entry.canvas.height;
+  function renderMiniSparkline(canvas, ctx, samples) {
+    if (!canvas || !ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
     ctx.fillStyle = '#080a0f';
     ctx.fillRect(0, 0, w, h);
 
     const maxBars = 60;
-    const samples = entry.samples;
     const n = samples.length;
     if (n === 0) return;
 

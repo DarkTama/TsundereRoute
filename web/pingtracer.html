@@ -167,11 +167,12 @@
       border: 1px solid var(--border-subtle);
       border-radius: var(--radius-md);
       overflow: hidden;
+      padding: 4px 6px;
     }
 
     .time-axis-canvas {
       width: 100%;
-      height: 24px;
+      height: 36px;
       display: block;
     }
 
@@ -243,6 +244,8 @@
         <button id="btn-toggle-running" class="btn btn-primary btn-small">⏸ Stop</button>
         <label for="select-preset">Preset:</label>
         <select id="select-preset" class="tracer-select"></select>
+        <button id="btn-save-preset" class="btn btn-secondary btn-small" title="Save current targets as named preset">💾 Save Preset</button>
+        <button id="btn-delete-preset" class="btn btn-secondary btn-small" title="Delete current preset">🗑️ Delete</button>
       </div>
 
       <!-- Add Target -->

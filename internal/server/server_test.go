@@ -192,7 +192,48 @@ func TestServerAPIEndpoints(t *testing.T) {
 		t.Errorf("unexpected export.csv content: %s", csvContent)
 	}
 
-	// 10. CSRF check on corsMiddleware for POST
+	// 10. PingMon Preset Save and Delete
+	savePresetBody := []byte(`{"name": "Helldivers 2"}`)
+	reqSavePreset := httptest.NewRequest(http.MethodPost, "/api/pingmon/preset/save", bytes.NewBuffer(savePresetBody))
+	recSavePreset := httptest.NewRecorder()
+	mux.ServeHTTP(recSavePreset, reqSavePreset)
+	if recSavePreset.Code != http.StatusOK {
+		t.Fatalf("expected /api/pingmon/preset/save 200, got %d: %s", recSavePreset.Code, recSavePreset.Body.String())
+	}
+	var saveResp config.PingMonConfig
+	if err := json.NewDecoder(recSavePreset.Body).Decode(&saveResp); err != nil {
+		t.Fatalf("failed to decode preset save response: %v", err)
+	}
+	if saveResp.ActivePreset != "Helldivers 2" {
+		t.Fatalf("expected active_preset 'Helldivers 2', got %s", saveResp.ActivePreset)
+	}
+
+	// Deleting Default should return 400
+	delDefaultBody := []byte(`{"name": "Default"}`)
+	reqDelDefault := httptest.NewRequest(http.MethodPost, "/api/pingmon/preset/delete", bytes.NewBuffer(delDefaultBody))
+	recDelDefault := httptest.NewRecorder()
+	mux.ServeHTTP(recDelDefault, reqDelDefault)
+	if recDelDefault.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when deleting Default, got %d", recDelDefault.Code)
+	}
+
+	// Delete custom preset
+	delPresetBody := []byte(`{"name": "Helldivers 2"}`)
+	reqDelPreset := httptest.NewRequest(http.MethodPost, "/api/pingmon/preset/delete", bytes.NewBuffer(delPresetBody))
+	recDelPreset := httptest.NewRecorder()
+	mux.ServeHTTP(recDelPreset, reqDelPreset)
+	if recDelPreset.Code != http.StatusOK {
+		t.Fatalf("expected 200 when deleting preset, got %d: %s", recDelPreset.Code, recDelPreset.Body.String())
+	}
+	var delResp config.PingMonConfig
+	if err := json.NewDecoder(recDelPreset.Body).Decode(&delResp); err != nil {
+		t.Fatalf("failed to decode preset delete response: %v", err)
+	}
+	if delResp.ActivePreset != "Default" {
+		t.Fatalf("expected active_preset reset to Default, got %s", delResp.ActivePreset)
+	}
+
+	// 11. CSRF check on corsMiddleware for POST
 	handler := srv.corsMiddleware(mux)
 	csrfReq := httptest.NewRequest(http.MethodPost, "/api/pingmon/start", nil)
 	csrfReq.Header.Set("Origin", "http://malicious-site.com")
@@ -200,5 +241,13 @@ func TestServerAPIEndpoints(t *testing.T) {
 	handler.ServeHTTP(csrfRec, csrfReq)
 	if csrfRec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden for cross-origin POST, got %d", csrfRec.Code)
+	}
+
+	csrfPresetReq := httptest.NewRequest(http.MethodPost, "/api/pingmon/preset/save", bytes.NewBuffer(savePresetBody))
+	csrfPresetReq.Header.Set("Origin", "http://malicious-site.com")
+	csrfPresetRec := httptest.NewRecorder()
+	handler.ServeHTTP(csrfPresetRec, csrfPresetReq)
+	if csrfPresetRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for cross-origin preset save, got %d", csrfPresetRec.Code)
 	}
 }

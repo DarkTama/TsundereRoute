@@ -235,3 +235,34 @@ func Save(path string, cfg *Config) error {
 
 	return nil
 }
+
+// SavePingPreset saves targets as a named preset in PingMon, sets active preset, and validates.
+func (c *Config) SavePingPreset(name string, targets []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pm := c.PingMon.Clone()
+	if err := pm.SavePreset(name, targets); err != nil {
+		return err
+	}
+	if err := pm.Validate(); err != nil {
+		return err
+	}
+	c.PingMon = pm
+	return nil
+}
+
+// DeletePingPreset removes a preset by name from PingMon and validates.
+func (c *Config) DeletePingPreset(name string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pm := c.PingMon.Clone()
+	if err := pm.DeletePreset(name); err != nil {
+		return err
+	}
+	if err := pm.Validate(); err != nil {
+		return err
+	}
+	c.PingMon = pm
+	return nil
+}
+
