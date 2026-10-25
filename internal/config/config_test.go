@@ -77,3 +77,67 @@ func TestConfigValidation(t *testing.T) {
 		t.Error("expected error on empty probe targets")
 	}
 }
+
+func TestPingMonDefaultsAndValidation(t *testing.T) {
+	cfg := DefaultConfig()
+	pm := cfg.PingMon
+	if pm.IntervalMs != 1000 || pm.TimeoutMs != 1000 || pm.LogMode != LogFailures || !pm.Autostart {
+		t.Errorf("unexpected defaults: %+v", pm)
+	}
+	if got := pm.ActiveTargets(); len(got) != 5 || got[0] != GatewayKeyword {
+		t.Errorf("unexpected default targets: %v", got)
+	}
+
+	bad := []func(p *PingMonConfig){
+		func(p *PingMonConfig) { p.IntervalMs = 99 },
+		func(p *PingMonConfig) { p.LogMode = "bogus" },
+		func(p *PingMonConfig) { p.ActivePreset = "nope" },
+		func(p *PingMonConfig) { p.Presets[0].Targets = append(p.Presets[0].Targets, "bad host") },
+		func(p *PingMonConfig) { p.Presets[0].Targets = append(p.Presets[0].Targets, "1.1.1.1") },
+		func(p *PingMonConfig) { p.Presets = append(p.Presets, PingPreset{Name: "Default"}) },
+		func(p *PingMonConfig) { p.LogRetentionDays = 0 },
+	}
+	for i, mut := range bad {
+		c := DefaultConfig()
+		mut(&c.PingMon)
+		if err := c.Validate(); err == nil {
+			t.Errorf("case %d: expected validation error", i)
+		}
+	}
+}
+
+func TestPingMonBackwardCompatAndClone(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.PingMon.IntervalMs = 250
+
+	// A legacy payload without a pingmon section must not wipe it.
+	legacy := cfg.Clone()
+	legacy.PingMon = PingMonConfig{}
+	legacy.ProbeIntervalMs = 3000
+	if err := cfg.UpdateFrom(legacy); err != nil {
+		t.Fatalf("legacy update failed: %v", err)
+	}
+	if cfg.PingMon.IntervalMs != 250 || cfg.ProbeIntervalMs != 3000 {
+		t.Errorf("pingmon not preserved: %+v", cfg.PingMon)
+	}
+
+	cl := cfg.Clone()
+	cl.PingMon.Presets[0].Targets[0] = "changed"
+	if cfg.PingMon.Presets[0].Targets[0] == "changed" {
+		t.Error("Clone shares preset slices")
+	}
+}
+
+func TestPingMonLoadMissingSectionUsesDefaults(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(p, []byte(`{"probe_interval_ms": 2500}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PingMon.ActivePreset != "Default" || cfg.ProbeIntervalMs != 2500 {
+		t.Errorf("unexpected: %+v", cfg.PingMon)
+	}
+}

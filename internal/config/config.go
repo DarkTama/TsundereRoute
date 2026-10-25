@@ -60,6 +60,9 @@ type Config struct {
 
 	// AutoConnectFallbackWifi determines if TsundereRoute should attempt connecting to fallback SSIDs
 	AutoConnectFallbackWifi bool `json:"auto_connect_fallback_wifi"`
+
+	// PingMon configures the monitoring-only Ping Tracer feature
+	PingMon PingMonConfig `json:"pingmon"`
 }
 
 // DefaultConfig returns sensible default configurations
@@ -80,6 +83,7 @@ func DefaultConfig() *Config {
 		SecondaryInactiveMetric: 60,
 		AutoFailover:            true,
 		AutoConnectFallbackWifi: true,
+		PingMon:                 DefaultPingMon(),
 	}
 }
 
@@ -104,11 +108,16 @@ func (c *Config) Clone() *Config {
 		SecondaryInactiveMetric: c.SecondaryInactiveMetric,
 		AutoFailover:            c.AutoFailover,
 		AutoConnectFallbackWifi: c.AutoConnectFallbackWifi,
+		PingMon:                 c.PingMon.Clone(),
 	}
 }
 
 // UpdateFrom safely copies fields from another config
 func (c *Config) UpdateFrom(newCfg *Config) error {
+	// Backward compatibility: clients that predate pingmon omit the section.
+	if len(newCfg.PingMon.Presets) == 0 {
+		newCfg.PingMon = c.PingMonSnapshot()
+	}
 	if err := newCfg.Validate(); err != nil {
 		return err
 	}
@@ -131,6 +140,7 @@ func (c *Config) UpdateFrom(newCfg *Config) error {
 	c.SecondaryInactiveMetric = newCfg.SecondaryInactiveMetric
 	c.AutoFailover = newCfg.AutoFailover
 	c.AutoConnectFallbackWifi = newCfg.AutoConnectFallbackWifi
+	c.PingMon = newCfg.PingMon.Clone()
 
 	return nil
 }
@@ -165,7 +175,7 @@ func (c *Config) Validate() error {
 		c.SecondaryActiveMetric < 1 || c.SecondaryInactiveMetric < 1 {
 		return errors.New("interface metrics must be >= 1")
 	}
-	return nil
+	return c.PingMon.Validate()
 }
 
 // Load loads config from JSON file; if file does not exist, it saves DefaultConfig() and returns it
