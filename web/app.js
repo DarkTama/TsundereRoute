@@ -6,6 +6,8 @@
   let currentConfig = null;
   let sseSource = null;
   let pollTimer = null;
+  let sseReceived = false;
+  let sseTimeoutTimer = null;
 
   // DOM Elements
   const elAdminBadge = document.getElementById('admin-badge');
@@ -99,10 +101,12 @@
   ];
 
   function init() {
+    pollStatus();
     setupSSE();
     loadWifiProfiles();
     setupEventListeners();
     initPingMon();
+    pollPingMon();
 
     setInterval(updateUptimeDisplay, 1000);
   }
@@ -111,7 +115,20 @@
     if (window.EventSource) {
       try {
         sseSource = new EventSource('/api/events');
+        sseReceived = false;
+        if (sseTimeoutTimer) clearTimeout(sseTimeoutTimer);
+        sseTimeoutTimer = setTimeout(function() {
+          if (!sseReceived) {
+            startPollingFallback();
+          }
+        }, 1500);
+
         sseSource.onmessage = function(e) {
+          sseReceived = true;
+          if (sseTimeoutTimer) {
+            clearTimeout(sseTimeoutTimer);
+            sseTimeoutTimer = null;
+          }
           try {
             const data = JSON.parse(e.data);
             handleStatusUpdate(data);
@@ -121,6 +138,10 @@
         };
 
         sseSource.onerror = function() {
+          if (sseTimeoutTimer) {
+            clearTimeout(sseTimeoutTimer);
+            sseTimeoutTimer = null;
+          }
           if (sseSource) {
             sseSource.close();
             sseSource = null;
@@ -938,6 +959,8 @@
   };
   let pingmonSSE = null;
   let pingmonPollTimer = null;
+  let pingmonSSEReceived = false;
+  let pingmonSSETimeoutTimer = null;
 
   function initPingMon() {
     if (!document.getElementById('card-pingmon')) return;
@@ -956,7 +979,20 @@
     if (window.EventSource) {
       try {
         pingmonSSE = new EventSource('/api/pingmon/stream');
+        pingmonSSEReceived = false;
+        if (pingmonSSETimeoutTimer) clearTimeout(pingmonSSETimeoutTimer);
+        pingmonSSETimeoutTimer = setTimeout(function() {
+          if (!pingmonSSEReceived) {
+            startPingMonPolling();
+          }
+        }, 1500);
+
         pingmonSSE.onmessage = function(e) {
+          pingmonSSEReceived = true;
+          if (pingmonSSETimeoutTimer) {
+            clearTimeout(pingmonSSETimeoutTimer);
+            pingmonSSETimeoutTimer = null;
+          }
           try {
             const data = JSON.parse(e.data);
             handlePingMonUpdate(data);
@@ -965,6 +1001,10 @@
           }
         };
         pingmonSSE.onerror = function() {
+          if (pingmonSSETimeoutTimer) {
+            clearTimeout(pingmonSSETimeoutTimer);
+            pingmonSSETimeoutTimer = null;
+          }
           if (pingmonSSE) {
             pingmonSSE.close();
             pingmonSSE = null;
@@ -986,6 +1026,7 @@
   }
 
   async function pollPingMon() {
+    if (!document.getElementById('card-pingmon')) return;
     try {
       const res = await fetch('/api/pingmon/status');
       if (res.ok) {
