@@ -12,6 +12,7 @@ When your primary wired connection (Ethernet) fails or experiences high packet l
 
 - **⚡ Smart Outbound Probing:** Probes multiple upstream DNS/IP targets (e.g. `1.1.1.1:53`, `8.8.8.8:53`) concurrently by binding to individual adapter IPv4 addresses via custom `net.Dialer`.
 - **📊 Real-Time Rolling Statistics:** Calculates rolling packet loss %, average/min/max round-trip latency, and maintains a rolling sample history.
+- **📈 Ping Tracer Multi-Host Latency Monitor:** PingTracer-style per-target ICMP latency and packet loss visualization with sub-millisecond precision, in-memory ring buffer, configurable presets, CSV daily logging with size/age rotation, and dedicated `/pingtracer` canvas viewer. Runs non-admin via native Win32 `IcmpSendEcho2Ex`.
 - **🛡️ Seamless Windows Metric Switching:** Adjusts Windows interface metrics (`netsh interface ipv4 set interface`) on the fly (lower metric = higher routing priority).
 - **🔄 Graceful Route Metric Restore:** Automatically restores your machine's original interface metrics upon exit (`Ctrl+C` or termination signals).
 - **📶 Mobile Hotspot / Wi-Fi Automation:** Detects when primary Ethernet drops and can automatically trigger connection to saved fallback Wi-Fi profiles/hotspots (`netsh wlan connect`).
@@ -182,6 +183,52 @@ Once started, open your browser at:
 | `POST` | `/api/wifi/connect` | Triggers connection to a Wi-Fi profile (`{"profile": "MyHotspot"}`) |
 | `POST` | `/api/events/clear` | Clears recent event logs |
 | `GET` | `/api/events` | Server-Sent Events (SSE) real-time stream |
+| `GET` | `/api/pingmon/status` | Returns Ping Tracer status, target summaries, and rolling stats |
+| `GET` | `/api/pingmon/history?target=<id>&since=<ms>` | Returns historical sample triples `[t, rtt, status]` |
+| `GET` | `/api/pingmon/stream` | Batched Server-Sent Events (SSE) stream (~1s) |
+| `POST` | `/api/pingmon/start` | Starts the latency monitor |
+| `POST` | `/api/pingmon/stop` | Halts ping sessions (keeps history for display) |
+| `GET` | `/api/pingmon/config` | Retrieves Ping Tracer configuration |
+| `POST` | `/api/pingmon/config` | Updates Ping Tracer configuration and presets |
+| `GET` | `/api/pingmon/export.csv` | Exports current in-memory samples across all targets as CSV |
+
+---
+
+## 📈 Ping Tracer (`/pingtracer`)
+
+TsundereRoute features a multi-host latency monitor inspired by [bp2008/pingtracer](https://github.com/bp2008/pingtracer). It operates independently of failover decisions and provides real-time visibility into connection quality across multiple destinations.
+
+### Features
+- **Non-Admin ICMP:** Uses `iphlpapi.dll`'s `IcmpSendEcho2Ex`, operating completely without Administrator rights.
+- **Dynamic Gateway Target:** Use `"gateway"` as a target to automatically resolve to the primary adapter's default gateway.
+- **High-Resolution Canvas:** Dedicated `/pingtracer` page with per-target canvas strip, RTT bars (green), timeout indicators (red), blocked sends (amber), overlay stats `loss% [last,avg,max] name [ip]`, and time axis.
+- **Scales & Navigation:** Linear, logarithmic, and fixed scales (100ms, 200ms, 500ms). Keyboard navigation via <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>PgUp</kbd>, <kbd>PgDn</kbd>, and <kbd>Space</kbd>.
+- **Daily CSV Logging:** Asynchronous non-blocking writer with daily file rotation (`pingtracer-YYYY-MM-DD.csv`), configurable retention days, and total disk size cap.
+
+### Configuration (`pingmon` section)
+```json
+{
+  "pingmon": {
+    "autostart": true,
+    "interval_ms": 1000,
+    "timeout_ms": 1000,
+    "source": "auto",
+    "retention_min": 60,
+    "stats_window_sec": 300,
+    "log_mode": "failures",
+    "log_dir": "",
+    "log_retention_days": 14,
+    "log_max_mb": 200,
+    "active_preset": "Default",
+    "presets": [
+      {
+        "name": "Default",
+        "targets": ["gateway", "1.1.1.1", "8.8.8.8", "google.com", "youtube.com"]
+      }
+    ]
+  }
+}
+```
 
 ---
 
