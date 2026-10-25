@@ -58,6 +58,9 @@ type Engine struct {
 	maxEvents    int
 
 	lastWifiTrigger time.Time
+	lastWifiRoam    time.Time
+	roamingActive   bool
+	fallbackSSID    string
 
 	subscribers  map[chan struct{}]struct{}
 }
@@ -273,6 +276,116 @@ func (e *Engine) TriggerFallbackWifi() {
 	}
 }
 
+func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.InterfaceStats) bool {
+	if !cfg.AutoWifiRoaming || e.wifiMgr == nil {
+		return false
+	}
+
+	cooldown := time.Duration(cfg.WifiRoamCooldownSec) * time.Second
+	if cooldown <= 0 {
+		cooldown = 30 * time.Second
+	}
+	if time.Since(e.lastWifiRoam) < cooldown {
+		return false
+	}
+
+	currentSSID, _, _ := e.wifiMgr.GetCurrentSSID(cfg.SecondaryAdapter)
+	profiles, _ := e.wifiMgr.ListProfiles()
+
+	profileSet := make(map[string]bool)
+	for _, p := range profiles {
+		profileSet[p] = true
+	}
+
+	// Priority list from config: wifi_priority_ssids first, then fallback_ssids
+	var candidates []string
+	candidates = append(candidates, cfg.WifiPrioritySSIDs...)
+	for _, fb := range cfg.FallbackSSIDs {
+		already := false
+		for _, c := range candidates {
+			if c == fb {
+				already = true
+				break
+			}
+		}
+		if !already {
+			candidates = append(candidates, fb)
+		}
+	}
+
+	var targetSSID string
+	for _, ssid := range candidates {
+		if ssid != currentSSID && (len(profileSet) == 0 || profileSet[ssid]) {
+			targetSSID = ssid
+			break
+		}
+	}
+
+	if targetSSID == "" {
+		return false
+	}
+
+	e.lastWifiRoam = time.Now()
+	e.roamingActive = true
+	e.fallbackSSID = targetSSID
+
+	quote := "Ugh! This Wi-Fi is acting up! I'm hopping over to your mobile hotspot, don't complain!"
+	e.currentQuote = quote
+
+	msg := fmt.Sprintf("Wi-Fi Roaming: Current Wi-Fi is unresponsive! Hopping to fallback SSID: %s!", targetSSID)
+	e.addEventLocked("warn", "Wi-Fi Roaming", msg, quote)
+
+	go func(target, iface string) {
+		_ = e.wifiMgr.Connect(target, "", iface)
+	}(targetSSID, cfg.SecondaryAdapter)
+
+	return true
+}
+
+func (e *Engine) checkWifiFailbackLocked(cfg *config.Config) {
+	if !cfg.AutoWifiRoaming || e.wifiMgr == nil || len(cfg.WifiPrioritySSIDs) == 0 {
+		return
+	}
+
+	preferredSSID := cfg.WifiPrioritySSIDs[0]
+	currentSSID, _, _ := e.wifiMgr.GetCurrentSSID(cfg.SecondaryAdapter)
+
+	// If we're on a fallback SSID (e.g. roamingActive is true or currentSSID != preferredSSID)
+	if e.roamingActive || (currentSSID != "" && currentSSID != preferredSSID) {
+		cooldown := time.Duration(cfg.WifiRoamCooldownSec) * time.Second
+		if cooldown <= 0 {
+			cooldown = 30 * time.Second
+		}
+		if time.Since(e.lastWifiRoam) < cooldown {
+			return
+		}
+
+		profiles, _ := e.wifiMgr.ListProfiles()
+		profileSet := make(map[string]bool)
+		for _, p := range profiles {
+			profileSet[p] = true
+		}
+
+		if len(profileSet) > 0 && !profileSet[preferredSSID] {
+			return
+		}
+
+		e.roamingActive = false
+		e.fallbackSSID = ""
+		e.lastWifiRoam = time.Now()
+
+		quote := "Ethernet is back online, so I'm reconnecting your Wi-Fi back to preferred SSID! Don't waste mobile data!"
+		e.currentQuote = quote
+		msg := fmt.Sprintf("Primary connection restored. Reconnecting secondary Wi-Fi from '%s' back to preferred SSID '%s'",
+			currentSSID, preferredSSID)
+		e.addEventLocked("success", "Wi-Fi Failback", msg, quote)
+
+		go func(target, iface string) {
+			_ = e.wifiMgr.Connect(target, "", iface)
+		}(preferredSSID, cfg.SecondaryAdapter)
+	}
+}
+
 func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -299,6 +412,22 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 	primaryIsDown := pStat.State == probe.StateDown || pStat.State == probe.StateDisconnected
 	primaryIsHealthy := pStat.State == probe.StateHealthy
 	secondaryIsUp := sStat.State == probe.StateHealthy || sStat.State == probe.StateDegraded
+
+	// Monitor active Wi-Fi health for smart Wi-Fi to Wi-Fi roaming
+	wiFiIsActive := e.activeLink == LinkSecondary || primaryIsDown
+	wifiFailThresh := cfg.WifiFailoverThreshold
+	if wifiFailThresh <= 0 {
+		wifiFailThresh = 3
+	}
+	wiFiIsUnresponsive := sStat.State == probe.StateDown ||
+		sStat.State == probe.StateDisconnected ||
+		sStat.PacketLoss >= 80.0 ||
+		sStat.ConsecutiveFailures >= wifiFailThresh
+
+	roamed := false
+	if wiFiIsActive && wiFiIsUnresponsive {
+		roamed = e.checkWifiRoamingLocked(cfg, sStat)
+	}
 
 	if primaryIsDown {
 		if secondaryIsUp {
@@ -336,9 +465,11 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 				}
 			}
 
-			e.currentQuote = randomQuote(bothDownQuotes)
+			if !roamed {
+				e.currentQuote = randomQuote(bothDownQuotes)
+			}
 
-			if cfg.AutoConnectFallbackWifi {
+			if cfg.AutoConnectFallbackWifi && !cfg.AutoWifiRoaming {
 				go e.TriggerFallbackWifi()
 			}
 		}
@@ -366,9 +497,14 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 				e.currentQuote = randomQuote(healthyQuotes)
 			}
 		}
+
+		// Auto-failback check for Wi-Fi roaming
+		e.checkWifiFailbackLocked(cfg)
 	} else if (pStat.State == probe.StateDown || pStat.State == probe.StateDisconnected) &&
 		(sStat.State == probe.StateDown || sStat.State == probe.StateDisconnected) {
-		e.currentQuote = randomQuote(bothDownQuotes)
+		if !roamed {
+			e.currentQuote = randomQuote(bothDownQuotes)
+		}
 	} else if e.activeLink == LinkPrimary && pStat.State == probe.StateDegraded {
 		e.currentQuote = randomQuote(degradedQuotes)
 	}
@@ -438,18 +574,23 @@ func (e *Engine) notifySubscribersLocked() {
 
 // EngineStatus is returned by the status API
 type EngineStatus struct {
-	Mode             Mode                           `json:"mode"`
-	ActiveLink       ActiveLink                     `json:"active_link"`
-	TsundereQuote    string                         `json:"tsundere_quote"`
-	IsAdmin          bool                           `json:"is_admin"`
-	UptimeSeconds    uint64                         `json:"uptime_seconds"`
-	Primary          *probe.InterfaceStats          `json:"primary"`
-	Secondary        *probe.InterfaceStats          `json:"secondary"`
-	WifiCurrentSSID  string                         `json:"wifi_current_ssid"`
-	WifiSSIDStatus   string                         `json:"wifi_ssid_status"` // "connected" | "disconnected" | "unknown"
-	WifiProfiles     []string                       `json:"wifi_profiles"`
-	RecentEvents     []Event                        `json:"recent_events"`
-	InterfacesSystem []routing.InterfaceInfo        `json:"interfaces_system"`
+	Mode              Mode                           `json:"mode"`
+	ActiveLink        ActiveLink                     `json:"active_link"`
+	TsundereQuote     string                         `json:"tsundere_quote"`
+	IsAdmin           bool                           `json:"is_admin"`
+	UptimeSeconds     uint64                         `json:"uptime_seconds"`
+	Primary           *probe.InterfaceStats          `json:"primary"`
+	Secondary         *probe.InterfaceStats          `json:"secondary"`
+	WifiCurrentSSID   string                         `json:"wifi_current_ssid"`
+	WifiSSIDStatus    string                         `json:"wifi_ssid_status"` // "connected" | "disconnected" | "unknown"
+	WifiProfiles      []string                       `json:"wifi_profiles"`
+	WifiRoamingActive bool                           `json:"wifi_roaming_active"`
+	WifiRoamingStatus string                         `json:"wifi_roaming_status"` // "primary" | "roaming" | "disabled" | "idle"
+	WifiPreferredSSID string                         `json:"wifi_preferred_ssid"`
+	AutoWifiRoaming   bool                           `json:"auto_wifi_roaming"`
+	WifiPrioritySSIDs []string                       `json:"wifi_priority_ssids"`
+	RecentEvents      []Event                        `json:"recent_events"`
+	InterfacesSystem  []routing.InterfaceInfo        `json:"interfaces_system"`
 }
 
 // GetStatus assembles complete system snapshot
@@ -460,6 +601,7 @@ func (e *Engine) GetStatus() EngineStatus {
 	quote := e.currentQuote
 	uptime := uint64(time.Since(e.startTime).Seconds())
 	events := append([]Event(nil), e.events...)
+	roamingActive := e.roamingActive
 	cfg := e.cfg.Clone()
 	e.mu.RUnlock()
 
@@ -474,20 +616,45 @@ func (e *Engine) GetStatus() EngineStatus {
 		profiles, _ = e.wifiMgr.ListProfiles()
 	}
 
+	preferredSSID := ""
+	if len(cfg.WifiPrioritySSIDs) > 0 {
+		preferredSSID = cfg.WifiPrioritySSIDs[0]
+	}
+
+	roamingStatus := "idle"
+	if !cfg.AutoWifiRoaming {
+		roamingStatus = "disabled"
+	} else if currentSSID != "" && preferredSSID != "" {
+		if currentSSID == preferredSSID {
+			roamingStatus = "primary"
+			roamingActive = false
+		} else {
+			roamingStatus = "roaming"
+			roamingActive = true
+		}
+	} else if roamingActive {
+		roamingStatus = "roaming"
+	}
+
 	sysIfaces, _ := routing.GetAllInterfaces()
 
 	return EngineStatus{
-		Mode:             mode,
-		ActiveLink:       activeLink,
-		TsundereQuote:    quote,
-		IsAdmin:          routing.IsElevated(),
-		UptimeSeconds:    uptime,
-		Primary:          pStat,
-		Secondary:        sStat,
-		WifiCurrentSSID:  currentSSID,
-		WifiSSIDStatus:   ssidStatus,
-		WifiProfiles:     profiles,
-		RecentEvents:     events,
-		InterfacesSystem: sysIfaces,
+		Mode:              mode,
+		ActiveLink:        activeLink,
+		TsundereQuote:     quote,
+		IsAdmin:           routing.IsElevated(),
+		UptimeSeconds:     uptime,
+		Primary:           pStat,
+		Secondary:         sStat,
+		WifiCurrentSSID:   currentSSID,
+		WifiSSIDStatus:    ssidStatus,
+		WifiProfiles:      profiles,
+		WifiRoamingActive: roamingActive,
+		WifiRoamingStatus: roamingStatus,
+		WifiPreferredSSID: preferredSSID,
+		AutoWifiRoaming:   cfg.AutoWifiRoaming,
+		WifiPrioritySSIDs: cfg.WifiPrioritySSIDs,
+		RecentEvents:      events,
+		InterfacesSystem:  sysIfaces,
 	}
 }

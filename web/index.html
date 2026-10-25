@@ -157,9 +157,15 @@
             <span class="metric-label">Packet Loss</span>
             <span class="metric-val" id="secondary-loss">0%</span>
           </div>
-          <div class="metric-block">
-            <span class="metric-label">Connected SSID</span>
-            <span class="metric-val" id="secondary-ssid" title="Current SSID">None</span>
+          <div class="metric-block wifi-ssid-block">
+            <div class="metric-label-row">
+              <span class="metric-label">Connected SSID</span>
+              <span id="wifi-roam-badge" class="badge-roam badge-roam-idle">Standby</span>
+            </div>
+            <div class="ssid-display-row">
+              <span class="metric-val" id="secondary-ssid" title="Current SSID">None</span>
+              <span id="wifi-roam-indicator" class="roam-indicator" title="Roaming Status"></span>
+            </div>
           </div>
         </div>
 
@@ -395,6 +401,46 @@
             <label for="cfg-ssids">Fallback Hotspot SSIDs (comma-separated)</label>
             <input type="text" id="cfg-ssids">
             <small>Profiles automatically triggered on Ethernet drop</small>
+          </div>
+
+          <!-- Wi-Fi Roaming Section -->
+          <div class="settings-divider">
+            <span>📶 Smart Wi-Fi Roaming & Priority</span>
+          </div>
+
+          <div class="form-group checkbox-form-group">
+            <label class="checkbox-label" for="cfg-auto-wifi-roam">
+              <input type="checkbox" id="cfg-auto-wifi-roam">
+              <span><strong>Enable Smart Wi-Fi Roaming</strong> (Auto-hop when Wi-Fi drops or packet loss &ge; 80%)</span>
+            </label>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="cfg-wifi-fail-thresh">Wi-Fi Failover Threshold</label>
+              <input type="number" id="cfg-wifi-fail-thresh" min="1" required>
+              <small>Consecutive probe failures before roaming</small>
+            </div>
+            <div class="form-group">
+              <label for="cfg-wifi-cooldown">Wi-Fi Roam Cooldown (s)</label>
+              <input type="number" id="cfg-wifi-cooldown" min="5" required>
+              <small>Delay between hops to prevent flapping</small>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Preferred SSID Priority Manager</label>
+            <small>Ranked priority order: #1 is Primary Preferred Wi-Fi, #2+ are Fallback / Hotspot SSIDs</small>
+            <div class="ssid-priority-box" id="ssid-priority-list">
+              <!-- Dynamically populated priority items -->
+            </div>
+            <div class="ssid-add-bar">
+              <input type="text" id="input-new-priority-ssid" placeholder="Type SSID name...">
+              <select id="select-profile-to-add">
+                <option value="">Or pick scanned profile...</option>
+              </select>
+              <button type="button" class="btn btn-secondary btn-small" id="btn-add-priority-ssid">+ Add</button>
+            </div>
           </div>
 
           <div class="modal-footer">

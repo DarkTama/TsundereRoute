@@ -17,6 +17,18 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.SecondaryAdapter != "Wi-Fi" {
 		t.Errorf("expected Wi-Fi, got %s", cfg.SecondaryAdapter)
 	}
+	if !cfg.AutoWifiRoaming {
+		t.Errorf("expected AutoWifiRoaming to be true by default")
+	}
+	if len(cfg.WifiPrioritySSIDs) == 0 {
+		t.Errorf("expected default WifiPrioritySSIDs to be non-empty")
+	}
+	if cfg.WifiFailoverThreshold != 3 {
+		t.Errorf("expected default WifiFailoverThreshold to be 3, got %d", cfg.WifiFailoverThreshold)
+	}
+	if cfg.WifiRoamCooldownSec != 30 {
+		t.Errorf("expected default WifiRoamCooldownSec to be 30, got %d", cfg.WifiRoamCooldownSec)
+	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("default config failed validation: %v", err)
 	}

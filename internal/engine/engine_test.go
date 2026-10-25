@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
+	"github.com/DarkTama/TsundereRoute/internal/wifi"
 )
 
 func TestEngineModeSwitching(t *testing.T) {
@@ -155,5 +157,201 @@ func TestEngineTriggerWifiRateLimit(t *testing.T) {
 	// lastWifiTrigger should NOT have been updated
 	if time.Since(eng.lastWifiTrigger) < 4*time.Second {
 		t.Errorf("TriggerFallbackWifi was executed despite rate limit")
+	}
+}
+
+func TestWifiRoamingTrigger(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.AutoWifiRoaming = true
+	cfg.WifiPrioritySSIDs = []string{"Office_WiFi", "Home_WiFi", "My_Phone_Hotspot"}
+	cfg.WifiFailoverThreshold = 2
+	cfg.WifiRoamCooldownSec = 30
+
+	wifiMgr := wifi.NewWifiManager()
+	var connectedTarget string
+	var mu sync.Mutex
+
+	wifiMgr.SetFetchers(
+		func() ([]string, error) {
+			return []string{"Office_WiFi", "Home_WiFi", "My_Phone_Hotspot"}, nil
+		},
+		func(iface string) (string, string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if connectedTarget != "" {
+				return connectedTarget, "connected", nil
+			}
+			return "Office_WiFi", "connected", nil
+		},
+	)
+	wifiMgr.SetConnectHandler(func(profile, ssid, iface string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		connectedTarget = profile
+		return nil
+	})
+
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, wifiMgr, prober)
+
+	// Simulate primary (Ethernet) down, and secondary (Wi-Fi) DOWN with consecutive failures
+	stats := map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter: {
+			ConfiguredName:      cfg.PrimaryAdapter,
+			State:               probe.StateDown,
+			ConsecutiveFailures: 3,
+		},
+		cfg.SecondaryAdapter: {
+			ConfiguredName:      cfg.SecondaryAdapter,
+			State:               probe.StateDown,
+			ConsecutiveFailures: 3,
+			PacketLoss:          90.0,
+		},
+	}
+
+	eng.handleProbeCycle(stats)
+
+	// Wait briefly for background goroutine connect
+	time.Sleep(50 * time.Millisecond)
+
+	mu.Lock()
+	gotTarget := connectedTarget
+	mu.Unlock()
+
+	if gotTarget != "Home_WiFi" {
+		t.Errorf("expected roaming to hop to next priority SSID 'Home_WiFi', got '%s'", gotTarget)
+	}
+
+	st := eng.GetStatus()
+	if !st.WifiRoamingActive {
+		t.Errorf("expected WifiRoamingActive to be true")
+	}
+	expectedQuote := "Ugh! This Wi-Fi is acting up! I'm hopping over to your mobile hotspot, don't complain!"
+	if st.TsundereQuote != expectedQuote {
+		t.Errorf("expected tsundere quote %q, got %q", expectedQuote, st.TsundereQuote)
+	}
+}
+
+func TestWifiRoamingCooldown(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.AutoWifiRoaming = true
+	cfg.WifiPrioritySSIDs = []string{"Office_WiFi", "Home_WiFi", "Hotspot"}
+	cfg.WifiRoamCooldownSec = 30
+
+	wifiMgr := wifi.NewWifiManager()
+	connectCount := 0
+	var mu sync.Mutex
+
+	wifiMgr.SetFetchers(
+		func() ([]string, error) {
+			return []string{"Office_WiFi", "Home_WiFi", "Hotspot"}, nil
+		},
+		func(iface string) (string, string, error) {
+			return "Office_WiFi", "connected", nil
+		},
+	)
+	wifiMgr.SetConnectHandler(func(profile, ssid, iface string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		connectCount++
+		return nil
+	})
+
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, wifiMgr, prober)
+
+	stats := map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter: {
+			ConfiguredName: cfg.PrimaryAdapter,
+			State:          probe.StateDown,
+		},
+		cfg.SecondaryAdapter: {
+			ConfiguredName:      cfg.SecondaryAdapter,
+			State:               probe.StateDown,
+			ConsecutiveFailures: 5,
+		},
+	}
+
+	// First cycle triggers roam
+	eng.handleProbeCycle(stats)
+	time.Sleep(50 * time.Millisecond)
+
+	// Second cycle within cooldown should NOT trigger another roam
+	eng.handleProbeCycle(stats)
+	time.Sleep(50 * time.Millisecond)
+
+	mu.Lock()
+	count := connectCount
+	mu.Unlock()
+
+	if count != 1 {
+		t.Errorf("expected exactly 1 connect call due to cooldown, got %d", count)
+	}
+}
+
+func TestWifiFailbackOnPrimaryRecovery(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.AutoWifiRoaming = true
+	cfg.WifiPrioritySSIDs = []string{"Office_WiFi", "Home_WiFi"}
+	cfg.WifiRoamCooldownSec = 0
+	cfg.RecoveryThreshold = 2
+
+	wifiMgr := wifi.NewWifiManager()
+	var connectedTarget string
+	var mu sync.Mutex
+
+	wifiMgr.SetFetchers(
+		func() ([]string, error) {
+			return []string{"Office_WiFi", "Home_WiFi"}, nil
+		},
+		func(iface string) (string, string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if connectedTarget != "" {
+				return connectedTarget, "connected", nil
+			}
+			return "Home_WiFi", "connected", nil // Currently on fallback
+		},
+	)
+	wifiMgr.SetConnectHandler(func(profile, ssid, iface string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		connectedTarget = profile
+		return nil
+	})
+
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, wifiMgr, prober)
+	eng.roamingActive = true
+	eng.activeLink = LinkSecondary
+
+	// Primary recovers!
+	stats := map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter: {
+			ConfiguredName:       cfg.PrimaryAdapter,
+			State:                probe.StateHealthy,
+			ConsecutiveSuccesses: 3,
+		},
+		cfg.SecondaryAdapter: {
+			ConfiguredName:       cfg.SecondaryAdapter,
+			State:                probe.StateHealthy,
+			ConsecutiveSuccesses: 5,
+		},
+	}
+
+	eng.handleProbeCycle(stats)
+	time.Sleep(50 * time.Millisecond)
+
+	st := eng.GetStatus()
+	if st.ActiveLink != LinkPrimary {
+		t.Errorf("expected active link to recover to primary, got %s", st.ActiveLink)
+	}
+
+	mu.Lock()
+	gotTarget := connectedTarget
+	mu.Unlock()
+
+	if gotTarget != "Office_WiFi" {
+		t.Errorf("expected Wi-Fi to failback to preferred SSID 'Office_WiFi', got '%s'", gotTarget)
 	}
 }

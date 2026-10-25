@@ -61,6 +61,18 @@ type Config struct {
 	// AutoConnectFallbackWifi determines if TsundereRoute should attempt connecting to fallback SSIDs
 	AutoConnectFallbackWifi bool `json:"auto_connect_fallback_wifi"`
 
+	// AutoWifiRoaming enables automatic roaming between Wi-Fi SSIDs when the active Wi-Fi is unresponsive
+	AutoWifiRoaming bool `json:"auto_wifi_roaming"`
+
+	// WifiPrioritySSIDs is an ordered list of preferred SSIDs (e.g. ["Office_WiFi", "Home_WiFi", "My_Phone_Hotspot"])
+	WifiPrioritySSIDs []string `json:"wifi_priority_ssids"`
+
+	// WifiFailoverThreshold is the consecutive probe failures on Wi-Fi before roaming
+	WifiFailoverThreshold int `json:"wifi_failover_threshold"`
+
+	// WifiRoamCooldownSec is the cooldown seconds between Wi-Fi roaming switches to prevent flapping
+	WifiRoamCooldownSec int `json:"wifi_roam_cooldown_sec"`
+
 	// PingMon configures the monitoring-only Ping Tracer feature
 	PingMon PingMonConfig `json:"pingmon"`
 }
@@ -83,6 +95,10 @@ func DefaultConfig() *Config {
 		SecondaryInactiveMetric: 60,
 		AutoFailover:            true,
 		AutoConnectFallbackWifi: true,
+		AutoWifiRoaming:         true,
+		WifiPrioritySSIDs:       []string{"Office_WiFi", "Home_WiFi", "My_Phone_Hotspot"},
+		WifiFailoverThreshold:   3,
+		WifiRoamCooldownSec:     30,
 		PingMon:                 DefaultPingMon(),
 	}
 }
@@ -108,6 +124,10 @@ func (c *Config) Clone() *Config {
 		SecondaryInactiveMetric: c.SecondaryInactiveMetric,
 		AutoFailover:            c.AutoFailover,
 		AutoConnectFallbackWifi: c.AutoConnectFallbackWifi,
+		AutoWifiRoaming:         c.AutoWifiRoaming,
+		WifiPrioritySSIDs:       append([]string(nil), c.WifiPrioritySSIDs...),
+		WifiFailoverThreshold:   c.WifiFailoverThreshold,
+		WifiRoamCooldownSec:     c.WifiRoamCooldownSec,
 		PingMon:                 c.PingMon.Clone(),
 	}
 }
@@ -140,6 +160,10 @@ func (c *Config) UpdateFrom(newCfg *Config) error {
 	c.SecondaryInactiveMetric = newCfg.SecondaryInactiveMetric
 	c.AutoFailover = newCfg.AutoFailover
 	c.AutoConnectFallbackWifi = newCfg.AutoConnectFallbackWifi
+	c.AutoWifiRoaming = newCfg.AutoWifiRoaming
+	c.WifiPrioritySSIDs = append([]string(nil), newCfg.WifiPrioritySSIDs...)
+	c.WifiFailoverThreshold = newCfg.WifiFailoverThreshold
+	c.WifiRoamCooldownSec = newCfg.WifiRoamCooldownSec
 	c.PingMon = newCfg.PingMon.Clone()
 
 	return nil
@@ -174,6 +198,12 @@ func (c *Config) Validate() error {
 	if c.PrimaryActiveMetric < 1 || c.PrimaryInactiveMetric < 1 ||
 		c.SecondaryActiveMetric < 1 || c.SecondaryInactiveMetric < 1 {
 		return errors.New("interface metrics must be >= 1")
+	}
+	if c.WifiFailoverThreshold < 1 {
+		c.WifiFailoverThreshold = 3
+	}
+	if c.WifiRoamCooldownSec < 1 {
+		c.WifiRoamCooldownSec = 30
 	}
 	return c.PingMon.Validate()
 }

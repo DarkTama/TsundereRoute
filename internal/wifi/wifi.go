@@ -36,6 +36,7 @@ type WifiManager struct {
 	// Custom profile fetcher for testing
 	profileFetcher func() ([]string, error)
 	ssidFetcher    func(iface string) (string, string, error)
+	connectHandler func(profile, ssid, iface string) error
 }
 
 // NewWifiManager creates a new WifiManager instance
@@ -54,6 +55,13 @@ func (w *WifiManager) SetFetchers(
 	defer w.mu.Unlock()
 	w.profileFetcher = pf
 	w.ssidFetcher = sf
+}
+
+// SetConnectHandler sets a mock connect handler for unit testing
+func (w *WifiManager) SetConnectHandler(ch func(profile, ssid, iface string) error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.connectHandler = ch
 }
 
 // ListProfiles returns all configured Wi-Fi profiles, cached for up to 30 seconds
@@ -240,6 +248,12 @@ func (w *WifiManager) GetCurrentSSID(iface string) (ssid string, status string, 
 // Connect attempts to connect to a Wi-Fi network using an existing profile
 func (w *WifiManager) Connect(profileName string, ssid string, iface string) error {
 	w.mu.Lock()
+	ch := w.connectHandler
+	if ch != nil {
+		w.lastSSIDCheck = time.Time{}
+		w.mu.Unlock()
+		return ch(profileName, ssid, iface)
+	}
 	defer w.mu.Unlock()
 
 	if runtime.GOOS != "windows" {

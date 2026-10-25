@@ -39,6 +39,8 @@
   const elSecondaryLatency = document.getElementById('secondary-latency');
   const elSecondaryLoss = document.getElementById('secondary-loss');
   const elSecondarySsid = document.getElementById('secondary-ssid');
+  const elWifiRoamBadge = document.getElementById('wifi-roam-badge');
+  const elWifiRoamIndicator = document.getElementById('wifi-roam-indicator');
   const elSecondaryAvgLatency = document.getElementById('secondary-avg-latency');
   const elSecondaryLine = document.getElementById('secondary-line');
   const elSecondaryFill = document.getElementById('secondary-fill');
@@ -58,6 +60,16 @@
   const elSettingsModal = document.getElementById('settings-modal');
   const elBtnOpenSettings = document.getElementById('btn-open-settings');
   const elBtnPoke = document.getElementById('btn-poke-tsundere');
+
+  // Wi-Fi Roaming Settings Elements
+  const elCfgAutoWifiRoam = document.getElementById('cfg-auto-wifi-roam');
+  const elCfgWifiFailThresh = document.getElementById('cfg-wifi-fail-thresh');
+  const elCfgWifiCooldown = document.getElementById('cfg-wifi-cooldown');
+  const elSsidPriorityList = document.getElementById('ssid-priority-list');
+  const elInputNewPrioritySsid = document.getElementById('input-new-priority-ssid');
+  const elSelectProfileToAdd = document.getElementById('select-profile-to-add');
+  const elBtnAddPrioritySsid = document.getElementById('btn-add-priority-ssid');
+  let workingPrioritySSIDs = [];
 
   // Cache to skip redundant section re-renders
   let lastPrimaryHash = '';
@@ -224,7 +236,7 @@
       const s = st.secondary;
       const sHist = s.history || [];
       const lastSample = sHist.length > 0 ? sHist[sHist.length - 1].latency_ms : 0;
-      const secondaryHash = `${s.state}|${s.ip}|${s.metric}|${s.latency_ms}|${s.packet_loss}|${s.avg_latency_ms}|${s.last_error}|${st.wifi_ssid_status}|${st.wifi_current_ssid}|${sHist.length}|${lastSample}`;
+      const secondaryHash = `${s.state}|${s.ip}|${s.metric}|${s.latency_ms}|${s.packet_loss}|${s.avg_latency_ms}|${s.last_error}|${st.wifi_ssid_status}|${st.wifi_current_ssid}|${st.wifi_roaming_status}|${st.wifi_roaming_active}|${sHist.length}|${lastSample}`;
 
       if (secondaryHash !== lastSecondaryHash) {
         lastSecondaryHash = secondaryHash;
@@ -246,6 +258,29 @@
         } else {
           elSecondarySsid.textContent = 'Disconnected';
           elSecondarySsid.title = 'Wi-Fi interface disconnected';
+        }
+
+        // Update Roaming Badge & Indicator
+        if (elWifiRoamBadge && elWifiRoamIndicator) {
+          const rStatus = st.wifi_roaming_status || 'idle';
+          elWifiRoamBadge.className = 'badge-roam';
+          if (rStatus === 'primary') {
+            elWifiRoamBadge.classList.add('badge-roam-primary');
+            elWifiRoamBadge.textContent = 'Preferred';
+            elWifiRoamIndicator.textContent = 'Connected to Primary Preferred SSID';
+          } else if (rStatus === 'roaming') {
+            elWifiRoamBadge.classList.add('badge-roam-roaming');
+            elWifiRoamBadge.textContent = 'Roamed';
+            elWifiRoamIndicator.textContent = 'Roamed to Fallback / Hotspot';
+          } else if (rStatus === 'disabled') {
+            elWifiRoamBadge.classList.add('badge-roam-disabled');
+            elWifiRoamBadge.textContent = 'Roam Off';
+            elWifiRoamIndicator.textContent = 'Wi-Fi Roaming is disabled';
+          } else {
+            elWifiRoamBadge.classList.add('badge-roam-idle');
+            elWifiRoamBadge.textContent = 'Standby';
+            elWifiRoamIndicator.textContent = '';
+          }
         }
 
         elSecondaryAvgLatency.textContent = s.avg_latency_ms > 0 ? `Avg: ${s.avg_latency_ms.toFixed(1)} ms` : 'Avg: -- ms';
@@ -542,6 +577,141 @@
     document.getElementById('cfg-sec-inact').value = cfg.secondary_inactive_metric || 60;
     document.getElementById('cfg-targets').value = (cfg.probe_targets || []).join(', ');
     document.getElementById('cfg-ssids').value = (cfg.fallback_ssids || []).join(', ');
+
+    // Wi-Fi Roaming fields
+    if (elCfgAutoWifiRoam) {
+      elCfgAutoWifiRoam.checked = cfg.auto_wifi_roaming !== false;
+    }
+    if (elCfgWifiFailThresh) {
+      elCfgWifiFailThresh.value = cfg.wifi_failover_threshold || 3;
+    }
+    if (elCfgWifiCooldown) {
+      elCfgWifiCooldown.value = cfg.wifi_roam_cooldown_sec || 30;
+    }
+
+    // Initialize Priority SSIDs
+    workingPrioritySSIDs = [];
+    if (Array.isArray(cfg.wifi_priority_ssids) && cfg.wifi_priority_ssids.length > 0) {
+      workingPrioritySSIDs = [...cfg.wifi_priority_ssids];
+    } else if (Array.isArray(cfg.fallback_ssids) && cfg.fallback_ssids.length > 0) {
+      workingPrioritySSIDs = [...cfg.fallback_ssids];
+    }
+    renderPrioritySSIDList();
+
+    // Populate select profile dropdown from current status or fetch
+    populateScannedProfilesDropdown();
+  }
+
+  function renderPrioritySSIDList() {
+    if (!elSsidPriorityList) return;
+    elSsidPriorityList.innerHTML = '';
+    if (workingPrioritySSIDs.length === 0) {
+      elSsidPriorityList.innerHTML = '<div style="color:var(--text-muted); font-size:0.75rem; text-align:center; padding:8px;">No preferred SSIDs configured yet. Add one below!</div>';
+      return;
+    }
+
+    workingPrioritySSIDs.forEach((ssid, idx) => {
+      const item = document.createElement('div');
+      item.className = 'ssid-priority-item';
+
+      const info = document.createElement('div');
+      info.className = 'ssid-item-info';
+
+      const badge = document.createElement('span');
+      badge.className = 'ssid-rank-badge';
+      badge.textContent = idx === 0 ? '#1 Preferred' : `#${idx + 1} Fallback`;
+
+      const name = document.createElement('span');
+      name.className = 'ssid-name-text';
+      name.textContent = ssid;
+      name.title = ssid;
+
+      info.appendChild(badge);
+      info.appendChild(name);
+
+      const actions = document.createElement('div');
+      actions.className = 'ssid-item-actions';
+
+      const btnUp = document.createElement('button');
+      btnUp.type = 'button';
+      btnUp.className = 'ssid-btn-action';
+      btnUp.textContent = '▲';
+      btnUp.title = 'Move Up';
+      btnUp.disabled = idx === 0;
+      btnUp.onclick = () => {
+        if (idx > 0) {
+          const tmp = workingPrioritySSIDs[idx - 1];
+          workingPrioritySSIDs[idx - 1] = workingPrioritySSIDs[idx];
+          workingPrioritySSIDs[idx] = tmp;
+          renderPrioritySSIDList();
+        }
+      };
+
+      const btnDn = document.createElement('button');
+      btnDn.type = 'button';
+      btnDn.className = 'ssid-btn-action';
+      btnDn.textContent = '▼';
+      btnDn.title = 'Move Down';
+      btnDn.disabled = idx === workingPrioritySSIDs.length - 1;
+      btnDn.onclick = () => {
+        if (idx < workingPrioritySSIDs.length - 1) {
+          const tmp = workingPrioritySSIDs[idx + 1];
+          workingPrioritySSIDs[idx + 1] = workingPrioritySSIDs[idx];
+          workingPrioritySSIDs[idx] = tmp;
+          renderPrioritySSIDList();
+        }
+      };
+
+      const btnDel = document.createElement('button');
+      btnDel.type = 'button';
+      btnDel.className = 'ssid-btn-action ssid-btn-del';
+      btnDel.textContent = '✕';
+      btnDel.title = 'Remove';
+      btnDel.onclick = () => {
+        workingPrioritySSIDs.splice(idx, 1);
+        renderPrioritySSIDList();
+      };
+
+      actions.appendChild(btnUp);
+      actions.appendChild(btnDn);
+      actions.appendChild(btnDel);
+
+      item.appendChild(info);
+      item.appendChild(actions);
+      elSsidPriorityList.appendChild(item);
+    });
+  }
+
+  async function populateScannedProfilesDropdown() {
+    if (!elSelectProfileToAdd) return;
+    try {
+      const res = await fetch('/api/wifi/profiles');
+      if (res.ok) {
+        const profiles = await res.json();
+        elSelectProfileToAdd.innerHTML = '<option value="">Or pick scanned profile...</option>';
+        if (Array.isArray(profiles)) {
+          profiles.forEach(p => {
+            const opt = document.createElement('option');
+            opt.value = p;
+            opt.textContent = p;
+            elSelectProfileToAdd.appendChild(opt);
+          });
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to load profiles for settings dropdown:', e);
+    }
+  }
+
+  function addPrioritySSID(ssid) {
+    const val = (ssid || '').trim();
+    if (!val) return;
+    if (!workingPrioritySSIDs.includes(val)) {
+      workingPrioritySSIDs.push(val);
+      renderPrioritySSIDList();
+    }
+    if (elInputNewPrioritySsid) elInputNewPrioritySsid.value = '';
+    if (elSelectProfileToAdd) elSelectProfileToAdd.value = '';
   }
 
   window.saveSettings = async function(e) {
@@ -571,7 +741,11 @@
       secondary_active_metric: parseInt(document.getElementById('cfg-sec-act').value, 10),
       secondary_inactive_metric: parseInt(document.getElementById('cfg-sec-inact').value, 10),
       probe_targets: targets,
-      fallback_ssids: ssids
+      fallback_ssids: ssids,
+      auto_wifi_roaming: elCfgAutoWifiRoam ? elCfgAutoWifiRoam.checked : true,
+      wifi_failover_threshold: elCfgWifiFailThresh ? (parseInt(elCfgWifiFailThresh.value, 10) || 3) : 3,
+      wifi_roam_cooldown_sec: elCfgWifiCooldown ? (parseInt(elCfgWifiCooldown.value, 10) || 30) : 30,
+      wifi_priority_ssids: workingPrioritySSIDs
     };
 
     try {
@@ -602,6 +776,31 @@
     elAvatarIcon.addEventListener('click', function() {
       elBtnPoke.click();
     });
+
+    if (elBtnAddPrioritySsid) {
+      elBtnAddPrioritySsid.addEventListener('click', function() {
+        const customVal = elInputNewPrioritySsid ? elInputNewPrioritySsid.value.trim() : '';
+        const selectVal = elSelectProfileToAdd ? elSelectProfileToAdd.value.trim() : '';
+        addPrioritySSID(customVal || selectVal);
+      });
+    }
+
+    if (elInputNewPrioritySsid) {
+      elInputNewPrioritySsid.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          addPrioritySSID(elInputNewPrioritySsid.value.trim());
+        }
+      });
+    }
+
+    if (elSelectProfileToAdd) {
+      elSelectProfileToAdd.addEventListener('change', function() {
+        if (elSelectProfileToAdd.value) {
+          addPrioritySSID(elSelectProfileToAdd.value);
+        }
+      });
+    }
   }
 
   // --- Ping Tracer Summary Component ---
