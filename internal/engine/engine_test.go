@@ -2,6 +2,7 @@ package engine
 
 import (
 	"testing"
+	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
@@ -60,7 +61,7 @@ func TestEngineFailoverCycle(t *testing.T) {
 	prober := probe.NewProber(cfg, nil)
 	eng := NewEngine(cfg, nil, nil, prober)
 
-	// Mock stats where primary is down
+	// Mock stats where primary is down and secondary is healthy
 	stats := map[string]*probe.InterfaceStats{
 		cfg.PrimaryAdapter: {
 			ConfiguredName:      cfg.PrimaryAdapter,
@@ -78,7 +79,7 @@ func TestEngineFailoverCycle(t *testing.T) {
 
 	st := eng.GetStatus()
 	if st.ActiveLink != LinkSecondary {
-		t.Errorf("expected active link secondary after primary went down, got %s", st.ActiveLink)
+		t.Errorf("expected active link secondary after primary went down and secondary healthy, got %s", st.ActiveLink)
 	}
 
 	// Now mock primary recovering
@@ -91,5 +92,68 @@ func TestEngineFailoverCycle(t *testing.T) {
 	st = eng.GetStatus()
 	if st.ActiveLink != LinkPrimary {
 		t.Errorf("expected active link primary after recovery, got %s", st.ActiveLink)
+	}
+}
+
+func TestEngineNoFailoverToDeadSecondary(t *testing.T) {
+	cfg := config.DefaultConfig()
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, nil, prober)
+
+	// Case 1: Primary is DOWN, but Secondary is DISCONNECTED
+	stats := map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter: {
+			ConfiguredName:      cfg.PrimaryAdapter,
+			State:               probe.StateDown,
+			ConsecutiveFailures: 3,
+		},
+		cfg.SecondaryAdapter: {
+			ConfiguredName: cfg.SecondaryAdapter,
+			State:          probe.StateDisconnected,
+		},
+	}
+
+	eng.handleProbeCycle(stats)
+
+	st := eng.GetStatus()
+	if st.ActiveLink != LinkPrimary {
+		t.Errorf("expected active link to remain primary when secondary is disconnected, got %s", st.ActiveLink)
+	}
+
+	// Case 2: Primary is DOWN, Secondary is DOWN
+	stats[cfg.SecondaryAdapter].State = probe.StateDown
+	eng.handleProbeCycle(stats)
+
+	st = eng.GetStatus()
+	if st.ActiveLink != LinkPrimary {
+		t.Errorf("expected active link to remain primary when secondary is down, got %s", st.ActiveLink)
+	}
+
+	// Case 3: Secondary becomes HEALTHY -> Now failover should activate!
+	stats[cfg.SecondaryAdapter].State = probe.StateHealthy
+	stats[cfg.SecondaryAdapter].ConsecutiveSuccesses = 2
+	eng.handleProbeCycle(stats)
+
+	st = eng.GetStatus()
+	if st.ActiveLink != LinkSecondary {
+		t.Errorf("expected active link to switch to secondary once secondary becomes healthy, got %s", st.ActiveLink)
+	}
+}
+
+func TestEngineTriggerWifiRateLimit(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.FallbackSSIDs = []string{"Hotspot"}
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, nil, prober)
+
+	// Artificially set lastWifiTrigger to 5 seconds ago
+	eng.lastWifiTrigger = time.Now().Add(-5 * time.Second)
+
+	// Calling TriggerFallbackWifi should be rate-limited (< 30s)
+	eng.TriggerFallbackWifi()
+
+	// lastWifiTrigger should NOT have been updated
+	if time.Since(eng.lastWifiTrigger) < 4*time.Second {
+		t.Errorf("TriggerFallbackWifi was executed despite rate limit")
 	}
 }

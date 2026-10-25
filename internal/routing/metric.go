@@ -297,11 +297,13 @@ func (m *MetricManager) RestoreStaleBackup() {
 
 	log.Printf("[TsundereRoute] Found stale metric backup from %v. Restoring original metrics...", bf.Timestamp)
 
-	if bf.Primary != nil {
-		_ = m.restoreAdapterMetric(bf.Primary)
-	}
-	if bf.Secondary != nil {
-		_ = m.restoreAdapterMetric(bf.Secondary)
+	if IsElevated() {
+		if bf.Primary != nil {
+			_ = m.restoreAdapterMetric(bf.Primary)
+		}
+		if bf.Secondary != nil {
+			_ = m.restoreAdapterMetric(bf.Secondary)
+		}
 	}
 
 	_ = os.Remove(m.backupFilePath)
@@ -408,15 +410,17 @@ func (m *MetricManager) Restore() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if m.primarySaved != nil {
-		if err := m.restoreAdapterMetric(m.primarySaved); err != nil {
-			log.Printf("[TsundereRoute] Error restoring primary metric: %v", err)
+	if IsElevated() {
+		if m.primarySaved != nil {
+			if err := m.restoreAdapterMetric(m.primarySaved); err != nil {
+				log.Printf("[TsundereRoute] Error restoring primary metric: %v", err)
+			}
 		}
-	}
 
-	if m.secondarySaved != nil {
-		if err := m.restoreAdapterMetric(m.secondarySaved); err != nil {
-			log.Printf("[TsundereRoute] Error restoring secondary metric: %v", err)
+		if m.secondarySaved != nil {
+			if err := m.restoreAdapterMetric(m.secondarySaved); err != nil {
+				log.Printf("[TsundereRoute] Error restoring secondary metric: %v", err)
+			}
 		}
 	}
 

@@ -57,6 +57,8 @@ type Engine struct {
 	events       []Event
 	maxEvents    int
 
+	lastWifiTrigger time.Time
+
 	subscribers  map[chan struct{}]struct{}
 }
 
@@ -158,10 +160,12 @@ func (e *Engine) Start() {
 
 		// Set initial primary priority if admin
 		if routing.IsElevated() {
-			_ = e.metricMgr.ApplyPair(
+			if err := e.metricMgr.ApplyPair(
 				cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
 				cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
-			)
+			); err != nil {
+				e.addEventLocked("error", "Metric Initialization Error", fmt.Sprintf("Failed to apply initial metrics: %v", err), "")
+			}
 		}
 	}
 
@@ -198,7 +202,9 @@ func (e *Engine) SetMode(m Mode) error {
 		e.currentQuote = quote
 		e.addEventLocked("warn", "Manual Override", "Forced Primary (Ethernet) link active", quote)
 		if e.metricMgr != nil && routing.IsElevated() {
-			_ = e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryActiveMetric, cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric)
+			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryActiveMetric, cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric); err != nil {
+				e.addEventLocked("error", "Metric Override Error", fmt.Sprintf("Failed to force primary metric: %v", err), "")
+			}
 		}
 
 	case ModeForceSecondary:
@@ -208,7 +214,9 @@ func (e *Engine) SetMode(m Mode) error {
 		e.currentQuote = quote
 		e.addEventLocked("warn", "Manual Override", "Forced Secondary (Wi-Fi) link active", quote)
 		if e.metricMgr != nil && routing.IsElevated() {
-			_ = e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric, cfg.SecondaryAdapter, cfg.SecondaryActiveMetric)
+			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric, cfg.SecondaryAdapter, cfg.SecondaryActiveMetric); err != nil {
+				e.addEventLocked("error", "Metric Override Error", fmt.Sprintf("Failed to force secondary metric: %v", err), "")
+			}
 		}
 
 	default:
@@ -219,15 +227,24 @@ func (e *Engine) SetMode(m Mode) error {
 	return nil
 }
 
-// TriggerFallbackWifi attempts to connect to configured fallback SSIDs
+// TriggerFallbackWifi attempts to connect to configured fallback SSIDs (rate-limited to once per 30s)
 func (e *Engine) TriggerFallbackWifi() {
 	if e.wifiMgr == nil {
 		return
 	}
 
+	e.mu.Lock()
+	if time.Since(e.lastWifiTrigger) < 30*time.Second {
+		e.mu.Unlock()
+		return
+	}
+	e.lastWifiTrigger = time.Now()
+	e.mu.Unlock()
+
 	cfg := e.cfg.Clone()
 	profiles, err := e.wifiMgr.ListProfiles()
 	if err != nil {
+		e.addEvent("warn", "Wi-Fi Profile Scan Error", fmt.Sprintf("Could not list profiles: %v", err), "")
 		return
 	}
 
@@ -236,12 +253,23 @@ func (e *Engine) TriggerFallbackWifi() {
 		profileSet[p] = true
 	}
 
+	var targetProfile string
 	for _, ssid := range cfg.FallbackSSIDs {
 		if profileSet[ssid] {
-			e.addEvent("info", "Wi-Fi Hotspot Trigger", fmt.Sprintf("Connecting to fallback profile: %s", ssid), "I'll try connecting to this hotspot, but don't get used to it!")
-			_ = e.wifiMgr.Connect(ssid, "", cfg.SecondaryAdapter)
+			targetProfile = ssid
 			break
 		}
+	}
+
+	if targetProfile == "" {
+		return
+	}
+
+	e.addEvent("info", "Wi-Fi Hotspot Trigger", fmt.Sprintf("Connecting to fallback profile: %s", targetProfile), "I'll try connecting to this hotspot, but don't get used to it!")
+	if err := e.wifiMgr.Connect(targetProfile, "", cfg.SecondaryAdapter); err != nil {
+		e.addEvent("warn", "Wi-Fi Hotspot Failed", fmt.Sprintf("Failed to connect to %s: %v", targetProfile, err), "Tch, couldn't connect to that hotspot!")
+	} else {
+		e.addEvent("success", "Wi-Fi Hotspot Connected", fmt.Sprintf("Triggered connection command for %s", targetProfile), "Connecting now...")
 	}
 }
 
@@ -272,57 +300,77 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 	primaryIsHealthy := pStat.State == probe.StateHealthy
 	secondaryIsUp := sStat.State == probe.StateHealthy || sStat.State == probe.StateDegraded
 
-	// 1. Failover condition: Primary is down, and active link is currently primary
-	if e.activeLink == LinkPrimary && primaryIsDown {
-		quote := randomQuote(failoverQuotes)
-		e.currentQuote = quote
-		e.activeLink = LinkSecondary
+	if primaryIsDown {
+		if secondaryIsUp {
+			// Failover condition: Primary is down, and Secondary is UP
+			if e.activeLink != LinkSecondary {
+				quote := randomQuote(failoverQuotes)
+				e.currentQuote = quote
+				e.activeLink = LinkSecondary
 
-		msg := fmt.Sprintf("Primary (%s) is %s. Switching active metric to Secondary (%s)",
-			pStat.ConfiguredName, pStat.State, sStat.ConfiguredName)
-		e.addEventLocked("error", "Failover Engaged", msg, quote)
+				msg := fmt.Sprintf("Primary (%s) is %s and Secondary (%s) is %s. Switching active metric to Secondary",
+					pStat.ConfiguredName, pStat.State, sStat.ConfiguredName, sStat.State)
+				e.addEventLocked("warn", "Failover Engaged", msg, quote)
 
-		// Set metric: secondary gets priority
-		if e.metricMgr != nil && routing.IsElevated() {
-			_ = e.metricMgr.ApplyPair(
-				cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric,
-				cfg.SecondaryAdapter, cfg.SecondaryActiveMetric,
-			)
+				if e.metricMgr != nil && routing.IsElevated() {
+					if err := e.metricMgr.ApplyPair(
+						cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric,
+						cfg.SecondaryAdapter, cfg.SecondaryActiveMetric,
+					); err != nil {
+						e.addEventLocked("error", "Metric Apply Error", fmt.Sprintf("Failed to apply failover metrics: %v", err), "")
+					}
+				}
+			}
+		} else {
+			// Secondary is NOT up (DISCONNECTED or DOWN)
+			// Do NOT switch metrics to dead secondary! Keep primary priority.
+			if e.activeLink == LinkSecondary {
+				e.activeLink = LinkPrimary
+				if e.metricMgr != nil && routing.IsElevated() {
+					if err := e.metricMgr.ApplyPair(
+						cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
+						cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
+					); err != nil {
+						e.addEventLocked("error", "Metric Revert Error", fmt.Sprintf("Failed to revert metrics: %v", err), "")
+					}
+				}
+			}
+
+			e.currentQuote = randomQuote(bothDownQuotes)
+
+			if cfg.AutoConnectFallbackWifi {
+				go e.TriggerFallbackWifi()
+			}
 		}
+	} else if primaryIsHealthy && pStat.ConsecutiveSuccesses >= cfg.RecoveryThreshold {
+		// Recovery condition: Primary is back and has reached recovery threshold
+		if e.activeLink == LinkSecondary {
+			quote := randomQuote(recoveryQuotes)
+			e.currentQuote = quote
+			e.activeLink = LinkPrimary
 
-		// Trigger Wi-Fi connection if secondary is not up and auto connect is enabled
-		if !secondaryIsUp && cfg.AutoConnectFallbackWifi {
-			go e.TriggerFallbackWifi()
-		}
+			msg := fmt.Sprintf("Primary (%s) has recovered (%d consecutive probes ok). Restoring priority to Primary",
+				pStat.ConfiguredName, pStat.ConsecutiveSuccesses)
+			e.addEventLocked("success", "Failback Restored", msg, quote)
 
-	} else if e.activeLink == LinkSecondary && primaryIsHealthy && pStat.ConsecutiveSuccesses >= cfg.RecoveryThreshold {
-		// 2. Recovery condition: Primary is back and has reached recovery threshold
-		quote := randomQuote(recoveryQuotes)
-		e.currentQuote = quote
-		e.activeLink = LinkPrimary
-
-		msg := fmt.Sprintf("Primary (%s) has recovered (%d consecutive probes ok). Restoring priority to Primary",
-			pStat.ConfiguredName, pStat.ConsecutiveSuccesses)
-		e.addEventLocked("success", "Failback Restored", msg, quote)
-
-		// Set metric: primary gets priority
-		if e.metricMgr != nil && routing.IsElevated() {
-			_ = e.metricMgr.ApplyPair(
-				cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
-				cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
-			)
+			if e.metricMgr != nil && routing.IsElevated() {
+				if err := e.metricMgr.ApplyPair(
+					cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
+					cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
+				); err != nil {
+					e.addEventLocked("error", "Metric Restore Error", fmt.Sprintf("Failed to restore primary metrics: %v", err), "")
+				}
+			}
+		} else {
+			if rand.Intn(15) == 0 {
+				e.currentQuote = randomQuote(healthyQuotes)
+			}
 		}
 	} else if (pStat.State == probe.StateDown || pStat.State == probe.StateDisconnected) &&
 		(sStat.State == probe.StateDown || sStat.State == probe.StateDisconnected) {
-		// Both links down!
 		e.currentQuote = randomQuote(bothDownQuotes)
 	} else if e.activeLink == LinkPrimary && pStat.State == probe.StateDegraded {
 		e.currentQuote = randomQuote(degradedQuotes)
-	} else if e.activeLink == LinkPrimary && pStat.State == probe.StateHealthy {
-		// Keep a periodic healthy tsundere remark
-		if rand.Intn(15) == 0 {
-			e.currentQuote = randomQuote(healthyQuotes)
-		}
 	}
 
 	e.notifySubscribersLocked()

@@ -88,10 +88,23 @@ func (c *Config) Clone() *Config {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	cp := *c
-	cp.FallbackSSIDs = append([]string(nil), c.FallbackSSIDs...)
-	cp.ProbeTargets = append([]string(nil), c.ProbeTargets...)
-	return &cp
+	return &Config{
+		ListenAddr:              c.ListenAddr,
+		PrimaryAdapter:          c.PrimaryAdapter,
+		SecondaryAdapter:        c.SecondaryAdapter,
+		FallbackSSIDs:           append([]string(nil), c.FallbackSSIDs...),
+		ProbeTargets:            append([]string(nil), c.ProbeTargets...),
+		ProbeIntervalMs:         c.ProbeIntervalMs,
+		ProbeTimeoutMs:          c.ProbeTimeoutMs,
+		FailoverThreshold:       c.FailoverThreshold,
+		RecoveryThreshold:       c.RecoveryThreshold,
+		PrimaryActiveMetric:     c.PrimaryActiveMetric,
+		PrimaryInactiveMetric:   c.PrimaryInactiveMetric,
+		SecondaryActiveMetric:   c.SecondaryActiveMetric,
+		SecondaryInactiveMetric: c.SecondaryInactiveMetric,
+		AutoFailover:            c.AutoFailover,
+		AutoConnectFallbackWifi: c.AutoConnectFallbackWifi,
+	}
 }
 
 // UpdateFrom safely copies fields from another config

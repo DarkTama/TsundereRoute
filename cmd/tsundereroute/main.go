@@ -104,6 +104,11 @@ func main() {
 	// Start engine & probing
 	eng.Start()
 
+	// Register console close / logoff / shutdown hook so metrics are restored on abrupt exit
+	routing.RegisterShutdownHook(func() {
+		eng.Stop()
+	})
+
 	// Handle graceful shutdown
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
