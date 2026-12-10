@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -24,11 +25,6 @@ namespace TsundereRoute.UI.Widget;
 
 public sealed partial class WidgetWindow : Window
 {
-    private const double CompactWidthDip = 240.0;
-    private const double CompactHeightDip = 76.0;
-    private const double ExpandedHeightBaseDip = 164.0;
-    private const double ExpandedHeightWithPingMonDip = 186.0;
-
     private const string ChevronDownGlyph = "\uE70D";
     private const string ChevronUpGlyph = "\uE70E";
 
@@ -40,10 +36,17 @@ public sealed partial class WidgetWindow : Window
 
     private readonly AppServices _services;
     private readonly LatencyRingBuffer _ringBuffer = new(LatencyRingBuffer.DefaultCapacity);
+    private readonly WidgetDownDetector _downDetector = new();
+    private readonly ObservableCollection<WidgetPinnedRowViewModel> _pinnedRows = [];
+    private readonly ObservableCollection<WidgetAlertRowViewModel> _alertRows = [];
     private readonly SseClient _pingMonSse;
     private readonly DispatcherQueueTimer _summarySampleTimer;
     private readonly DispatcherQueueTimer _sparklineTimer;
     private readonly CancellationTokenSource _lifetimeCts = new();
+#if DEBUG
+    private readonly WidgetDemoFeed? _demoFeed;
+    private readonly DispatcherQueueTimer? _demoTimer;
+#endif
 
     private nint _hwnd;
     private bool _isExpanded;
@@ -57,13 +60,22 @@ public sealed partial class WidgetWindow : Window
     private WidgetNativeMethods.POINT _dragStartScreenPos;
     private PointInt32 _dragStartWindowPos;
 
+    private List<string> _pinnedTargetIds = [];
+    private List<string> _ignoredTargetIds = [];
+    private IReadOnlyList<PingMonTargetStatus> _latestTargets = [];
+    private IReadOnlyList<PingMonTargetStatus> _activePinnedTargets = [];
+    private WidgetAlertSummary _latestAlerts = new([], 0, 0);
+    private long _lastPingMonNowMs;
+
     private bool _isPingMonRunning;
+    private bool _isStartingPingMon;
     private string? _activePingMonTargetId;
     private long _lastPingMonSampleTsMs;
     private bool _hasPingMonStats;
     private double _pingMonLossPct;
     private double _pingMonJitterMs = -1;
     private double? _latestLatencyMs;
+    private bool _isPrimaryTargetTimedOut;
 
     private bool _sparklineDirty;
     private long _lastSparklineRenderTicks;
@@ -76,6 +88,9 @@ public sealed partial class WidgetWindow : Window
 
         InitializeComponent();
 
+        ExtraPinnedItemsControl.ItemsSource = _pinnedRows;
+        AlertItemsControl.ItemsSource = _alertRows;
+
         _hwnd = WindowNative.GetWindowHandle(this);
 
         if (initialState is not null)
@@ -83,6 +98,8 @@ public sealed partial class WidgetWindow : Window
             _isExpanded = initialState.IsExpanded;
             _opacityPercent = WidgetWindowState.NormalizeOpacityPercent(initialState.OpacityPercent);
             _isLocked = initialState.IsLocked;
+            _pinnedTargetIds = WidgetTargetSelection.NormalizeIdList(initialState.PinnedTargetIds);
+            _ignoredTargetIds = WidgetTargetSelection.NormalizeIdList(initialState.IgnoredTargetIds);
         }
 
         ConfigureBackdrop();
@@ -115,8 +132,40 @@ public sealed partial class WidgetWindow : Window
         RefreshUi();
 
         _summarySampleTimer.Start();
+#if DEBUG
+        if (IsWidgetDemoRequested())
+        {
+            _demoFeed = new WidgetDemoFeed();
+            _demoTimer = queue.CreateTimer();
+            _demoTimer.Interval = TimeSpan.FromSeconds(1);
+            _demoTimer.Tick += OnDemoTimerTick;
+            ApplyPingMonPayload(_demoFeed.NextPayload());
+            _demoTimer.Start();
+        }
+        else
+        {
+            _pingMonSse.Start();
+        }
+#else
         _pingMonSse.Start();
+#endif
     }
+
+#if DEBUG
+    private static bool IsWidgetDemoRequested() =>
+        Environment.GetCommandLineArgs().Any(arg =>
+            string.Equals(arg, "--widget-demo", StringComparison.OrdinalIgnoreCase));
+
+    private void OnDemoTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed || _demoFeed is null)
+        {
+            return;
+        }
+
+        ApplyPingMonPayload(_demoFeed.NextPayload());
+    }
+#endif
 
     public WidgetWindowState CaptureState(bool isOpen)
     {
@@ -128,7 +177,9 @@ public sealed partial class WidgetWindow : Window
             IsExpanded = _isExpanded,
             OpacityPercent = _opacityPercent,
             IsLocked = _isLocked,
-            IsOpen = isOpen
+            IsOpen = isOpen,
+            PinnedTargetIds = _pinnedTargetIds.Count > 0 ? [.. _pinnedTargetIds] : null,
+            IgnoredTargetIds = _ignoredTargetIds.Count > 0 ? [.. _ignoredTargetIds] : null
         };
     }
 
@@ -248,7 +299,7 @@ public sealed partial class WidgetWindow : Window
 
         WidgetNativeMethods.ApplyRoundedCorners(_hwnd, IsDarkTheme());
         WidgetNativeMethods.ApplyWindowOpacity(_hwnd, _opacityPercent);
-        ResizeAndClamp(preserveBottomEdge: false);
+        ResizeAndClamp();
         AppWindow.IsShownInSwitchers = false;
         EnsureAlwaysOnTop();
         RequestSparklineRepaint(forceImmediate: true);
@@ -261,7 +312,7 @@ public sealed partial class WidgetWindow : Window
             return;
         }
 
-        ResizeAndClamp(preserveBottomEdge: false);
+        ResizeAndClamp();
         RequestSparklineRepaint(forceImmediate: true);
     }
 
@@ -275,24 +326,26 @@ public sealed partial class WidgetWindow : Window
         return WidgetNativeMethods.GetDpiScale(_hwnd);
     }
 
-    private double GetTargetHeightDip()
-    {
-        if (!_isExpanded)
-        {
-            return CompactHeightDip;
-        }
+    private bool HasVisiblePrimaryHostLabel() =>
+        _isPingMonRunning && _activePinnedTargets.Count > 0 && _services.SummaryStore.IsConnected;
 
-        return _hasPingMonStats ? ExpandedHeightWithPingMonDip : ExpandedHeightBaseDip;
-    }
+    private double GetTargetHeightDip() =>
+        WidgetGeometry.CalculateHeightDip(
+            isExpanded: _isExpanded,
+            hasPrimaryHostLabel: HasVisiblePrimaryHostLabel(),
+            extraPinnedCount: _pinnedRows.Count,
+            visibleAlertCount: _alertRows.Count,
+            hasAlertOverflow: _alertRows.Count > 0 && _latestAlerts.OverflowCount > 0,
+            hasExpandedPingMonStats: _hasPingMonStats && _services.SummaryStore.IsConnected);
 
     private SizeInt32 GetTargetPixelSize(double dpiScale)
     {
-        int width = WidgetGeometry.ScaleDipToPixels(CompactWidthDip, dpiScale);
+        int width = WidgetGeometry.ScaleDipToPixels(WidgetGeometry.CompactWidthDip, dpiScale);
         int height = WidgetGeometry.ScaleDipToPixels(GetTargetHeightDip(), dpiScale);
         return new SizeInt32(width, height);
     }
 
-    private void ResizeAndClamp(bool preserveBottomEdge)
+    private void ResizeAndClamp()
     {
         if (_isClosed || AppWindow is null)
         {
@@ -308,19 +361,9 @@ public sealed partial class WidgetWindow : Window
         PixelRect currentRect = new(oldPos.X, oldPos.Y, oldSize.Width, oldSize.Height);
         PixelRect monitorArea = WidgetGeometry.SelectMonitorWorkArea(currentRect, workAreas, primaryWorkArea);
 
-        int nextY = oldPos.Y;
-        if (preserveBottomEdge && oldSize.Height > 0 && oldSize.Height != newSize.Height)
-        {
-            int snapThresholdPx = WidgetGeometry.ScaleDipToPixels(WidgetGeometry.DefaultSnapDistanceDip, dpiScale);
-            bool dockedBottom = Math.Abs((oldPos.Y + oldSize.Height) - monitorArea.Bottom) <= snapThresholdPx;
-            if (dockedBottom)
-            {
-                nextY = monitorArea.Bottom - newSize.Height;
-            }
-        }
-
+        // Preserve top-left anchor; shift up/left via ClampToWorkArea only when extending past work area.
         PixelPoint clamped = WidgetGeometry.ClampToWorkArea(
-            new PixelPoint(oldPos.X, nextY),
+            new PixelPoint(oldPos.X, oldPos.Y),
             newSize.Width,
             newSize.Height,
             monitorArea);
@@ -518,6 +561,161 @@ public sealed partial class WidgetWindow : Window
         return false;
     }
 
+    private void WidgetContextFlyout_Opening(object? sender, object e)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        var loc = _services.Localizer;
+        bool connected = _services.SummaryStore.IsConnected;
+        bool showTargetMenus = connected && _isPingMonRunning && _latestTargets.Count > 0;
+
+        TargetsSubMenuItem.Visibility = showTargetMenus ? Visibility.Visible : Visibility.Collapsed;
+        IgnoreSubMenuItem.Visibility = showTargetMenus ? Visibility.Visible : Visibility.Collapsed;
+        StartPingTracerMenuItem.Visibility = showTargetMenus ? Visibility.Collapsed : Visibility.Visible;
+        StartPingTracerMenuItem.IsEnabled = connected && !_isStartingPingMon;
+
+        ClearDynamicMenuItems(TargetsSubMenuItem, TargetPinMenuItem_Click);
+        ClearDynamicMenuItems(IgnoreSubMenuItem, TargetIgnoreMenuItem_Click);
+
+        if (!showTargetMenus)
+        {
+            return;
+        }
+
+        HashSet<string> pinnedSet = new(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < _activePinnedTargets.Count; i++)
+        {
+            pinnedSet.Add(_activePinnedTargets[i].Id);
+        }
+
+        bool atMaxPinned = pinnedSet.Count >= WidgetTargetSelection.MaxPinnedTargets;
+        string maxHint = loc["Widget.Menu.TargetsMaxHint"];
+
+        for (int i = 0; i < _latestTargets.Count; i++)
+        {
+            PingMonTargetStatus target = _latestTargets[i];
+            string label = WidgetTargetSelection.FormatTargetLabel(target);
+            bool isPinned = pinnedSet.Contains(target.Id);
+
+            ToggleMenuFlyoutItem pinItem = new()
+            {
+                Text = label,
+                IsChecked = isPinned,
+                IsEnabled = isPinned || !atMaxPinned,
+                Tag = target.Id
+            };
+            if (!pinItem.IsEnabled)
+            {
+                ToolTipService.SetToolTip(pinItem, maxHint);
+            }
+
+            pinItem.Click += TargetPinMenuItem_Click;
+            TargetsSubMenuItem.Items.Add(pinItem);
+        }
+
+        if (atMaxPinned)
+        {
+            TargetsSubMenuItem.Items.Add(new MenuFlyoutSeparator());
+            TargetsSubMenuItem.Items.Add(new MenuFlyoutItem
+            {
+                Text = maxHint,
+                IsEnabled = false
+            });
+        }
+
+        HashSet<string> ignoredSet = new(_ignoredTargetIds, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < _latestTargets.Count; i++)
+        {
+            PingMonTargetStatus target = _latestTargets[i];
+            ToggleMenuFlyoutItem ignoreItem = new()
+            {
+                Text = WidgetTargetSelection.FormatTargetLabel(target),
+                IsChecked = ignoredSet.Contains(target.Id),
+                Tag = target.Id
+            };
+            ignoreItem.Click += TargetIgnoreMenuItem_Click;
+            IgnoreSubMenuItem.Items.Add(ignoreItem);
+        }
+    }
+
+    private static void ClearDynamicMenuItems(MenuFlyoutSubItem subMenu, RoutedEventHandler clickHandler)
+    {
+        for (int i = 0; i < subMenu.Items.Count; i++)
+        {
+            if (subMenu.Items[i] is ToggleMenuFlyoutItem toggle)
+            {
+                toggle.Click -= clickHandler;
+            }
+        }
+
+        subMenu.Items.Clear();
+    }
+
+    private void TargetPinMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || sender is not ToggleMenuFlyoutItem item || item.Tag is not string targetId)
+        {
+            return;
+        }
+
+        if (!_isPingMonRunning || _latestTargets.Count == 0)
+        {
+            return;
+        }
+
+        IReadOnlyList<string> nextPinned = WidgetTargetSelection.TogglePinned(_pinnedTargetIds, _latestTargets, targetId);
+        _pinnedTargetIds = [.. nextPinned];
+        PersistState(isOpen: true);
+
+        ApplySelectionAndRefresh(GetEffectiveNowMs(), forceSparkline: true);
+    }
+
+    private void TargetIgnoreMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || sender is not ToggleMenuFlyoutItem item || item.Tag is not string targetId)
+        {
+            return;
+        }
+
+        IReadOnlyList<string> nextIgnored = WidgetTargetSelection.ToggleIgnored(_ignoredTargetIds, targetId);
+        _ignoredTargetIds = [.. nextIgnored];
+        PersistState(isOpen: true);
+
+        ApplySelectionAndRefresh(GetEffectiveNowMs(), forceSparkline: false);
+    }
+
+    private async void StartPingTracerMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _isStartingPingMon || !_services.SummaryStore.IsConnected)
+        {
+            return;
+        }
+
+        _isStartingPingMon = true;
+        try
+        {
+            PingMonStatus status = await _services.ApiClient.StartPingMonAsync(_lifetimeCts.Token);
+            if (!_isClosed && status.Running && status.Targets.Count > 0)
+            {
+                ApplyPingMonPayload(new PingMonStreamPayload { Status = status });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
+        {
+            // Backend offline or error; keep fallback summary display active.
+        }
+        finally
+        {
+            _isStartingPingMon = false;
+        }
+    }
+
     private void ExpandButton_Click(object sender, RoutedEventArgs e) => SetExpanded(!_isExpanded);
 
     private void OpenAppMenuItem_Click(object sender, RoutedEventArgs e) =>
@@ -579,7 +777,7 @@ public sealed partial class WidgetWindow : Window
 
         if (resizeWindow)
         {
-            ResizeAndClamp(preserveBottomEdge: true);
+            ResizeAndClamp();
         }
     }
 
@@ -741,7 +939,7 @@ public sealed partial class WidgetWindow : Window
         PingMonStatus status = payload.Status;
         if (!status.Running || status.Targets.Count == 0)
         {
-            if (_isPingMonRunning || _hasPingMonStats)
+            if (_isPingMonRunning || _hasPingMonStats || _pinnedRows.Count > 0 || _alertRows.Count > 0)
             {
                 ResetPingMonState();
                 RefreshUi();
@@ -750,50 +948,168 @@ public sealed partial class WidgetWindow : Window
             return;
         }
 
-        PingMonTargetStatus selectedTarget = SelectPrimaryPingMonTarget(status.Targets);
+        long nowMs = status.NowMs > 0
+            ? status.NowMs
+            : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        _lastPingMonNowMs = nowMs;
+        _latestTargets = status.Targets;
+
+        _downDetector.ProcessPayload(status, payload.Delta);
+
+        PinnedSelectionResult selection = WidgetTargetSelection.ResolvePinnedTargets(_pinnedTargetIds, status.Targets);
+        if (selection.SavedIdsChanged)
+        {
+            _pinnedTargetIds = [.. selection.CleanedSavedPinnedIds];
+            PersistState(isOpen: true);
+        }
+
+        _activePinnedTargets = selection.PinnedTargets;
+        if (_activePinnedTargets.Count == 0)
+        {
+            ResetPingMonState();
+            RefreshUi();
+            return;
+        }
+
+        PingMonTargetStatus primaryTarget = _activePinnedTargets[0];
         bool targetChanged = !_isPingMonRunning ||
-                             !string.Equals(_activePingMonTargetId, selectedTarget.Id, StringComparison.Ordinal);
+                             !string.Equals(_activePingMonTargetId, primaryTarget.Id, StringComparison.OrdinalIgnoreCase);
 
         if (targetChanged)
         {
             _isPingMonRunning = true;
-            _activePingMonTargetId = selectedTarget.Id;
+            _activePingMonTargetId = primaryTarget.Id;
             _lastPingMonSampleTsMs = 0;
             _ringBuffer.Clear();
-
-            _ = SeedPingMonHistoryAsync(selectedTarget.Id, status.NowMs);
+#if DEBUG
+            if (_demoFeed is null)
+            {
+                _ = SeedPingMonHistoryAsync(primaryTarget.Id, nowMs);
+            }
+#else
+            _ = SeedPingMonHistoryAsync(primaryTarget.Id, nowMs);
+#endif
         }
 
-        if (payload.Delta.TryGetValue(selectedTarget.Id, out List<double[]>? samples) && samples.Count > 0)
+        if (payload.Delta.TryGetValue(primaryTarget.Id, out List<double[]>? samples) && samples.Count > 0)
         {
-            foreach (double[] sample in samples)
+            for (int i = 0; i < samples.Count; i++)
             {
-                AppendPingMonTriple(sample);
+                AppendPingMonTriple(samples[i]);
             }
         }
-        else if (_ringBuffer.IsEmpty && selectedTarget.Stats.LastMs >= 0)
+        else if (_ringBuffer.IsEmpty && primaryTarget.Stats.LastMs >= 0)
         {
-            _ringBuffer.Push(selectedTarget.Stats.LastMs);
+            _ringBuffer.Push(primaryTarget.Stats.LastMs);
         }
 
-        bool previousHasStats = _hasPingMonStats;
-        _hasPingMonStats = selectedTarget.Stats.Sent > 0;
-        _pingMonLossPct = selectedTarget.Stats.LossPct;
-        _pingMonJitterMs = selectedTarget.Stats.JitterMs;
-
-        _latestLatencyMs = selectedTarget.Stats.LastMs >= 0
-            ? selectedTarget.Stats.LastMs
-            : _ringBuffer.LatestValid;
-
-        if (_isExpanded && previousHasStats != _hasPingMonStats)
-        {
-            ResizeAndClamp(preserveBottomEdge: true);
-        }
-
-        UpdateLatencyDisplay();
-        UpdatePingMonStatsRow();
+        ApplyPrimaryTargetMetrics(primaryTarget);
+        UpdateAlertsSnapshot(nowMs);
+        UpdateTargetRowsAndResize();
         RequestSparklineRepaint();
     }
+
+    private void ApplySelectionAndRefresh(long nowMs, bool forceSparkline)
+    {
+        if (!_isPingMonRunning || _latestTargets.Count == 0)
+        {
+            return;
+        }
+
+        PinnedSelectionResult selection = WidgetTargetSelection.ResolvePinnedTargets(_pinnedTargetIds, _latestTargets);
+        if (selection.SavedIdsChanged)
+        {
+            _pinnedTargetIds = [.. selection.CleanedSavedPinnedIds];
+            PersistState(isOpen: true);
+        }
+
+        _activePinnedTargets = selection.PinnedTargets;
+        if (_activePinnedTargets.Count == 0)
+        {
+            ResetPingMonState();
+            RefreshUi();
+            return;
+        }
+
+        PingMonTargetStatus primaryTarget = _activePinnedTargets[0];
+        bool primaryChanged = !string.Equals(_activePingMonTargetId, primaryTarget.Id, StringComparison.OrdinalIgnoreCase);
+        if (primaryChanged)
+        {
+            _activePingMonTargetId = primaryTarget.Id;
+            _lastPingMonSampleTsMs = 0;
+            _ringBuffer.Clear();
+            if (primaryTarget.Stats.LastMs >= 0)
+            {
+                _ringBuffer.Push(primaryTarget.Stats.LastMs);
+            }
+#if DEBUG
+            if (_demoFeed is null)
+            {
+                _ = SeedPingMonHistoryAsync(primaryTarget.Id, nowMs);
+            }
+#else
+            _ = SeedPingMonHistoryAsync(primaryTarget.Id, nowMs);
+#endif
+        }
+
+        ApplyPrimaryTargetMetrics(primaryTarget);
+        UpdateAlertsSnapshot(nowMs);
+        UpdateTargetRowsAndResize();
+
+        if (forceSparkline || primaryChanged)
+        {
+            RequestSparklineRepaint(forceImmediate: true);
+        }
+    }
+
+    private void ApplyPrimaryTargetMetrics(PingMonTargetStatus primaryTarget)
+    {
+        _hasPingMonStats = primaryTarget.Stats.Sent > 0;
+        _pingMonLossPct = primaryTarget.Stats.LossPct;
+        _pingMonJitterMs = primaryTarget.Stats.JitterMs;
+
+        if (primaryTarget.Stats.LastMs >= 0)
+        {
+            _latestLatencyMs = primaryTarget.Stats.LastMs;
+            _isPrimaryTargetTimedOut = false;
+        }
+        else if (primaryTarget.Samples > 0)
+        {
+            _latestLatencyMs = null;
+            _isPrimaryTargetTimedOut = true;
+        }
+        else
+        {
+            _latestLatencyMs = null;
+            _isPrimaryTargetTimedOut = false;
+        }
+    }
+
+    private void UpdateAlertsSnapshot(long nowMs)
+    {
+        List<string> pinnedIds = new(_activePinnedTargets.Count);
+        for (int i = 0; i < _activePinnedTargets.Count; i++)
+        {
+            pinnedIds.Add(_activePinnedTargets[i].Id);
+        }
+
+        _latestAlerts = _downDetector.GetAlerts(_latestTargets, pinnedIds, _ignoredTargetIds, nowMs);
+    }
+
+    private void UpdateTargetRowsAndResize()
+    {
+        UpdatePrimaryHostLabel();
+        UpdateLatencyDisplay();
+        ReconcilePinnedRows();
+        ReconcileAlertRows();
+        UpdatePingMonStatsRow();
+        ResizeAndClamp();
+    }
+
+    private long GetEffectiveNowMs() =>
+        _lastPingMonNowMs > 0
+            ? _lastPingMonNowMs
+            : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
     private async Task SeedPingMonHistoryAsync(string targetId, long nowMs)
     {
@@ -812,7 +1128,7 @@ public sealed partial class WidgetWindow : Window
             _services.UiDispatcher.TryEnqueue(() =>
             {
                 if (_isClosed || !_isPingMonRunning ||
-                    !string.Equals(_activePingMonTargetId, targetId, StringComparison.Ordinal))
+                    !string.Equals(_activePingMonTargetId, targetId, StringComparison.OrdinalIgnoreCase))
                 {
                     return;
                 }
@@ -827,13 +1143,13 @@ public sealed partial class WidgetWindow : Window
                         AppendPingMonTriple(history[i]);
                     }
 
-                    if (!_latestLatencyMs.HasValue && _ringBuffer.LatestValid.HasValue)
+                    if (!_latestLatencyMs.HasValue && !_isPrimaryTargetTimedOut && _ringBuffer.LatestValid.HasValue)
                     {
                         _latestLatencyMs = _ringBuffer.LatestValid;
                         UpdateLatencyDisplay();
                     }
 
-                    RequestSparklineRepaint();
+                    RequestSparklineRepaint(forceImmediate: true);
                 }
             });
         }
@@ -870,39 +1186,21 @@ public sealed partial class WidgetWindow : Window
         }
     }
 
-    private static PingMonTargetStatus SelectPrimaryPingMonTarget(IReadOnlyList<PingMonTargetStatus> targets)
-    {
-        // Prefer an external (non-gateway) unblocked target with samples so the widget
-        // reflects internet latency rather than local router RTT when both are monitored.
-        for (int i = 0; i < targets.Count; i++)
-        {
-            if (targets[i].Samples > 0 && !targets[i].Blocked &&
-                !string.Equals(targets[i].Id, "gateway", StringComparison.OrdinalIgnoreCase))
-            {
-                return targets[i];
-            }
-        }
-
-        for (int i = 0; i < targets.Count; i++)
-        {
-            if (targets[i].Samples > 0 && !targets[i].Blocked)
-            {
-                return targets[i];
-            }
-        }
-
-        return targets[0];
-    }
-
     private void ResetPingMonState()
     {
-        bool hadStats = _hasPingMonStats;
         _isPingMonRunning = false;
         _activePingMonTargetId = null;
         _lastPingMonSampleTsMs = 0;
+        _lastPingMonNowMs = 0;
+        _latestTargets = [];
+        _activePinnedTargets = [];
+        _latestAlerts = new WidgetAlertSummary([], 0, 0);
+        _downDetector.Reset();
+
         _hasPingMonStats = false;
         _pingMonLossPct = 0;
         _pingMonJitterMs = -1;
+        _isPrimaryTargetTimedOut = false;
         _ringBuffer.Clear();
 
         if (_services.SummaryStore.IsConnected && _services.SummaryStore.Summary is { LatencyMs: > 0 } summary)
@@ -915,11 +1213,11 @@ public sealed partial class WidgetWindow : Window
             _latestLatencyMs = null;
         }
 
-        if (_isExpanded && hadStats)
-        {
-            ResizeAndClamp(preserveBottomEdge: true);
-        }
-
+        UpdatePrimaryHostLabel();
+        ReconcilePinnedRows();
+        ReconcileAlertRows();
+        UpdatePingMonStatsRow();
+        ResizeAndClamp();
         RequestSparklineRepaint(forceImmediate: true);
     }
 
@@ -932,6 +1230,9 @@ public sealed partial class WidgetWindow : Window
         ModeLabelText.Text = loc["Dashboard.Mode"];
 
         OpenAppMenuItem.Text = loc["Widget.Menu.OpenApp"];
+        TargetsSubMenuItem.Text = loc["Widget.Menu.Targets"];
+        IgnoreSubMenuItem.Text = loc["Widget.Menu.IgnoreInWidget"];
+        StartPingTracerMenuItem.Text = loc["Widget.Menu.StartPingTracer"];
         CompactModeMenuItem.Text = loc["Widget.Menu.Compact"];
         ExpandedModeMenuItem.Text = loc["Widget.Menu.Expanded"];
         OpacitySubMenuItem.Text = loc["Widget.Menu.Opacity"];
@@ -990,7 +1291,10 @@ public sealed partial class WidgetWindow : Window
         LatencyValueText.Opacity = contentOpacity;
         SparklinePath.Opacity = visual.IsOffline ? 0.35 : 1.0;
 
+        UpdatePrimaryHostLabel();
         UpdateLatencyDisplay();
+        ReconcilePinnedRows();
+        ReconcileAlertRows();
 
         // Expanded rows
         if (summary is not null && !visual.IsOffline)
@@ -1030,18 +1334,217 @@ public sealed partial class WidgetWindow : Window
         }
 
         UpdatePingMonStatsRow();
+        ResizeAndClamp();
+    }
+
+    private void UpdatePrimaryHostLabel()
+    {
+        if (HasVisiblePrimaryHostLabel())
+        {
+            PrimaryHostLabelText.Text = WidgetTargetSelection.FormatTargetLabel(_activePinnedTargets[0]);
+            PrimaryHostLabelText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PrimaryHostLabelText.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void UpdateLatencyDisplay()
     {
         bool isOffline = !_services.SummaryStore.IsConnected;
+        if (!isOffline && _isPingMonRunning && _isPrimaryTargetTimedOut)
+        {
+            LatencyValueText.Text = WidgetPresentation.TimeoutDash;
+            LatencyValueText.Foreground = StatusVisualHelper.GetStateBrush(ProbeStateKind.Down);
+            LatencyUnitText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        LatencyValueText.ClearValue(TextBlock.ForegroundProperty);
+
         double? latency = isOffline
             ? null
-            : _latestLatencyMs ?? (_services.SummaryStore.Summary is { LatencyMs: > 0 } s ? s.LatencyMs : null);
+            : _latestLatencyMs ?? (!_isPingMonRunning && _services.SummaryStore.Summary is { LatencyMs: > 0 } s ? s.LatencyMs : null);
 
         string formatted = WidgetPresentation.FormatLatencyNumber(latency, CultureInfo.CurrentCulture);
         LatencyValueText.Text = formatted;
         LatencyUnitText.Visibility = formatted == "--" ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void ReconcilePinnedRows()
+    {
+        if (!_isPingMonRunning || !_services.SummaryStore.IsConnected || _activePinnedTargets.Count <= 1)
+        {
+            while (_pinnedRows.Count > 0)
+            {
+                _pinnedRows.RemoveAt(_pinnedRows.Count - 1);
+            }
+
+            ExtraPinnedSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        string unit = _services.Localizer["Dashboard.LatencyUnit"];
+        Brush healthyBrush = StatusVisualHelper.GetStateBrush(ProbeStateKind.Healthy);
+        Brush downBrush = StatusVisualHelper.GetStateBrush(ProbeStateKind.Down);
+        Brush unknownBrush = StatusVisualHelper.GetStateBrush(ProbeStateKind.Unknown);
+        Brush secondaryTextBrush = GetThemeBrush("TextFillColorSecondaryBrush", unknownBrush);
+
+        int desiredCount = _activePinnedTargets.Count - 1;
+        HashSet<string> desiredIds = new(StringComparer.OrdinalIgnoreCase);
+        for (int i = 1; i < _activePinnedTargets.Count; i++)
+        {
+            desiredIds.Add(_activePinnedTargets[i].Id);
+        }
+
+        for (int i = _pinnedRows.Count - 1; i >= 0; i--)
+        {
+            if (!desiredIds.Contains(_pinnedRows[i].TargetId))
+            {
+                _pinnedRows.RemoveAt(i);
+            }
+        }
+
+        for (int desiredIdx = 0; desiredIdx < desiredCount; desiredIdx++)
+        {
+            PingMonTargetStatus target = _activePinnedTargets[desiredIdx + 1];
+            string displayName = WidgetTargetSelection.FormatTargetLabel(target);
+            (string latencyText, bool isTimeout) = WidgetPresentation.FormatCompactTargetLatency(
+                target,
+                unit,
+                CultureInfo.CurrentCulture);
+
+            Brush dotBrush = target.Stats.LastMs >= 0
+                ? healthyBrush
+                : (isTimeout ? downBrush : unknownBrush);
+            Brush latencyBrush = isTimeout ? downBrush : secondaryTextBrush;
+
+            int existingIdx = FindPinnedRowIndex(target.Id);
+            if (existingIdx == desiredIdx)
+            {
+                _pinnedRows[existingIdx].Update(displayName, latencyText, dotBrush, latencyBrush);
+            }
+            else if (existingIdx >= 0)
+            {
+                _pinnedRows.Move(existingIdx, desiredIdx);
+                _pinnedRows[desiredIdx].Update(displayName, latencyText, dotBrush, latencyBrush);
+            }
+            else
+            {
+                _pinnedRows.Insert(
+                    desiredIdx,
+                    new WidgetPinnedRowViewModel(target.Id, displayName, latencyText, dotBrush, latencyBrush));
+            }
+        }
+
+        ExtraPinnedSection.Visibility = _pinnedRows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ReconcileAlertRows()
+    {
+        if (!_isPingMonRunning || !_services.SummaryStore.IsConnected || _latestAlerts.VisibleAlerts.Count == 0)
+        {
+            while (_alertRows.Count > 0)
+            {
+                _alertRows.RemoveAt(_alertRows.Count - 1);
+            }
+
+            AlertOverflowText.Visibility = Visibility.Collapsed;
+            AlertsSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var loc = _services.Localizer;
+        Brush alertBrush = StatusVisualHelper.GetStateBrush(ProbeStateKind.Down);
+        IReadOnlyList<WidgetDownAlert> desired = _latestAlerts.VisibleAlerts;
+
+        HashSet<string> desiredIds = new(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < desired.Count; i++)
+        {
+            desiredIds.Add(desired[i].TargetId);
+        }
+
+        for (int i = _alertRows.Count - 1; i >= 0; i--)
+        {
+            if (!desiredIds.Contains(_alertRows[i].TargetId))
+            {
+                _alertRows.RemoveAt(i);
+            }
+        }
+
+        for (int desiredIdx = 0; desiredIdx < desired.Count; desiredIdx++)
+        {
+            WidgetDownAlert alert = desired[desiredIdx];
+            string suffix = WidgetPresentation.FormatAlertSuffix(alert.DownDurationSeconds, loc);
+            string accessibleName = WidgetPresentation.FormatAlertFullText(alert.DisplayName, alert.DownDurationSeconds, loc);
+
+            int existingIdx = FindAlertRowIndex(alert.TargetId);
+            if (existingIdx == desiredIdx)
+            {
+                _alertRows[existingIdx].Update(alert.DisplayName, suffix, accessibleName, alertBrush);
+            }
+            else if (existingIdx >= 0)
+            {
+                _alertRows.Move(existingIdx, desiredIdx);
+                _alertRows[desiredIdx].Update(alert.DisplayName, suffix, accessibleName, alertBrush);
+            }
+            else
+            {
+                _alertRows.Insert(
+                    desiredIdx,
+                    new WidgetAlertRowViewModel(alert.TargetId, alert.DisplayName, suffix, accessibleName, alertBrush));
+            }
+        }
+
+        if (_latestAlerts.OverflowCount > 0)
+        {
+            AlertOverflowText.Text = WidgetPresentation.FormatAlertOverflow(_latestAlerts.OverflowCount, loc);
+            AlertOverflowText.Foreground = alertBrush;
+            AlertOverflowText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            AlertOverflowText.Visibility = Visibility.Collapsed;
+        }
+
+        AlertsSection.Visibility = Visibility.Visible;
+    }
+
+    private int FindPinnedRowIndex(string targetId)
+    {
+        for (int i = 0; i < _pinnedRows.Count; i++)
+        {
+            if (string.Equals(_pinnedRows[i].TargetId, targetId, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private int FindAlertRowIndex(string targetId)
+    {
+        for (int i = 0; i < _alertRows.Count; i++)
+        {
+            if (string.Equals(_alertRows[i].TargetId, targetId, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static Brush GetThemeBrush(string key, Brush fallback)
+    {
+        if (Application.Current.Resources.TryGetValue(key, out object? resource) && resource is Brush brush)
+        {
+            return brush;
+        }
+
+        return fallback;
     }
 
     private void UpdatePingMonStatsRow()
@@ -1189,6 +1692,13 @@ public sealed partial class WidgetWindow : Window
         _summarySampleTimer.Tick -= OnSummarySampleTimerTick;
         _sparklineTimer.Stop();
         _sparklineTimer.Tick -= OnSparklineTimerTick;
+#if DEBUG
+        if (_demoTimer is not null)
+        {
+            _demoTimer.Stop();
+            _demoTimer.Tick -= OnDemoTimerTick;
+        }
+#endif
 
         _pingMonSse.EventReceived -= OnPingMonEventReceived;
         _pingMonSse.Disconnected -= OnPingMonDisconnected;
@@ -1198,6 +1708,9 @@ public sealed partial class WidgetWindow : Window
         _services.SummaryStore.PropertyChanged -= OnSummaryStorePropertyChanged;
         AppWindow.Changed -= OnAppWindowChanged;
         RootBorder.Loaded -= OnRootBorderLoaded;
+
+        ClearDynamicMenuItems(TargetsSubMenuItem, TargetPinMenuItem_Click);
+        ClearDynamicMenuItems(IgnoreSubMenuItem, TargetIgnoreMenuItem_Click);
 
         if (_subscribedXamlRoot is not null)
         {

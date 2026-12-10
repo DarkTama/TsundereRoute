@@ -69,6 +69,67 @@ public sealed class WindowStateStoreTests : IDisposable
         Assert.True(widget.IsOpen);
     }
 
+    [Fact]
+    public void SaveWidgetState_RoundTripsPinnedAndIgnoredTargetIds()
+    {
+        WindowStateStore store = new(_statePath);
+
+        store.SaveWidgetState(new WidgetWindowState
+        {
+            X = 100,
+            Y = 200,
+            IsExpanded = false,
+            OpacityPercent = 100,
+            IsLocked = false,
+            IsOpen = true,
+            PinnedTargetIds = ["gateway", "1.1.1.1", "8.8.8.8"],
+            IgnoredTargetIds = ["9.9.9.9"]
+        });
+
+        WidgetWindowState? loaded = store.LoadWidgetState();
+        Assert.NotNull(loaded);
+        Assert.NotNull(loaded.PinnedTargetIds);
+        Assert.NotNull(loaded.IgnoredTargetIds);
+        Assert.Equal(["gateway", "1.1.1.1", "8.8.8.8"], loaded.PinnedTargetIds.ToArray());
+        Assert.Equal(["9.9.9.9"], loaded.IgnoredTargetIds.ToArray());
+    }
+
+    [Fact]
+    public void LoadWidgetState_LegacyJsonWithoutTargetFields_DeserializesCleanly()
+    {
+        const string legacyJson = """
+            {
+              "x": 120,
+              "y": 80,
+              "width": 1040,
+              "height": 680,
+              "is_maximized": false,
+              "widget": {
+                "x": 1600,
+                "y": 900,
+                "is_expanded": true,
+                "opacity_percent": 85,
+                "is_locked": false,
+                "is_open": true
+              }
+            }
+            """;
+
+        File.WriteAllText(_statePath, legacyJson);
+
+        WindowStateStore store = new(_statePath);
+        WidgetWindowState? loaded = store.LoadWidgetState();
+
+        Assert.NotNull(loaded);
+        Assert.Equal(1600, loaded.X);
+        Assert.Equal(900, loaded.Y);
+        Assert.True(loaded.IsExpanded);
+        Assert.Equal(85, loaded.OpacityPercent);
+        Assert.True(loaded.IsOpen);
+        Assert.Null(loaded.PinnedTargetIds);
+        Assert.Null(loaded.IgnoredTargetIds);
+    }
+
     public void Dispose()
     {
         try

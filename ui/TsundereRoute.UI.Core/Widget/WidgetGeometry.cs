@@ -17,6 +17,66 @@ public static class WidgetGeometry
     public const int DefaultSnapDistanceDip = 16;
     public const int DefaultEdgeMarginDip = 16;
 
+    public const double CompactWidthDip = 240.0;
+    public const double BaseCompactHeightDip = 76.0;
+    public const double PrimaryHostLabelExtraHeightDip = 18.0;
+    public const double ExtraPinnedSectionTopMarginDip = 6.0;
+    public const double CompactTargetRowHeightDip = 20.0;
+    public const double CompactRowSpacingDip = 2.0;
+    public const double AlertSectionHeaderHeightDip = 11.0;
+    public const double AlertRowHeightDip = 20.0;
+    public const double AlertOverflowRowHeightDip = 18.0;
+    public const double ExpandedSectionBaseHeightDip = 88.0;
+    public const double ExpandedSectionPingMonStatsHeightDip = 22.0;
+
+    public static double CalculateHeightDip(
+        bool isExpanded,
+        bool hasPrimaryHostLabel,
+        int extraPinnedCount,
+        int visibleAlertCount,
+        bool hasAlertOverflow,
+        bool hasExpandedPingMonStats)
+    {
+        double height = BaseCompactHeightDip;
+
+        if (hasPrimaryHostLabel)
+        {
+            height += PrimaryHostLabelExtraHeightDip;
+        }
+
+        int safeExtraPinned = Math.Max(0, extraPinnedCount);
+        if (safeExtraPinned > 0)
+        {
+            height += ExtraPinnedSectionTopMarginDip
+                + safeExtraPinned * CompactTargetRowHeightDip
+                + (safeExtraPinned - 1) * CompactRowSpacingDip;
+        }
+
+        int safeAlerts = Math.Max(0, visibleAlertCount);
+        if (safeAlerts > 0)
+        {
+            height += AlertSectionHeaderHeightDip
+                + safeAlerts * AlertRowHeightDip
+                + (safeAlerts - 1) * CompactRowSpacingDip;
+
+            if (hasAlertOverflow)
+            {
+                height += AlertOverflowRowHeightDip;
+            }
+        }
+
+        if (isExpanded)
+        {
+            height += ExpandedSectionBaseHeightDip;
+            if (hasExpandedPingMonStats)
+            {
+                height += ExpandedSectionPingMonStatsHeightDip;
+            }
+        }
+
+        return height;
+    }
+
     public static int ScaleDipToPixels(double dip, double dpiScale)
     {
         double safeScale = dpiScale > 0 && !double.IsNaN(dpiScale) && !double.IsInfinity(dpiScale)

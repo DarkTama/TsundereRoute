@@ -263,7 +263,14 @@ public static class StringCatalog
         ["Widget.Menu.Opacity85"] = "85%",
         ["Widget.Menu.Opacity70"] = "70%",
         ["Widget.Menu.LockPosition"] = "Lock position",
-        ["Widget.Menu.Close"] = "Close widget"
+        ["Widget.Menu.Close"] = "Close widget",
+        ["Widget.Menu.Targets"] = "Targets",
+        ["Widget.Menu.TargetsMaxHint"] = "Up to 4 targets can be pinned",
+        ["Widget.Menu.IgnoreInWidget"] = "Ignore in widget",
+        ["Widget.Menu.StartPingTracer"] = "Start Ping Tracer",
+        ["Widget.Alert.NoReply"] = "{0} \u00B7 no reply {1} s",
+        ["Widget.Alert.NoReplySuffix"] = " \u00B7 no reply {0} s",
+        ["Widget.Alert.MoreCount"] = "+{0} more"
     };
 
     public static readonly IReadOnlyDictionary<string, string> Indonesian = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -527,6 +534,13 @@ public static class StringCatalog
         ["Widget.Menu.Opacity85"] = "85%",
         ["Widget.Menu.Opacity70"] = "70%",
         ["Widget.Menu.LockPosition"] = "Kunci posisi",
-        ["Widget.Menu.Close"] = "Tutup widget"
+        ["Widget.Menu.Close"] = "Tutup widget",
+        ["Widget.Menu.Targets"] = "Target",
+        ["Widget.Menu.TargetsMaxHint"] = "Maksimal 4 target dapat disematkan",
+        ["Widget.Menu.IgnoreInWidget"] = "Abaikan di widget",
+        ["Widget.Menu.StartPingTracer"] = "Mulai Ping Tracer",
+        ["Widget.Alert.NoReply"] = "{0} \u00B7 tidak ada balasan {1} dtk",
+        ["Widget.Alert.NoReplySuffix"] = " \u00B7 tidak ada balasan {0} dtk",
+        ["Widget.Alert.MoreCount"] = "+{0} lainnya"
     };
 }

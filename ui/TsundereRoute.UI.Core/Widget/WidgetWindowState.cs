@@ -25,6 +25,14 @@ public sealed record WidgetWindowState
     [JsonPropertyName("is_open")]
     public bool IsOpen { get; init; }
 
+    [JsonPropertyName("pinned_target_ids")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? PinnedTargetIds { get; init; }
+
+    [JsonPropertyName("ignored_target_ids")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? IgnoredTargetIds { get; init; }
+
     [JsonIgnore]
     public bool HasPosition => X.HasValue && Y.HasValue;
 

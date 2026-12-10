@@ -140,4 +140,53 @@ public sealed class WidgetPresentationTests
         Assert.Equal("12.4", WidgetPresentation.FormatLatencyNumber(12.43, CultureInfo.InvariantCulture));
         Assert.Equal("142", WidgetPresentation.FormatLatencyNumber(142.3, CultureInfo.InvariantCulture));
     }
+
+    [Fact]
+    public void FormatCompactTargetLatency_HandlesOkTimeoutAndNoSamples()
+    {
+        PingMonTargetStatus okTarget = new()
+        {
+            Id = "1.1.1.1",
+            Samples = 5,
+            Stats = new PingMonStats { Sent = 5, Ok = 5, LastMs = 14.6 }
+        };
+        (string okText, bool okTimeout) = WidgetPresentation.FormatCompactTargetLatency(okTarget, "ms", CultureInfo.InvariantCulture);
+        Assert.Equal("14.6 ms", okText);
+        Assert.False(okTimeout);
+
+        PingMonTargetStatus timedOutTarget = new()
+        {
+            Id = "8.8.8.8",
+            Samples = 5,
+            Stats = new PingMonStats { Sent = 5, Ok = 4, Failed = 1, LastMs = -1 }
+        };
+        (string toText, bool isTimeout) = WidgetPresentation.FormatCompactTargetLatency(timedOutTarget, "ms", CultureInfo.InvariantCulture);
+        Assert.Equal(WidgetPresentation.TimeoutDash, toText);
+        Assert.True(isTimeout);
+
+        PingMonTargetStatus pendingTarget = new()
+        {
+            Id = "9.9.9.9",
+            Samples = 0,
+            Stats = new PingMonStats { LastMs = -1 }
+        };
+        (string pendingText, bool pendingTimeout) = WidgetPresentation.FormatCompactTargetLatency(pendingTarget, "ms", CultureInfo.InvariantCulture);
+        Assert.Equal("--", pendingText);
+        Assert.False(pendingTimeout);
+    }
+
+    [Fact]
+    public void FormatAlerts_LocalizesEnAndId()
+    {
+        Localizer en = new(osCultureProvider: () => new CultureInfo("en-US"));
+        Localizer id = new(osCultureProvider: () => new CultureInfo("id-ID"));
+
+        Assert.Equal("8.8.8.8 \u00B7 no reply 12 s", WidgetPresentation.FormatAlertFullText("8.8.8.8", 12, en));
+        Assert.Equal(" \u00B7 no reply 12 s", WidgetPresentation.FormatAlertSuffix(12, en));
+        Assert.Equal("+2 more", WidgetPresentation.FormatAlertOverflow(2, en));
+
+        Assert.Equal("8.8.8.8 \u00B7 tidak ada balasan 12 dtk", WidgetPresentation.FormatAlertFullText("8.8.8.8", 12, id));
+        Assert.Equal(" \u00B7 tidak ada balasan 12 dtk", WidgetPresentation.FormatAlertSuffix(12, id));
+        Assert.Equal("+2 lainnya", WidgetPresentation.FormatAlertOverflow(2, id));
+    }
 }

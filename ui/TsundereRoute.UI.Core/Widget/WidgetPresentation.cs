@@ -30,6 +30,7 @@ public sealed record WidgetVisualMapping(
 public static class WidgetPresentation
 {
     public const string MiddleDotSeparator = " \u00B7 ";
+    public const string TimeoutDash = "\u2014";
 
     public static string FormatLinkLabel(
         SummarySnapshot? summary,
@@ -238,5 +239,44 @@ public static class WidgetPresentation
 
         CultureInfo fmt = culture ?? CultureInfo.CurrentCulture;
         return $"{jitterMs.ToString("0.0", fmt)} {unit}";
+    }
+
+    public static (string Text, bool IsTimeout) FormatCompactTargetLatency(
+        PingMonTargetStatus target,
+        string unit,
+        CultureInfo? culture = null)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        if (target.Stats.LastMs >= 0)
+        {
+            string number = FormatLatencyNumber(target.Stats.LastMs, culture);
+            return ($"{number} {unit}", false);
+        }
+
+        if (target.Samples > 0)
+        {
+            return (TimeoutDash, true);
+        }
+
+        return ("--", false);
+    }
+
+    public static string FormatAlertSuffix(int durationSeconds, ILocalizer localizer)
+    {
+        ArgumentNullException.ThrowIfNull(localizer);
+        return localizer.Format("Widget.Alert.NoReplySuffix", Math.Max(0, durationSeconds));
+    }
+
+    public static string FormatAlertFullText(string hostDisplay, int durationSeconds, ILocalizer localizer)
+    {
+        ArgumentNullException.ThrowIfNull(localizer);
+        return localizer.Format("Widget.Alert.NoReply", hostDisplay, Math.Max(0, durationSeconds));
+    }
+
+    public static string FormatAlertOverflow(int overflowCount, ILocalizer localizer)
+    {
+        ArgumentNullException.ThrowIfNull(localizer);
+        return localizer.Format("Widget.Alert.MoreCount", Math.Max(1, overflowCount));
     }
 }
