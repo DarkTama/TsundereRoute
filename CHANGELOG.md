@@ -18,6 +18,8 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 - Tray icon, Windows notifications and a "Start TsundereRoute when I sign in" setting in the app.
 - Tsundere quotes in English and Indonesian in notifications and on the Dashboard, with a "Tsundere quotes" setting that is on by default.
 - Coral "Blush Junction" logo across the app, tray, widget, and installer.
+- Update check against GitHub Releases (once a day, can be turned off) with an "Update now" button that downloads the installer, verifies its SHA-256 and installs it silently.
+- "Export diagnostics" on the About page: a zip with versions, settings and recent logs, with network names, addresses, user names and tokens masked.
 
 ### Changed
 

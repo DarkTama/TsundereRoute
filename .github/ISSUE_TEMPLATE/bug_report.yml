@@ -64,9 +64,9 @@ body:
     attributes:
       label: Diagnostics and logs
       description: |
-        Attach the relevant log lines or a log file if you can. Logs can contain network names and addresses.
+        The easiest way: open **About > Export diagnostics** in the app and attach the zip. It masks network names, addresses, user names and the API token. Host names used as ping targets are kept, so look through it first.
 
-        **Before you attach anything, mask personal data:** replace Wi-Fi network names (SSIDs), IP addresses, MAC addresses, and hostnames with placeholders such as `<ssid>` or `192.168.x.x`.
+        If you attach log lines by hand, **mask personal data first:** replace Wi-Fi network names (SSIDs), IP addresses, MAC addresses, and hostnames with placeholders such as `<ssid>` or `192.168.x.x`.
     validations:
       required: false
   - type: checkboxes

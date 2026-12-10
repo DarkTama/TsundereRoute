@@ -27,6 +27,11 @@ These notes come from task C (the WinUI shell). Read them before adding pages or
 - Tray icons are in `Assets/Tray/`; regenerate them with `go run ./scripts/trayicons`.
 - `WidgetHost` owns the floating widget: `Toggle()`, `Show()`, `Hide()`, and `Shutdown()` (closes it on quit but remembers it was open).
 
+### Updates and diagnostics
+- `UI.Core/Updates`: `UpdateService` (GitHub request, URL allowlist, checksum) and `UpdateController` (24 h throttle, state shown by `MainWindow`'s InfoBar and the About page). Preferences are in `ui-state.json` under `update`.
+- The app version is the assembly informational version. Builds without one are `dev` and never check; to try the flow, build with `-p:InformationalVersion=0.0.1`.
+- `UI.Core/Diagnostics`: `DiagnosticsExporter` writes the zip and `DiagnosticsMasker` masks it. Any new personal data added to logs or API output needs a masking rule. The service logs are read straight from `%ProgramData%`, whose ACL lets signed-in users read them.
+
 ## Deviations kept from task C
 1. **Separate `TsundereRoute.UI.Core` class library**: Placed non-UI models, services, and localization in `ui/TsundereRoute.UI.Core` (explicitly allowed by the spec) so `dotnet test ui/TsundereRoute.UI.Tests` runs directly on AnyCPU without requiring `-p:Platform=x64` or WinUI XAML/WinAppSDK packaging in the test runner.
 2. **Cross-account PID check in `RuntimeInfoProvider`**: Since the backend runs as LocalSystem and the UI runs as a normal user, `Process.HasExited` can throw `Win32Exception (Access Denied)`. `DefaultIsProcessAlive` uses Win32 `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetExitCodeProcess` (treating `ERROR_ACCESS_DENIED` as alive) before falling back to `Process.GetProcessById`.
