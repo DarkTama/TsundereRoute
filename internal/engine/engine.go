@@ -79,9 +79,11 @@ type Engine struct {
 	subscribers  map[chan struct{}]struct{}
 	onModeChange func(Mode)
 
-	quoteMu       sync.Mutex // guards the Dashboard quote below
-	quoteCategory i18n.Category
+	quoteMu       sync.Mutex    // guards the Dashboard quote below
+	quoteState    i18n.Category // state category the line was picked for
+	quoteCategory i18n.Category // category of the line itself
 	quoteIndex    int
+	autoQuoteNew  bool // an auto-mode line waits for its state category
 }
 
 // NewEngine creates a new failover Engine
@@ -285,6 +287,7 @@ func (e *Engine) Reconfigure() {
 	}
 	e.pendingRecommendation = nil
 	e.lastToastTime = time.Time{}
+	e.resetDashboardQuote(false)
 	e.roamingActive = false
 	e.fallbackSSID = ""
 	e.addEventLocked("info", "Settings Loaded", fmt.Sprintf("Applied settings in %s mode", e.mode))
@@ -311,6 +314,7 @@ func (e *Engine) SetMode(m Mode) error {
 		return err
 	}
 	e.cfg.SetMode(string(m))
+	e.Summary() // tie a new auto-mode line to the state right after the switch
 	e.mu.RLock()
 	cb := e.onModeChange
 	e.mu.RUnlock()
@@ -325,6 +329,7 @@ func (e *Engine) setMode(m Mode) error {
 	defer e.mu.Unlock()
 
 	cfg := e.cfg.Clone()
+	backToAuto := m == ModeAuto && e.mode != ModeAuto
 
 	switch m {
 	case ModeAuto:
@@ -355,6 +360,7 @@ func (e *Engine) setMode(m Mode) error {
 		return fmt.Errorf("invalid mode: %s", m)
 	}
 
+	e.resetDashboardQuote(backToAuto && cfg.TsundereQuotes)
 	e.notifySubscribersLocked()
 	return nil
 }
@@ -900,6 +906,7 @@ type Summary struct {
 // Summary returns a lightweight status snapshot.
 func (e *Engine) Summary() Summary {
 	e.mu.RLock()
+	defer e.mu.RUnlock()
 	sum := Summary{
 		Mode:       e.mode,
 		ActiveLink: e.activeLink,
@@ -908,7 +915,6 @@ func (e *Engine) Summary() Summary {
 	if e.activeLink == LinkSecondary {
 		sum.ActiveSSID = e.cachedActiveSSID
 	}
-	e.mu.RUnlock()
 
 	cfg := e.cfg.Clone()
 	sum.FailoverPolicy = cfg.FailoverPolicy
@@ -957,15 +963,29 @@ func stateCategory(sum Summary) i18n.Category {
 	return ""
 }
 
-// dashboardQuote keeps the same line until the category changes.
+// resetDashboardQuote drops the current line; with autoMode the next one is an
+// auto-mode line that stays until the state category changes.
+func (e *Engine) resetDashboardQuote(autoMode bool) {
+	e.quoteMu.Lock()
+	defer e.quoteMu.Unlock()
+	e.quoteState, e.quoteCategory, e.autoQuoteNew = "", "", autoMode
+	if autoMode {
+		e.quoteCategory, e.quoteIndex = i18n.QuoteAutoMode, i18n.NextQuote(i18n.QuoteAutoMode)
+	}
+}
+
+// dashboardQuote keeps the same line until the state category changes.
 func (e *Engine) dashboardQuote(cfg *config.Config, c i18n.Category) string {
 	if !cfg.TsundereQuotes || c == "" {
 		return ""
 	}
 	e.quoteMu.Lock()
 	defer e.quoteMu.Unlock()
-	if c != e.quoteCategory {
-		e.quoteCategory, e.quoteIndex = c, i18n.NextQuote(c)
+	switch {
+	case e.autoQuoteNew:
+		e.autoQuoteNew, e.quoteState = false, c
+	case c != e.quoteState:
+		e.quoteState, e.quoteCategory, e.quoteIndex = c, c, i18n.NextQuote(c)
 	}
-	return i18n.Quote(i18n.Resolve(cfg.Language), c, e.quoteIndex)
+	return i18n.Quote(i18n.Resolve(cfg.Language), e.quoteCategory, e.quoteIndex)
 }

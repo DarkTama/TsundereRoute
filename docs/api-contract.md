@@ -92,7 +92,7 @@ This is a cheap snapshot built from `engine.Summary()`. Add json tags to that st
   "quote": "Connection stable. Don't look at me like that, I'm just doing my job!"
 }
 ```
-- `quote` is the Dashboard line for the current state, in the user's language; `""` when `tsundere_quotes` is off or the state is still unknown. It only changes when the state category changes: both links down, forced primary, forced secondary, degraded (the active link is degraded or down) or healthy.
+- `quote` is the Dashboard line for the current state, in the user's language; `""` when `tsundere_quotes` is off or the state is still unknown. It only changes when the state category changes: both links down, forced primary, forced secondary, degraded (the active link is degraded or down) or healthy. Right after the mode changes back to `auto` it is an auto-mode line, until the next category change.
 - `active_ssid` is `""` when the active link is not Wi-Fi or the SSID is unknown.
 - `active_ssid` must come from a cached value, not a fresh netsh call per request.
 

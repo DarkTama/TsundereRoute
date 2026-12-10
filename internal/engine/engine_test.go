@@ -782,3 +782,29 @@ func TestSummaryQuoteStableWithinCategory(t *testing.T) {
 		t.Fatalf("expected no quote when disabled, got %q", got)
 	}
 }
+
+func TestDashboardAutoModeQuote(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Language = "en"
+	eng := NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil))
+	if err := eng.SetMode(ModeForcePrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SetMode(ModeAuto); err != nil {
+		t.Fatal(err)
+	}
+	// Without probe data the state is unknown, so feed categories directly.
+	first := eng.dashboardQuote(cfg, i18n.QuoteHealthy)
+	if !isQuote("en", i18n.QuoteAutoMode, first) {
+		t.Fatalf("expected an auto-mode line, got %q", first)
+	}
+	if got := eng.dashboardQuote(cfg, i18n.QuoteHealthy); got != first {
+		t.Fatalf("auto-mode line changed within a state: %q", got)
+	}
+	if got := eng.dashboardQuote(cfg, i18n.QuoteDegraded); !isQuote("en", i18n.QuoteDegraded, got) {
+		t.Fatalf("expected a degraded line, got %q", got)
+	}
+	if got := eng.dashboardQuote(cfg, i18n.QuoteHealthy); !isQuote("en", i18n.QuoteHealthy, got) {
+		t.Fatalf("expected a healthy line, got %q", got)
+	}
+}
