@@ -1,6 +1,6 @@
-// Package desktop holds the Windows desktop-integration helpers that make
-// TsundereRoute behave like a normal tray app: config/log locations,
-// self-elevation, single-instance, autostart, and opening the native UI.
+// Package desktop holds the Windows integration helpers of the backend:
+// config/log locations, single-instance, console handling and finding the
+// native UI.
 package desktop
 
 import (
@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// AppName is used for the scheduled task, mutex and data folder names.
+// AppName is used for the mutex and data folder names.
 const AppName = "TsundereRoute"
 
 // UIExeName is the filename of the native WinUI 3 companion executable.
@@ -83,10 +83,10 @@ func DataDir() string {
 	return dir
 }
 
-// OpenLogFile opens the app log for appending, truncating it first when it has
-// grown past 5 MB so it never grows without bound.
-func OpenLogFile() (*os.File, string, error) {
-	p := filepath.Join(DataDir(), "tsundereroute.log")
+// OpenLogFile opens the app log in dir for appending, truncating it first when
+// it has grown past 5 MB so it never grows without bound.
+func OpenLogFile(dir string) (*os.File, string, error) {
+	p := filepath.Join(dir, "tsundereroute.log")
 	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
 	if fi, err := os.Stat(p); err == nil && fi.Size() > 5<<20 {
 		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC

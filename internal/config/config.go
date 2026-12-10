@@ -201,6 +201,39 @@ func (c *Config) UpdateFrom(newCfg *Config) error {
 	return nil
 }
 
+// ReplaceFrom swaps in every setting of src, including the routing mode. It is
+// used when another user's settings take effect.
+func (c *Config) ReplaceFrom(src *Config) {
+	s := src.Clone()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.FallbackSSIDs = nil
+	c.ListenAddr = s.ListenAddr
+	c.PrimaryAdapter = s.PrimaryAdapter
+	c.SecondaryAdapter = s.SecondaryAdapter
+	c.ProbeTargets = s.ProbeTargets
+	c.ProbeIntervalMs = s.ProbeIntervalMs
+	c.ProbeTimeoutMs = s.ProbeTimeoutMs
+	c.FailoverThreshold = s.FailoverThreshold
+	c.RecoveryThreshold = s.RecoveryThreshold
+	c.PrimaryActiveMetric = s.PrimaryActiveMetric
+	c.PrimaryInactiveMetric = s.PrimaryInactiveMetric
+	c.SecondaryActiveMetric = s.SecondaryActiveMetric
+	c.SecondaryInactiveMetric = s.SecondaryInactiveMetric
+	c.AutoConnectFallbackWifi = s.AutoConnectFallbackWifi
+	c.AutoWifiRoaming = s.AutoWifiRoaming
+	c.WifiPrioritySSIDs = s.WifiPrioritySSIDs
+	c.WifiFailoverThreshold = s.WifiFailoverThreshold
+	c.WifiRoamCooldownSec = s.WifiRoamCooldownSec
+	c.PingMon = s.PingMon
+	c.FailoverPolicy = s.FailoverPolicy
+	c.EnableWindowsToast = s.EnableWindowsToast
+	c.ToastCooldownSec = s.ToastCooldownSec
+	c.NotifyOnRecovery = s.NotifyOnRecovery
+	c.Language = s.Language
+	c.Mode = s.Mode
+}
+
 // GetMode returns the persisted routing mode.
 func (c *Config) GetMode() string {
 	c.mu.RLock()
@@ -432,4 +465,3 @@ func (c *Config) DeletePingPreset(name string) error {
 	c.PingMon = pm
 	return nil
 }
-

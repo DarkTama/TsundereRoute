@@ -15,3 +15,7 @@ func configure(cmd *exec.Cmd) {
 		CreationFlags: windows.CREATE_NO_WINDOW,
 	}
 }
+
+func configureGUI(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+}

@@ -49,6 +49,7 @@ public sealed class AppServices : IDisposable
                 Application.Current.Exit();
             });
         WidgetHost.AttachServices(this);
+        Notifications = new NotificationService(this);
     }
 
     public IUiDispatcher UiDispatcher { get; }
@@ -59,6 +60,15 @@ public sealed class AppServices : IDisposable
     public WindowStateStore WindowStateStore { get; }
     public WidgetHost WidgetHost { get; }
     public WindowManager WindowManager { get; }
+    public NotificationService Notifications { get; }
+    public TrayController? Tray { get; private set; }
+
+    /// <summary>Adds the tray icon and starts listening for notifications.</summary>
+    public void StartShell()
+    {
+        Tray = new TrayController(this);
+        Notifications.Start();
+    }
 
     public SseClient CreateSseClient(string relativePath) =>
         new(RuntimeInfoProvider, _sseHttpClient, relativePath);
@@ -71,7 +81,8 @@ public sealed class AppServices : IDisposable
         }
 
         _disposed = true;
-        WindowManager.Dispose();
+        Notifications.Dispose();
+        Tray?.Dispose();
         SummaryStore.Dispose();
         RuntimeInfoProvider.Dispose();
         _apiHttpClient.Dispose();

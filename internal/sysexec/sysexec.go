@@ -20,3 +20,11 @@ func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd 
 	configure(cmd)
 	return cmd
 }
+
+// GUICommand returns an *exec.Cmd for starting a windowed program: it gets no
+// console window, but unlike Command its own window is not forced hidden.
+func GUICommand(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	configureGUI(cmd)
+	return cmd
+}

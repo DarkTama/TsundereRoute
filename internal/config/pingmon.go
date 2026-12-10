@@ -40,6 +40,7 @@ type PingMonConfig struct {
 	// LogMode is off | failures | all.
 	LogMode string `json:"log_mode"`
 	// LogDir overrides the CSV log directory (empty = %ProgramData%\TsundereRoute\logs).
+	// The Windows service ignores it: it must not write to user-chosen folders.
 	LogDir string `json:"log_dir"`
 	// LogRetentionDays deletes daily CSV files older than this.
 	LogRetentionDays int `json:"log_retention_days"`
@@ -275,4 +276,3 @@ func (p *PingMonConfig) DeletePreset(name string) error {
 	}
 	return nil
 }
-

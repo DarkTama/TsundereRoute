@@ -106,8 +106,10 @@ function bmp(rgba, size) {
 writeFileSync(logo('TsundereRoute.ico'), ico(icoSizes));
 for (const s of [55, 110]) writeFileSync(join(root, 'installer', `wizard-small-${s}.bmp`), bmp(png[`wizard-${s}`], s));
 copyFileSync(logo('TsundereRoute.ico'), join(root, 'installer', 'TsundereRoute.ico'));
-mkdirSync(join(root, 'internal', 'tray', 'assets'), { recursive: true });
-for (const s of [16, 20, 24, 32]) writeFileSync(join(root, 'internal', 'tray', 'assets', `logo-${s}.png`), png[`tray-${s}`]);
+mkdirSync(join(root, 'scripts', 'trayicons', 'assets'), { recursive: true });
+for (const s of [16, 20, 24, 32]) writeFileSync(join(root, 'scripts', 'trayicons', 'assets', `logo-${s}.png`), png[`tray-${s}`]);
+// Compose the tray .ico files (logo + status dot) from those masks.
+execFileSync('go', ['run', './scripts/trayicons'], { cwd: root, stdio: 'inherit' });
 mkdirSync(join(root, 'ui', 'TsundereRoute.UI', 'Assets'), { recursive: true });
 writeFileSync(join(root, 'ui', 'TsundereRoute.UI', 'Assets', 'Logo.png'), png['about']);
 writeFileSync(join(root, 'ui', 'TsundereRoute.UI', 'Assets', 'TitleBarLogo.png'), png['titlebar']);

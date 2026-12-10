@@ -399,14 +399,11 @@ func TestEngineAskFirstPolicyAndActions(t *testing.T) {
 		t.Fatalf("expected 1 toast notification, got %d", mockNotifier.Count())
 	}
 	lastToast := mockNotifier.Last()
-	if len(lastToast.Actions) < 2 {
-		t.Fatalf("expected at least 2 action buttons, got %d", len(lastToast.Actions))
+	if lastToast.Kind != notify.KindFailoverAsk || lastToast.Action != notify.ActionSwitchToSecondary {
+		t.Errorf("expected a switch-to-secondary question, got %+v", lastToast)
 	}
-	if lastToast.Actions[0].URL != "tsundereroute://action?cmd=switch_secondary" {
-		t.Errorf("expected button URL 'tsundereroute://action?cmd=switch_secondary', got %s", lastToast.Actions[0].URL)
-	}
-	if lastToast.Actions[1].URL != "tsundereroute://action?cmd=ignore" {
-		t.Errorf("expected button URL 'tsundereroute://action?cmd=ignore', got %s", lastToast.Actions[1].URL)
+	if lastToast.ActionLabel == "" || lastToast.DismissLabel == "" {
+		t.Errorf("expected labels for both buttons, got %+v", lastToast)
 	}
 
 	// 2. Cooldown check: second cycle with down primary should NOT send another toast
@@ -603,14 +600,14 @@ func TestEngineAutoRecoveryToastAndI18n(t *testing.T) {
 		t.Fatalf("expected 1 recovery toast, got %d", mockNotifier.Count())
 	}
 	recToast := mockNotifier.Last()
-	if len(recToast.Actions) != 0 {
-		t.Fatalf("expected NO action buttons on auto-mode recovery toast, got %+v", recToast.Actions)
+	if recToast.Action != "" {
+		t.Fatalf("expected NO action buttons on auto-mode recovery toast, got %+v", recToast)
 	}
 	if recToast.Title != i18n.T("id", "notify.recovered.title", cfg.PrimaryAdapter) {
 		t.Errorf("expected Indonesian recovery title, got %q", recToast.Title)
 	}
-	if recToast.Message != i18n.T("id", "notify.recovered.body", cfg.PrimaryAdapter) {
-		t.Errorf("expected Indonesian recovery body, got %q", recToast.Message)
+	if recToast.Body != i18n.T("id", "notify.recovered.body", cfg.PrimaryAdapter) {
+		t.Errorf("expected Indonesian recovery body, got %q", recToast.Body)
 	}
 
 	// Empty config.Language uses system default via i18n.Resolve
@@ -653,5 +650,27 @@ func TestEngineSummaryActiveSSID(t *testing.T) {
 	}
 	if got := eng.Summary().ActiveSSID; got != "Home_WiFi" {
 		t.Fatalf("expected cached ActiveSSID 'Home_WiFi' on secondary link, got %q", got)
+	}
+}
+
+func TestEngineReconfigureAppliesNewMode(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.FailoverPolicy = "ask_first"
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, nil, prober)
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateDown},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy},
+	})
+
+	other := config.DefaultConfig()
+	other.Mode = string(ModeForceSecondary)
+	other.PrimaryAdapter = "Ethernet 2"
+	cfg.ReplaceFrom(other)
+	eng.Reconfigure()
+
+	sum := eng.Summary()
+	if sum.Mode != ModeForceSecondary || sum.ActiveLink != LinkSecondary || sum.Pending || sum.PrimaryName != "Ethernet 2" {
+		t.Fatalf("unexpected summary after Reconfigure: %+v", sum)
 	}
 }

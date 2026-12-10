@@ -126,8 +126,17 @@ public sealed partial class SummaryStore : ObservableObject, IDisposable
         });
     }
 
+    /// <summary>Raised on the stream's thread for each backend notification.</summary>
+    public event EventHandler<BackendNotification>? NotificationReceived;
+
     private void OnSseEventReceived(object? sender, SseEvent sseEvent)
     {
+        if (string.Equals(sseEvent.EventName, "notification", StringComparison.OrdinalIgnoreCase))
+        {
+            RaiseNotification(sseEvent.Data);
+            return;
+        }
+
         if (!string.Equals(sseEvent.EventName, "summary", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(sseEvent.EventName, "message", StringComparison.OrdinalIgnoreCase))
         {
@@ -152,6 +161,22 @@ public sealed partial class SummaryStore : ObservableObject, IDisposable
         catch (JsonException)
         {
             // Ignore malformed SSE event payload; stream remains alive.
+        }
+    }
+
+    private void RaiseNotification(string data)
+    {
+        try
+        {
+            BackendNotification? notification = JsonSerializer.Deserialize<BackendNotification>(data, JsonOptions);
+            if (notification is { Title.Length: > 0 })
+            {
+                NotificationReceived?.Invoke(this, notification);
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore malformed payload; stream remains alive.
         }
     }
 

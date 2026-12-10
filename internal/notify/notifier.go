@@ -1,31 +1,87 @@
+// Package notify carries user notifications from the backend to the UI. The
+// backend runs as a service without a desktop, so it only publishes them; the
+// UI process shows the Windows toast.
 package notify
 
-import (
-	"encoding/xml"
-	"errors"
-	"fmt"
-	"log"
-	"net/url"
-	"strings"
-	"sync"
+import "sync"
+
+// Notification kinds.
+const (
+	KindFailover     = "failover"
+	KindFailoverAsk  = "failover_ask"
+	KindRecovered    = "recovered"
+	KindRecoveredAsk = "recovered_ask"
+	KindWifiRoamAsk  = "wifi_roam_ask"
 )
 
-// ActionButton represents an interactive button on a Windows Toast Notification
-type ActionButton struct {
-	Text string `json:"text"`
-	URL  string `json:"url"`
-}
+// Actions a notification can offer. The UI maps them to POST /api/action.
+const (
+	ActionSwitchToSecondary = "switch-to-secondary"
+	ActionSwitchToPrimary   = "switch-to-primary"
+	ActionRoamWifi          = "roam-wifi"
+)
 
-// Notification represents a toast notification payload
+// Notification is the payload of the "notification" SSE event. All texts are
+// already localized for the active user.
 type Notification struct {
-	Title   string         `json:"title"`
-	Message string         `json:"message"`
-	Actions []ActionButton `json:"actions,omitempty"`
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	// Action is empty for informational notifications.
+	Action       string `json:"action,omitempty"`
+	ActionLabel  string `json:"action_label,omitempty"`
+	DismissLabel string `json:"dismiss_label,omitempty"`
+	// SSID is the Wi-Fi target of ActionRoamWifi.
+	SSID  string `json:"ssid,omitempty"`
+	Quote string `json:"quote,omitempty"`
 }
 
-// Notifier is the interface for triggering notifications
+// Notifier is the interface for publishing notifications.
 type Notifier interface {
 	Notify(n Notification) error
+}
+
+// Discard drops every notification.
+type Discard struct{}
+
+// Notify does nothing.
+func (Discard) Notify(Notification) error { return nil }
+
+// Hub fans notifications out to the connected SSE streams.
+type Hub struct {
+	mu   sync.Mutex
+	subs map[chan Notification]struct{}
+}
+
+// NewHub creates an empty Hub.
+func NewHub() *Hub { return &Hub{subs: make(map[chan Notification]struct{})} }
+
+// Subscribe returns a channel of future notifications and a function that
+// removes the subscription.
+func (h *Hub) Subscribe() (<-chan Notification, func()) {
+	ch := make(chan Notification, 8)
+	h.mu.Lock()
+	h.subs[ch] = struct{}{}
+	h.mu.Unlock()
+	return ch, func() {
+		h.mu.Lock()
+		delete(h.subs, ch)
+		h.mu.Unlock()
+	}
+}
+
+// Notify publishes n without blocking; a subscriber that is not keeping up
+// misses it.
+func (h *Hub) Notify(n Notification) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch := range h.subs {
+		select {
+		case ch <- n:
+		default:
+		}
+	}
+	return nil
 }
 
 // MockNotifier records sent notifications in memory for unit testing
@@ -72,83 +128,4 @@ func (m *MockNotifier) Clear() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Sent = m.Sent[:0]
-}
-
-// LogNotifier logs notifications to stdout
-type LogNotifier struct{}
-
-// Notify logs notification details
-func (l *LogNotifier) Notify(n Notification) error {
-	log.Printf("[NOTIFY] %s: %s (actions: %d)", n.Title, n.Message, len(n.Actions))
-	return nil
-}
-
-// ParseAction extracts command and optional parameters from a URI or CLI string
-func ParseAction(raw string) (cmd string, ssid string, err error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "", "", errors.New("empty action string")
-	}
-
-	if strings.HasPrefix(raw, "tsundereroute://") || strings.HasPrefix(raw, "tsundereroute:") {
-		u, parseErr := url.Parse(raw)
-		if parseErr != nil {
-			return "", "", fmt.Errorf("invalid action URL: %w", parseErr)
-		}
-		q := u.Query()
-		cmd = strings.ToLower(strings.TrimSpace(q.Get("cmd")))
-		ssid = strings.TrimSpace(q.Get("ssid"))
-	} else if strings.Contains(raw, "?") {
-		parts := strings.SplitN(raw, "?", 2)
-		vals, parseErr := url.ParseQuery(parts[1])
-		if parseErr != nil {
-			return "", "", fmt.Errorf("invalid query in action: %w", parseErr)
-		}
-		cmd = strings.ToLower(strings.TrimSpace(vals.Get("cmd")))
-		ssid = strings.TrimSpace(vals.Get("ssid"))
-	} else {
-		cmd = strings.ToLower(raw)
-	}
-
-	switch cmd {
-	case "switch_secondary", "switch_primary", "roam_wifi", "ignore":
-		return cmd, ssid, nil
-	default:
-		return "", "", fmt.Errorf("unknown action command: %q (expected 'switch_secondary', 'switch_primary', 'roam_wifi', or 'ignore')", cmd)
-	}
-}
-
-// BuildToastXML formats a ToastGeneric XML string
-func BuildToastXML(n Notification) string {
-	var b strings.Builder
-	b.WriteString("<toast>\n")
-	b.WriteString("  <visual>\n")
-	b.WriteString("    <binding template=\"ToastGeneric\">\n")
-
-	var titleEscaped strings.Builder
-	_ = xml.EscapeText(&titleEscaped, []byte(n.Title))
-	b.WriteString(fmt.Sprintf("      <text>%s</text>\n", titleEscaped.String()))
-
-	var msgEscaped strings.Builder
-	_ = xml.EscapeText(&msgEscaped, []byte(n.Message))
-	b.WriteString(fmt.Sprintf("      <text>%s</text>\n", msgEscaped.String()))
-
-	b.WriteString("    </binding>\n")
-	b.WriteString("  </visual>\n")
-
-	if len(n.Actions) > 0 {
-		b.WriteString("  <actions>\n")
-		for _, a := range n.Actions {
-			var labelEscaped strings.Builder
-			_ = xml.EscapeText(&labelEscaped, []byte(a.Text))
-			var urlEscaped strings.Builder
-			_ = xml.EscapeText(&urlEscaped, []byte(a.URL))
-			b.WriteString(fmt.Sprintf("    <action content=\"%s\" activationType=\"protocol\" arguments=\"%s\"/>\n",
-				labelEscaped.String(), urlEscaped.String()))
-		}
-		b.WriteString("  </actions>\n")
-	}
-
-	b.WriteString("</toast>")
-	return b.String()
 }

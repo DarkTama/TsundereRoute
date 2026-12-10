@@ -81,8 +81,18 @@ func TestQuitRunningInstance_TimesOutIfRuntimeNotRemoved(t *testing.T) {
 	}
 }
 
-func TestConfigureAutostartRejectsInvalidValue(t *testing.T) {
-	if err := configureAutostart("maybe"); err == nil {
-		t.Fatal("expected error for invalid -autostart value")
+func TestListenAddrWithPort(t *testing.T) {
+	for _, tc := range []struct {
+		addr string
+		port int
+		want string
+	}{
+		{"127.0.0.1:9099", 0, "127.0.0.1:9099"},
+		{"127.0.0.1:9099", 9100, "127.0.0.1:9100"},
+		{"garbage", 9100, "127.0.0.1:9100"},
+	} {
+		if got := withPort(tc.addr, tc.port); got != tc.want {
+			t.Errorf("withPort(%q, %d) = %q, want %q", tc.addr, tc.port, got, tc.want)
+		}
 	}
 }

@@ -5,32 +5,15 @@ using TsundereRoute.UI.Widget;
 namespace TsundereRoute.UI.Services;
 
 /// <summary>
-/// Manages the floating PingTracer widget window lifecycle and state persistence,
-/// integrating with WindowManager so the app remains alive while the widget is open.
+/// Manages the floating PingTracer widget window lifecycle and state persistence.
 /// </summary>
 public sealed class WidgetHost
 {
     private AppServices? _services;
     private WidgetWindow? _widgetWindow;
-    private bool _isOpen;
     private bool _suppressClosePersist;
 
-    public bool IsOpen
-    {
-        get => _isOpen;
-        private set
-        {
-            if (_isOpen == value)
-            {
-                return;
-            }
-
-            _isOpen = value;
-            OpenStateChanged?.Invoke(this, _isOpen);
-        }
-    }
-
-    public event EventHandler<bool>? OpenStateChanged;
+    public bool IsOpen { get; private set; }
 
     public void AttachServices(AppServices services)
     {
@@ -86,7 +69,6 @@ public sealed class WidgetHost
         window.Closed += OnWidgetWindowClosed;
 
         _widgetWindow = window;
-        _services.WindowManager.RegisterWindow(window);
         IsOpen = true;
 
         window.Activate();
@@ -111,7 +93,6 @@ public sealed class WidgetHost
         try
         {
             window.Closed -= OnWidgetWindowClosed;
-            _services?.WindowManager.UnregisterWindow(window);
             window.Close();
         }
         finally
@@ -119,6 +100,22 @@ public sealed class WidgetHost
             _suppressClosePersist = false;
         }
 
+        IsOpen = false;
+    }
+
+    /// <summary>Closes the widget on app exit, remembering that it was open.</summary>
+    public void Shutdown()
+    {
+        if (_widgetWindow is null)
+        {
+            return;
+        }
+
+        WidgetWindow window = _widgetWindow;
+        _widgetWindow = null;
+        window.PersistState(isOpen: true);
+        window.Closed -= OnWidgetWindowClosed;
+        window.Close();
         IsOpen = false;
     }
 

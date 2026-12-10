@@ -6,20 +6,18 @@ using WinRT.Interop;
 namespace TsundereRoute.UI.Services;
 
 /// <summary>
-/// Tracks open windows and coordinates application lifetime with WidgetHost.
-/// Closing MainWindow does not exit the app if the floating widget (or another tracked window) is open.
+/// Owns the main window. The app lives in the tray: closing windows hides them,
+/// and only Quit ends the process.
 /// </summary>
-public sealed class WindowManager : IDisposable
+public sealed class WindowManager
 {
     private const int SwRestore = 9;
 
     private readonly Func<MainWindow> _mainWindowFactory;
     private readonly WidgetHost _widgetHost;
     private readonly Action _exitApplication;
-    private readonly HashSet<Window> _trackedWindows = [];
 
     private MainWindow? _mainWindow;
-    private bool _isMainWindowVisible;
     private bool _isShuttingDown;
 
     public WindowManager(
@@ -30,35 +28,17 @@ public sealed class WindowManager : IDisposable
         _mainWindowFactory = mainWindowFactory ?? throw new ArgumentNullException(nameof(mainWindowFactory));
         _widgetHost = widgetHost ?? throw new ArgumentNullException(nameof(widgetHost));
         _exitApplication = exitApplication ?? throw new ArgumentNullException(nameof(exitApplication));
-
-        _widgetHost.OpenStateChanged += OnWidgetOpenStateChanged;
     }
 
     public MainWindow? MainWindow => _mainWindow;
 
-    public int OpenWindowCount => _trackedWindows.Count + (_isMainWindowVisible ? 1 : 0) + (_widgetHost.IsOpen ? 1 : 0);
-
-    public void RegisterWindow(Window window)
+    public void ShowMainWindow(string? pageKey = null)
     {
-        if (!_trackedWindows.Add(window))
+        if (_isShuttingDown)
         {
             return;
         }
 
-        window.Closed += OnTrackedWindowClosed;
-    }
-
-    public void UnregisterWindow(Window window)
-    {
-        if (_trackedWindows.Remove(window))
-        {
-            window.Closed -= OnTrackedWindowClosed;
-            ExitIfNothingOpen();
-        }
-    }
-
-    public void ShowMainWindow(string? pageKey = null)
-    {
         if (_mainWindow is null)
         {
             _mainWindow = _mainWindowFactory();
@@ -71,7 +51,6 @@ public sealed class WindowManager : IDisposable
             _mainWindow.NavigateTo(pageKey);
         }
 
-        _isMainWindowVisible = true;
         _mainWindow.AppWindow.Show();
         _mainWindow.Activate();
         BringToForeground(_mainWindow);
@@ -79,8 +58,31 @@ public sealed class WindowManager : IDisposable
 
     public void ToggleWidget()
     {
-        _widgetHost.Toggle();
-        ExitIfNothingOpen();
+        if (!_isShuttingDown)
+        {
+            _widgetHost.Toggle();
+        }
+    }
+
+    /// <summary>Closes the UI; the backend service keeps running.</summary>
+    public void Quit()
+    {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        _isShuttingDown = true;
+        _widgetHost.Shutdown();
+
+        if (_mainWindow is not null)
+        {
+            MainWindow window = _mainWindow;
+            window.SaveBounds();
+            window.Close();
+        }
+
+        _exitApplication();
     }
 
     private void OnMainWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -91,15 +93,8 @@ public sealed class WindowManager : IDisposable
         }
 
         _mainWindow?.SaveBounds();
-
-        // If the floating widget or another window is still open, hide MainWindow instead of destroying
-        // the XAML message loop so the app stays alive and can reopen MainWindow immediately on --show.
-        if (_widgetHost.IsOpen || _trackedWindows.Count > 0)
-        {
-            args.Cancel = true;
-            _isMainWindowVisible = false;
-            sender.Hide();
-        }
+        args.Cancel = true;
+        sender.Hide();
     }
 
     private void OnMainWindowClosed(object sender, WindowEventArgs args)
@@ -110,54 +105,6 @@ public sealed class WindowManager : IDisposable
             _mainWindow.Closed -= OnMainWindowClosed;
             _mainWindow = null;
         }
-
-        _isMainWindowVisible = false;
-        ExitIfNothingOpen();
-    }
-
-    private void OnTrackedWindowClosed(object sender, WindowEventArgs args)
-    {
-        if (sender is Window window)
-        {
-            _trackedWindows.Remove(window);
-            window.Closed -= OnTrackedWindowClosed;
-        }
-
-        ExitIfNothingOpen();
-    }
-
-    private void OnWidgetOpenStateChanged(object? sender, bool isOpen)
-    {
-        if (!isOpen)
-        {
-            ExitIfNothingOpen();
-        }
-    }
-
-    private void ExitIfNothingOpen()
-    {
-        if (_isShuttingDown)
-        {
-            return;
-        }
-
-        if (_isMainWindowVisible || _widgetHost.IsOpen || _trackedWindows.Count > 0)
-        {
-            return;
-        }
-
-        _isShuttingDown = true;
-
-        if (_mainWindow is not null)
-        {
-            MainWindow windowToClose = _mainWindow;
-            _mainWindow = null;
-            windowToClose.AppWindow.Closing -= OnMainWindowClosing;
-            windowToClose.Closed -= OnMainWindowClosed;
-            windowToClose.Close();
-        }
-
-        _exitApplication();
     }
 
     private static void BringToForeground(Window window)
@@ -174,11 +121,6 @@ public sealed class WindowManager : IDisposable
         }
 
         SetForegroundWindow(hwnd);
-    }
-
-    public void Dispose()
-    {
-        _widgetHost.OpenStateChanged -= OnWidgetOpenStateChanged;
     }
 
     [DllImport("user32.dll")]

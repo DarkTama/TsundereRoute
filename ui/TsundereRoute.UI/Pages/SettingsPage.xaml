@@ -36,6 +36,12 @@
                     <TextBlock x:Name="GeneralSectionHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
 
                     <StackPanel Spacing="4">
+                        <local:SettingsRowCard x:Name="AutostartCard" Glyph="&#xE7E8;">
+                            <ToggleSwitch
+                                x:Name="AutostartToggleSwitch"
+                                Toggled="AutostartToggleSwitch_Toggled" />
+                        </local:SettingsRowCard>
+
                         <local:SettingsRowCard x:Name="LanguageCard" Glyph="&#xF2B7;">
                             <ComboBox
                                 x:Name="LanguageComboBox"
@@ -59,13 +65,6 @@
                                 Toggled="RecoveryNotifyToggleSwitch_Toggled" />
                         </local:SettingsRowCard>
                     </StackPanel>
-
-                    <TextBlock
-                        x:Name="TrayAutostartHintText"
-                        Style="{StaticResource CaptionTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Margin="4,0,0,0"
-                        TextWrapping="Wrap" />
                 </StackPanel>
 
                 <!-- 2. Connections -->

@@ -97,3 +97,51 @@ public sealed class RuntimeInfoProviderTests : IDisposable
         }
     }
 }
+
+public sealed class RuntimeInfoLocationTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "TsundereRouteTests_" + Guid.NewGuid().ToString("N"));
+
+    public RuntimeInfoLocationTests() => Directory.CreateDirectory(_dir);
+
+    private string Write(string name, string token, int pid)
+    {
+        string path = Path.Combine(_dir, name);
+        File.WriteAllText(path, $$"""{"base_url":"http://127.0.0.1:9099","token":"{{token}}","pid":{{pid}},"version":"1"}""");
+        return path;
+    }
+
+    [Fact]
+    public void DefaultLocationsPreferProgramDataThenLocalAppData()
+    {
+        IReadOnlyList<string> paths = RuntimeInfoProvider.GetDefaultRuntimeFilePaths();
+
+        Assert.Equal(2, paths.Count);
+        Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), paths[0]);
+        Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), paths[1]);
+    }
+
+    [Fact]
+    public void FirstValidFileWins_StaleOrMissingFallsThrough()
+    {
+        string service = Write("service.json", "service-token", 1);
+        string dev = Write("dev.json", "dev-token", 2);
+        string[] paths = new[] { service, dev };
+
+        using (RuntimeInfoProvider both = new(isProcessAlive: _ => true, watchFile: false, runtimeFilePaths: paths))
+        {
+            Assert.Equal("service-token", both.Token);
+        }
+
+        using (RuntimeInfoProvider stale = new(isProcessAlive: pid => pid == 2, watchFile: false, runtimeFilePaths: paths))
+        {
+            Assert.Equal("dev-token", stale.Token);
+        }
+
+        File.Delete(service);
+        using RuntimeInfoProvider missing = new(isProcessAlive: _ => true, watchFile: false, runtimeFilePaths: paths);
+        Assert.Equal("dev-token", missing.Token);
+    }
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+}

@@ -20,7 +20,7 @@ func TestResolveAndFormat(t *testing.T) {
 	if got := Resolve(""); got != "id" {
 		t.Fatalf("Resolve(\"\") = %q, want id", got)
 	}
-	if got := T("en", "tray.status.primary", "Ethernet"); got != "Using Ethernet" {
+	if got := T("en", "notify.failover.title", "Wi-Fi"); got != "Switched to Wi-Fi" {
 		t.Fatalf("got %q", got)
 	}
 	if got := T("id", "missing.key"); got != "missing.key" {

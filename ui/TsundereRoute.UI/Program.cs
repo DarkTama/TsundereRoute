@@ -1,6 +1,9 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
+using Microsoft.Windows.AppNotifications;
+using TsundereRoute.UI.Core.Models;
+using TsundereRoute.UI.Core.Services;
 using Windows.ApplicationModel.Activation;
 
 namespace TsundereRoute.UI;
@@ -12,6 +15,12 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // Used by the installer: change the sign-in entry and exit, no window.
+        if (CommandLineOptions.ParseAutostartCommand(args) is { } autostart)
+        {
+            return ApplyAutostart(autostart);
+        }
+
         WinRT.ComWrappersSupport.InitializeComWrappers();
 
         if (DecideRedirection())
@@ -27,6 +36,32 @@ public static class Program
         });
 
         return 0;
+    }
+
+    private static int ApplyAutostart(string command)
+    {
+        try
+        {
+            StartupRegistration startup = StartupRegistration.ForCurrentProcess();
+            switch (command)
+            {
+                case "on":
+                    startup.Enable();
+                    break;
+                case "off":
+                    startup.Disable();
+                    break;
+                default:
+                    startup.Register();
+                    break;
+            }
+
+            return 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return 1;
+        }
     }
 
     private static bool DecideRedirection()
@@ -65,6 +100,12 @@ public static class Program
 
     private static void OnMainInstanceActivated(object? sender, AppActivationArguments e)
     {
+        if (e.Kind == ExtendedActivationKind.AppNotification && e.Data is AppNotificationActivatedEventArgs toast)
+        {
+            App.CurrentApp?.HandleRedirectedNotification(toast);
+            return;
+        }
+
         string? rawArguments = null;
         if (e.Kind == ExtendedActivationKind.Launch && e.Data is ILaunchActivatedEventArgs launchArgs)
         {

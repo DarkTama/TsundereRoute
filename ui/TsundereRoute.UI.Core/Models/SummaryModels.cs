@@ -12,6 +12,10 @@ public sealed record HealthResponse
 
     [JsonPropertyName("is_admin")]
     public bool IsAdmin { get; init; }
+
+    /// <summary>Whose settings the service uses; empty in foreground mode.</summary>
+    [JsonPropertyName("active_user")]
+    public string ActiveUser { get; init; } = string.Empty;
 }
 
 public sealed record SummarySnapshot

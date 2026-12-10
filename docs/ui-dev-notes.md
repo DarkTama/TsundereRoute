@@ -20,16 +20,14 @@ These notes come from task C (the WinUI shell). Read them before adding pages or
   - **`Services.Localizer`**: Add EN + ID keys to `ui/TsundereRoute.UI.Core/Localization/StringCatalog.cs` (note: `LocalizerTests.AllEnglishKeysExistInIndonesianCatalog` enforces key parity!). Read via `Services.Localizer["Key"]` or `Format(...)`, and subscribe to `LanguageChanged` (or `PropertyChanged`) in `OnNavigatedTo` / unsubscribe in `OnNavigatedFrom` so strings update live without restarting.
   - **`StatusVisualHelper`**: Use `StatusVisualHelper.GetStateBrush(state, isFailoverActive)` and `GetLocalizedState` / `GetLocalizedMode` for consistent Fluent semantic colors (`StatusHealthyBrush`, `StatusDegradedBrush`, `StatusDownBrush`, `StatusUnknownBrush`).
 
-### Integrating `WidgetHost` (Floating Widget Task)
-- `ui/TsundereRoute.UI/Services/WidgetHost.cs` currently provides `IsOpen`, `OpenStateChanged`, `Toggle()`, `Show()`, and `Hide()`.
-- `Program.cs` -> `App.ApplyCommandLineOptions` routes `--widget` to `Services.WindowManager.ToggleWidget()`, which calls `WidgetHost.Toggle()`.
-- When implementing the real floating widget `Window`:
-  - Inject `AppServices` into `WidgetHost` (or construct the widget window inside `WidgetHost.Show()`).
-  - Either register the widget `Window` with `Services.WindowManager.RegisterWindow(widgetWindow)` (and unregister/close on hide) OR keep updating `WidgetHost.IsOpen` (setting `IsOpen = false` when the widget window closes). `WindowManager` automatically keeps the app alive while the widget is open and exits cleanly once both `MainWindow` and the widget are closed.
+### App lifetime, tray and notifications
+- The app lives in the tray (`Services/TrayIcon.cs` is a small `Shell_NotifyIcon` wrapper, `TrayController` fills it). `DispatcherShutdownMode` is `OnExplicitShutdown`: closing the main window hides it, and only `WindowManager.Quit()` ends the process.
+- `--tray` starts hidden (used by the sign-in entry), `--show` and `--page <name>` open the window, `--widget` toggles the widget, `--autostart on|off|register` edits the HKCU Run entry and exits (used by the installer).
+- `NotificationService` shows the backend's `notification` events with `AppNotificationManager` (tray balloon when unsupported, e.g. an elevated UI).
+- Tray icons are in `Assets/Tray/`; regenerate them with `go run ./scripts/trayicons`.
+- `WidgetHost` owns the floating widget: `Toggle()`, `Show()`, `Hide()`, and `Shutdown()` (closes it on quit but remembers it was open).
 
 ## Deviations kept from task C
 1. **Separate `TsundereRoute.UI.Core` class library**: Placed non-UI models, services, and localization in `ui/TsundereRoute.UI.Core` (explicitly allowed by the spec) so `dotnet test ui/TsundereRoute.UI.Tests` runs directly on AnyCPU without requiring `-p:Platform=x64` or WinUI XAML/WinAppSDK packaging in the test runner.
-2. **Cross-elevation PID check in `RuntimeInfoProvider`**: Since the Go backend runs elevated and the UI runs as a normal user, `Process.HasExited` can throw `Win32Exception (Access Denied)`. `DefaultIsProcessAlive` uses Win32 `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetExitCodeProcess` (treating `ERROR_ACCESS_DENIED` as alive) before falling back to `Process.GetProcessById`.
+2. **Cross-account PID check in `RuntimeInfoProvider`**: Since the backend runs as LocalSystem and the UI runs as a normal user, `Process.HasExited` can throw `Win32Exception (Access Denied)`. `DefaultIsProcessAlive` uses Win32 `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetExitCodeProcess` (treating `ERROR_ACCESS_DENIED` as alive) before falling back to `Process.GetProcessById`.
 3. **Settings page includes live language picker**: Added a minimal `ComboBox` (`System default` / `English` / `Bahasa Indonesia`) on `SettingsPage` alongside the placeholder card so live `Localizer` switching is immediately exercisable before the full Settings task lands.
-4. **MainWindow hide-while-widget-open behavior in `WindowManager`**: In WinUI 3, destroying the last `Window` terminates the XAML message loop. When `WidgetHost.IsOpen` (or another tracked window) is open and the user closes `MainWindow`, `WindowManager` saves bounds, cancels close, and calls `AppWindow.Hide()`; once all windows and `WidgetHost` close, `MainWindow` is closed and `Application.Current.Exit()` runs.
-

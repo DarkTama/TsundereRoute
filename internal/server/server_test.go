@@ -18,6 +18,7 @@ import (
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/engine"
 	"github.com/DarkTama/TsundereRoute/internal/icmp"
+	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/pingmon"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
@@ -691,5 +692,90 @@ func TestQuitEndpoint(t *testing.T) {
 	case <-quitCalled:
 	case <-time.After(1 * time.Second):
 		t.Fatal("timed out waiting for onQuit callback")
+	}
+}
+
+func TestSummaryStreamNotificationEvent(t *testing.T) {
+	const token = "notify-token"
+	cfg := config.DefaultConfig()
+	prober := probe.NewProber(cfg, nil)
+	eng := engine.NewEngine(cfg, nil, nil, prober)
+	hub := notify.NewHub()
+	srv := NewServer(cfg, "", eng, nil, nil, WithToken(token), WithNotifications(hub))
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/summary/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	reader := bufio.NewReader(resp.Body)
+	readEvent := func() (name, data string) {
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatalf("read SSE: %v", err)
+			}
+			line = strings.TrimRight(line, "\r\n")
+			switch {
+			case line == "" && name != "" && data != "":
+				return name, data
+			case strings.HasPrefix(line, "event: "):
+				name = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				data = strings.TrimPrefix(line, "data: ")
+			}
+		}
+	}
+
+	if name, _ := readEvent(); name != "summary" {
+		t.Fatalf("first event = %q", name)
+	}
+	// The handler subscribes right after the first event, so publish repeatedly.
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			_ = hub.Notify(notify.Notification{Kind: notify.KindFailover, Title: "t", Body: "b"})
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+	name, data := readEvent()
+	if name != "notification" || data != `{"kind":"failover","title":"t","body":"b"}` {
+		t.Fatalf("event %q data %s", name, data)
+	}
+}
+
+func TestHealthActiveUserAndQuitRefusedForService(t *testing.T) {
+	const token = "svc-token"
+	cfg := config.DefaultConfig()
+	prober := probe.NewProber(cfg, nil)
+	eng := engine.NewEngine(cfg, nil, nil, prober)
+	srv := NewServer(cfg, "", eng, nil, nil, WithToken(token), WithActiveUser(func() string { return "ana" }))
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, authedReq(http.MethodGet, "/api/health", token, nil))
+	if !strings.Contains(rec.Body.String(), `"active_user":"ana"`) {
+		t.Fatalf("health body: %s", rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, authedReq(http.MethodPost, "/api/quit", token, nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("quit without handler: expected 403, got %d", rec.Code)
 	}
 }
