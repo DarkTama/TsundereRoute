@@ -42,21 +42,28 @@ VersionInfoDescription={#AppName} Installer
 VersionInfoProductName={#AppName}
 VersionInfoProductVersion={#NumericVersion}
 VersionInfoTextVersion={#AppVersion}
-ChangesAssociations=yes
+; The backend runs as a LocalSystem service, so it must stay in a folder that
+; standard users cannot write to.
+DisableDirPage=yes
+UsePreviousAppDir=no
+; The HKCU entry below only cleans up what earlier releases wrote.
+UsedUserAreasWarning=no
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "id"; MessagesFile: "Indonesian.isl"
 
 [Messages]
-en.FinishedLabel=Setup has finished installing [name] on your computer. The application may be launched by selecting the installed shortcuts.%n%nYour configuration and log files are stored in %LOCALAPPDATA%\TsundereRoute and are preserved if you uninstall later.
-id.FinishedLabel=Pemasangan [name] di komputer Anda telah selesai. Aplikasi dapat dijalankan melalui pintasan yang terpasang.%n%nFile konfigurasi dan log Anda disimpan di %LOCALAPPDATA%\TsundereRoute dan tetap dipertahankan saat pencopotan.
-en.UninstalledAll=%1 was successfully removed from your computer.%n%nYour configuration and log files in %LOCALAPPDATA%\TsundereRoute were left in place.
-id.UninstalledAll=%1 berhasil dihapus dari komputer Anda.%n%nFile konfigurasi dan log Anda di %LOCALAPPDATA%\TsundereRoute tetap disimpan.
+en.FinishedLabel=Setup has finished installing [name] on your computer. The application may be launched by selecting the installed shortcuts.%n%nEach Windows user's settings are stored in %LOCALAPPDATA%\TsundereRoute and the service logs in %ProgramData%\TsundereRoute\logs. Both are preserved if you uninstall later.
+id.FinishedLabel=Pemasangan [name] di komputer Anda telah selesai. Aplikasi dapat dijalankan melalui pintasan yang terpasang.%n%nPengaturan tiap pengguna Windows disimpan di %LOCALAPPDATA%\TsundereRoute dan log layanan di %ProgramData%\TsundereRoute\logs. Keduanya tetap dipertahankan saat pencopotan.
+en.UninstalledAll=%1 was successfully removed from your computer.%n%nSettings in %LOCALAPPDATA%\TsundereRoute and logs in %ProgramData%\TsundereRoute were left in place.
+id.UninstalledAll=%1 berhasil dihapus dari komputer Anda.%n%nPengaturan di %LOCALAPPDATA%\TsundereRoute dan log di %ProgramData%\TsundereRoute tetap disimpan.
 
 [CustomMessages]
 en.AutostartTask=Start TsundereRoute when I sign in
 id.AutostartTask=Jalankan TsundereRoute saat saya masuk
+en.ServiceFailed=The TsundereRoute Windows service could not be installed or started. Failover will not work until it runs. See %ProgramData%\TsundereRoute\logs.
+id.ServiceFailed=Layanan Windows TsundereRoute gagal dipasang atau dijalankan. Failover tidak akan bekerja sampai layanannya berjalan. Lihat %ProgramData%\TsundereRoute\logs.
 
 [Tasks]
 Name: "autostart"; Description: "{cm:AutostartTask}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -67,20 +74,17 @@ Source: "{#DistAppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "TsundereRoute.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Parameters: "-show-ui"; IconFilename: "{app}\TsundereRoute.ico"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Parameters: "-show-ui"; IconFilename: "{app}\TsundereRoute.ico"; Tasks: desktopicon
+Name: "{group}\{#AppName}"; Filename: "{app}\ui\{#UIExeName}"; Parameters: "--show"; IconFilename: "{app}\TsundereRoute.ico"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\ui\{#UIExeName}"; Parameters: "--show"; IconFilename: "{app}\TsundereRoute.ico"; Tasks: desktopicon
 
 [Registry]
-Root: HKLM; Subkey: "Software\Classes\tsundereroute"; ValueType: string; ValueName: ""; ValueData: "URL:TsundereRoute Protocol"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Classes\tsundereroute"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Classes\tsundereroute\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" -action ""%1"""; Flags: uninsdeletekey
+; Releases before the Windows service registered a tsundereroute:// handler.
+Root: HKLM; Subkey: "Software\Classes\tsundereroute"; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\tsundereroute"; Flags: deletekey
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Parameters: "-autostart on"; Tasks: autostart; Flags: runhidden waituntilterminated
-Filename: "{app}\{#AppExeName}"; Parameters: "-show-ui"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
-
-[UninstallRun]
-Filename: "{app}\{#AppExeName}"; Parameters: "-autostart off"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveAutostart"
+Filename: "{app}\ui\{#UIExeName}"; Parameters: "--autostart register"; Tasks: autostart; Flags: runasoriginaluser runhidden waituntilterminated
+Filename: "{app}\ui\{#UIExeName}"; Parameters: "--show"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function IsProcessRunning(const ImageName: String): Boolean;
@@ -137,14 +141,41 @@ begin
   end;
 end;
 
+function RunQuiet(const FileName, Params: String): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(FileName, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  // Both fail harmlessly when there is nothing to stop or remove.
+  RunQuiet(ExpandConstant('{sys}\net.exe'), 'stop {#AppName}');
+  RunQuiet(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN {#AppName} /F');
   StopRunningInstances(WizardDirValue);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  BackendExe: String;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+
+  BackendExe := ExpandConstant('{app}\{#AppExeName}');
+  if not (RunQuiet(BackendExe, '-service install') and RunQuiet(BackendExe, '-service start')) then
+    SuppressibleMsgBox(CustomMessage('ServiceFailed'), mbError, MB_OK, IDOK);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if CurUninstallStep = usUninstall then
-    StopRunningInstances(ExpandConstant('{app}'));
+  if CurUninstallStep <> usUninstall then
+    Exit;
+
+  RunQuiet(ExpandConstant('{app}\{#AppExeName}'), '-service uninstall');
+  StopRunningInstances(ExpandConstant('{app}'));
+  RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}');
+  RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', '{#AppName}');
 end;

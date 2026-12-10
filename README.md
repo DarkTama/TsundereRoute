@@ -17,7 +17,9 @@ TsundereRoute is a Windows network failover manager. When your wired (Ethernet) 
 - **Ping Tracer and floating widget:** Per-target latency and packet-loss graphs with rolling history, plus an always-on-top compact widget with pinned targets and down alerts.
 - **Native Windows app:** A Fluent WinUI 3 dashboard, Ping Tracer, settings, and about page.
 - **English and Indonesian:** The UI and installer switch language, or follow your system language.
-- **Windows installer:** A single x64 setup program with Start Menu shortcuts and a `tsundereroute://` protocol handler for notification actions.
+- **Runs as a Windows service:** Every Windows user can use the app with their own settings, with no UAC prompt at sign-in.
+- **Tray icon and notifications:** Status, mode switching and toast buttons from the notification area.
+- **Windows installer:** A single x64 setup program that installs the service and Start Menu shortcuts.
 
 ## Install
 
@@ -35,7 +37,15 @@ TsundereRoute is a Windows network failover manager. When your wired (Ethernet) 
 - **Settings** lets you pick adapters, thresholds, Wi-Fi priorities, and language.
 - The floating widget is toggled with `TsundereRoute.UI.exe --widget` and stays on top of other windows.
 
+## The service, tray and sign-in
+
+- **Service:** Failover is done by the `TsundereRoute` Windows service (LocalSystem, automatic start). Installing it needs administrator rights once; using the app afterwards does not. The service logs to `%ProgramData%\TsundereRoute\logs`.
+- **Tray:** The app stays in the notification area. Closing the window hides it; **Quit** in the tray menu closes the app only, and the service keeps managing your routes.
+- **Start at sign-in:** Turn on **Start TsundereRoute when I sign in** in Settings (or tick it during setup). It is a per-user entry that also appears in Task Manager > Startup apps, and disabling it there is respected.
+
 ## Configuration
+
+Each Windows user has their own settings in `%LOCALAPPDATA%\TsundereRoute\tsundereroute.json`, and the service follows the user at the console. The service always listens on `127.0.0.1:9099` and writes ping logs to `%ProgramData%\TsundereRoute\logs`, whatever `listen_addr` and `pingmon.log_dir` say.
 
 Settings are edited in the app. For manual configuration, start from [`tsundereroute.example.json`](tsundereroute.example.json), which documents every option, including failover thresholds, interface metrics, Wi-Fi priority SSIDs, notifications, language (`""`, `"en"`, `"id"`), and Ping Tracer presets.
 
@@ -61,11 +71,15 @@ pwsh scripts/build.ps1 -Version 1.2.0
 
 The script produces:
 
-- `dist/app/TsundereRoute.exe`: the Go backend
+- `dist/app/TsundereRoute.exe`: the Go backend (Windows service)
 - `dist/app/ui/`: the self-contained WinUI 3 app (`TsundereRoute.UI.exe`)
 - `dist/TsundereRoute-Setup-<version>.exe`: the Inno Setup installer
 
 Without `-Version`, the version comes from `git describe --tags --always`.
+
+### Run the backend without the service
+
+From an administrator terminal, `go run ./cmd/tsundereroute` runs the engine in the console (without administrator rights it only monitors). Stop the installed service first: only one instance can run. The service itself is managed with `TsundereRoute.exe -service install|uninstall|start|stop`.
 
 ### Run the tests
 

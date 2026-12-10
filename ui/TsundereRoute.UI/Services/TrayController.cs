@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using Microsoft.UI.Dispatching;
 using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.Services;
@@ -12,6 +13,7 @@ public sealed class TrayController : IDisposable
 {
     private readonly AppServices _services;
     private readonly TrayIcon _icon = new();
+    private readonly DispatcherQueue _queue = DispatcherQueue.GetForCurrentThread();
     private bool _isAdmin = true;
     private bool _wasConnected;
     private bool _disposed;
@@ -69,7 +71,7 @@ public sealed class TrayController : IDisposable
             TrayMenuItem.Separator,
             new(loc["Tray.Mode"], Children: modes),
             TrayMenuItem.Separator,
-            new(loc["Tray.Quit"], _services.WindowManager.Quit)
+            new(loc["Tray.Quit"], PostQuit)
         };
     }
 
@@ -121,9 +123,11 @@ public sealed class TrayController : IDisposable
 
     private void OnActivated(object? sender, EventArgs e) => _services.WindowManager.ShowMainWindow();
 
-    // Posted so the window procedure returns before the app tears down.
-    private void OnCloseRequested(object? sender, EventArgs e) =>
-        _services.UiDispatcher.TryEnqueue(_services.WindowManager.Quit);
+    private void OnCloseRequested(object? sender, EventArgs e) => PostQuit();
+
+    // Posted (IUiDispatcher would run it inline) so the tray's window procedure
+    // returns before the app tears its window down.
+    private void PostQuit() => _queue.TryEnqueue(() => _services.WindowManager.Quit());
 
     public void Dispose()
     {

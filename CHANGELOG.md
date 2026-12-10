@@ -13,12 +13,15 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 - Ping Tracer multi-host latency monitor with per-target graphs, rolling history, and daily CSV logging.
 - Floating always-on-top widget with a compact sparkline view, pinned targets, and down alerts.
 - English and Indonesian localization for the app and the installer, with live language switching.
-- Inno Setup 6 installer with Start Menu shortcuts and the `tsundereroute://` protocol handler.
+- Inno Setup 6 installer with Start Menu shortcuts.
+- Windows service backend with per-user settings, so every Windows user can use the app without a UAC prompt.
+- Tray icon, Windows notifications and a "Start TsundereRoute when I sign in" setting in the app.
 - Coral "Blush Junction" logo across the app, tray, widget, and installer.
 
 ### Changed
 
 - Replaced the earlier interface with the native WinUI 3 app, which talks to the Go backend through its loopback, token-authenticated local API.
+- Autostart no longer uses a Task Scheduler task, and the `tsundereroute://` protocol handler is gone.
 
 ### Fixed
 
