@@ -179,8 +179,8 @@ public sealed partial class WidgetWindow : Window
             OpacityPercent = _opacityPercent,
             IsLocked = _isLocked,
             IsOpen = isOpen,
-            PinnedTargetIds = _pinnedTargetIds.Count > 0 ? [.. _pinnedTargetIds] : null,
-            IgnoredTargetIds = _ignoredTargetIds.Count > 0 ? [.. _ignoredTargetIds] : null
+            PinnedTargetIds = _pinnedTargetIds.Count > 0 ? _pinnedTargetIds.ToArray() : null,
+            IgnoredTargetIds = _ignoredTargetIds.Count > 0 ? _ignoredTargetIds.ToArray() : null
         };
     }
 
