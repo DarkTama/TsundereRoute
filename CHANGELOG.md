@@ -36,6 +36,7 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 - The installer Finish page no longer lists the settings and log folders; the README has a "Where files are stored" section instead.
 - Widget "host down" rows show only the host name (for example `instagram.com · no reply 337 s`); the full `host [ip]` is in the row's tooltip. An IP target shows the IP.
 - The Ping Tracer time axis shows wall-clock times, and its ten chart colours are easier to tell apart.
+- Pages use the full window width on wide windows: Ping Tracer and Dashboard stretch to the window, and on a page at least 1400 px wide the Dashboard's "Carrying traffic" and "Recent events" cards sit side by side. Settings and About keep a column of at most 1100 px, centered in the window; the Settings save bar lines up with that column.
 
 ### Fixed
 

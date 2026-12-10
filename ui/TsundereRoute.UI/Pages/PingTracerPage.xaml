@@ -13,7 +13,7 @@
         HorizontalScrollMode="Disabled">
         <Grid Padding="24,16,24,24">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MaxWidth="1000" />
+                <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 

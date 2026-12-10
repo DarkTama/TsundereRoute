@@ -9,12 +9,14 @@
         HorizontalScrollBarVisibility="Disabled"
         HorizontalScrollMode="Disabled">
         <Grid Padding="24,16,24,24">
+            <!-- Centered column: the two side stars take the spare width, the middle one stops at 1100 px. -->
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MaxWidth="1000" />
-                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="1000*" MaxWidth="1100" />
+                <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Spacing="16" HorizontalAlignment="Stretch">
+            <StackPanel Grid.Column="1" Spacing="16" HorizontalAlignment="Stretch">
                 <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
 
                 <Border

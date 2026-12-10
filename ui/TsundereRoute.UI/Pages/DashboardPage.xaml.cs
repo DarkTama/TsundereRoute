@@ -69,6 +69,8 @@ public sealed partial class DashboardPage : Page
     private const double HeroStackThreshold = 480.0;
     private const double ModeStackThreshold = 580.0;
     private const double LinksStackThreshold = 680.0;
+    // At this page width the hero card and Recent events sit side by side.
+    private const double WideLayoutThreshold = 1400.0;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -90,6 +92,7 @@ public sealed partial class DashboardPage : Page
     private bool? _isHeroStacked;
     private bool? _isModeStacked;
     private bool? _isLinksStacked;
+    private bool? _isWideLayout;
 
     public DashboardPage()
     {
@@ -214,6 +217,38 @@ public sealed partial class DashboardPage : Page
                 LinksSecondColumn.Width = new GridLength(1, GridUnitType.Star);
                 Grid.SetRow(SecondaryLinkCard, 0);
                 Grid.SetColumn(SecondaryLinkCard, 1);
+            }
+        }
+
+        bool wide = width >= WideLayoutThreshold;
+        if (_isWideLayout != wide)
+        {
+            _isWideLayout = wide;
+            if (wide)
+            {
+                // Move the events card up beside the hero card first, then drop the row it left.
+                LiveContentPanel.ColumnSpacing = 16;
+                LiveSecondColumn.Width = new GridLength(1, GridUnitType.Star);
+                Grid.SetColumnSpan(HeroCard, 1);
+                Grid.SetRow(EventsCard, 0);
+                Grid.SetColumn(EventsCard, 1);
+                Grid.SetColumnSpan(EventsCard, 1);
+                LiveContentPanel.RowDefinitions.Remove(LiveEventsRow);
+            }
+            else
+            {
+                // Put the row back before moving the events card into it.
+                if (!LiveContentPanel.RowDefinitions.Contains(LiveEventsRow))
+                {
+                    LiveContentPanel.RowDefinitions.Add(LiveEventsRow);
+                }
+
+                LiveContentPanel.ColumnSpacing = 0;
+                LiveSecondColumn.Width = new GridLength(0);
+                Grid.SetColumnSpan(HeroCard, 2);
+                Grid.SetRow(EventsCard, 3);
+                Grid.SetColumn(EventsCard, 0);
+                Grid.SetColumnSpan(EventsCard, 2);
             }
         }
     }
