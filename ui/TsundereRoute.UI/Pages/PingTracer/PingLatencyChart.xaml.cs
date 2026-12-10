@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -16,31 +17,17 @@ public sealed record ChartTargetSeries(
 
 public sealed partial class PingLatencyChart : UserControl
 {
-    private static readonly Color[] LightPalette =
-    [
-        Color.FromArgb(255, 0, 103, 192),   // Fluent Blue
-        Color.FromArgb(255, 16, 124, 16),   // Green
-        Color.FromArgb(255, 157, 93, 0),    // Amber
-        Color.FromArgb(255, 136, 23, 152),  // Purple
-        Color.FromArgb(255, 0, 130, 114),   // Teal
-        Color.FromArgb(255, 196, 43, 28)    // Crimson
-    ];
-
-    private static readonly Color[] DarkPalette =
-    [
-        Color.FromArgb(255, 96, 205, 255),  // Light Blue
-        Color.FromArgb(255, 108, 203, 95),  // Light Green
-        Color.FromArgb(255, 252, 225, 0),   // Gold
-        Color.FromArgb(255, 210, 145, 255), // Lavender
-        Color.FromArgb(255, 78, 216, 198),  // Mint
-        Color.FromArgb(255, 255, 153, 164)  // Coral
-    ];
+    private const double LossRowHeight = 5.0;
+    private const double LossRowSpacing = 3.0;
+    private const double MinLossSegmentWidth = 4.0;
+    private const double PlotVerticalPadding = 8.0;
 
     private IReadOnlyList<ChartTargetSeries> _series = [];
     private long _windowMs = 5L * 60L * 1000L;
     private long _nowMs;
-    private string _lossLabel = "Loss / Timeout";
+    private string _lossLabel = "Loss / Timeout (bars below chart)";
     private string _emptyText = string.Empty;
+    private string? _noReplyLabel;
 
     public PingLatencyChart()
     {
@@ -50,8 +37,8 @@ public sealed partial class PingLatencyChart : UserControl
 
     public Color GetColorForTargetIndex(int index)
     {
-        Color[] palette = ActualTheme == ElementTheme.Dark ? DarkPalette : LightPalette;
-        return palette[Math.Abs(index) % palette.Length];
+        RgbColor rgb = PingChartPalette.GetColorForIndex(index, ActualTheme == ElementTheme.Dark);
+        return Color.FromArgb(255, rgb.R, rgb.G, rgb.B);
     }
 
     public void UpdateData(
@@ -59,13 +46,15 @@ public sealed partial class PingLatencyChart : UserControl
         long windowMs,
         long nowMs,
         string lossLabel,
-        string emptyText)
+        string emptyText,
+        string? noReplyLabel = null)
     {
         _series = series;
         _windowMs = Math.Max(1000L, windowMs);
         _nowMs = nowMs;
         _lossLabel = lossLabel;
         _emptyText = emptyText;
+        _noReplyLabel = noReplyLabel;
         Render();
     }
 
@@ -75,72 +64,78 @@ public sealed partial class PingLatencyChart : UserControl
         {
             Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height)
         };
+        LossLaneCanvas.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, e.NewSize.Width, Math.Max(0, LossLaneCanvas.Height))
+        };
         Render();
     }
 
     private void Render()
     {
         PlotCanvas.Children.Clear();
+        YAxisCanvas.Children.Clear();
+        LossLaneCanvas.Children.Clear();
         LegendPanel.Children.Clear();
 
         double width = PlotCanvas.ActualWidth;
         double height = PlotCanvas.ActualHeight;
 
         UpdateAxisLabels();
-        BuildLegend();
 
-        bool hasAnySample = _series.Any(s => s.Samples.Count > 0);
+        long startMs = _nowMs - _windowMs;
+        List<(ChartTargetSeries Target, PingLossAnalysis Loss)> targetAnalyses = new(_series.Count);
+        bool hasAnySample = false;
+        double maxObservedLatency = 0.0;
+
+        foreach (ChartTargetSeries target in _series)
+        {
+            PingLossAnalysis loss = PingLossSegmenter.Analyze(target.Samples, startMs, _nowMs);
+            targetAnalyses.Add((target, loss));
+
+            if (loss.HasAnyVisibleSample || target.Samples.Count > 0)
+            {
+                hasAnySample = true;
+            }
+
+            foreach (PingSamplePoint sample in target.Samples)
+            {
+                if (sample.TimestampMs >= startMs && sample.TimestampMs <= _nowMs &&
+                    sample.IsSuccess && sample.LatencyMs > maxObservedLatency)
+                {
+                    maxObservedLatency = sample.LatencyMs;
+                }
+            }
+        }
+
+        BuildLegend(targetAnalyses);
+
         EmptyOverlayText.Text = _emptyText;
         EmptyOverlayText.Visibility = hasAnySample ? Visibility.Collapsed : Visibility.Visible;
 
         if (width < 10 || height < 10)
         {
+            LossLaneContainer.Visibility = Visibility.Collapsed;
             return;
         }
 
+        IReadOnlyList<double> ticks = PingNiceAxis.ComputeTicks(
+            hasAnySample && maxObservedLatency > 0 ? maxObservedLatency : 100.0);
+        double yMax = ticks[^1];
+        double plotHeight = Math.Max(1.0, height - PlotVerticalPadding * 2.0);
+
         Brush gridBrush = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"];
-        DrawGridLines(width, height, gridBrush);
+        DrawYAxisAndGridLines(width, height, plotHeight, yMax, ticks, gridBrush);
 
         if (!hasAnySample)
         {
-            YMaxText.Text = "100 ms";
-            YMidText.Text = "50 ms";
+            LossLaneContainer.Visibility = Visibility.Collapsed;
             return;
         }
 
-        double maxLatency = 50.0;
-        foreach (ChartTargetSeries target in _series)
+        foreach ((ChartTargetSeries target, PingLossAnalysis loss) in targetAnalyses)
         {
-            foreach (PingSamplePoint sample in target.Samples)
-            {
-                if (sample.IsSuccess && sample.LatencyMs > maxLatency)
-                {
-                    maxLatency = sample.LatencyMs;
-                }
-            }
-        }
-
-        // Round up Y-axis max cleanly (nearest 25 ms)
-        double yMax = Math.Ceiling(maxLatency * 1.15 / 25.0) * 25.0;
-        if (yMax < 50.0)
-        {
-            yMax = 50.0;
-        }
-
-        YMaxText.Text = $"{yMax:0} ms";
-        YMidText.Text = $"{yMax / 2.0:0} ms";
-
-        long startMs = _nowMs - _windowMs;
-        double padY = 6.0;
-        double plotHeight = Math.Max(1.0, height - padY * 2.0);
-        Color lossColor = ActualTheme == ElementTheme.Dark
-            ? Color.FromArgb(255, 255, 107, 107)
-            : Color.FromArgb(255, 196, 43, 28);
-        SolidColorBrush lossBrush = new(lossColor);
-
-        foreach (ChartTargetSeries target in _series)
-        {
-            if (target.Samples.Count == 0)
+            if (target.Samples.Count == 0 || loss.IsAllLost)
             {
                 continue;
             }
@@ -151,17 +146,16 @@ public sealed partial class PingLatencyChart : UserControl
             for (int i = 0; i < target.Samples.Count; i++)
             {
                 PingSamplePoint sample = target.Samples[i];
-                if (sample.TimestampMs < startMs)
+                if (sample.TimestampMs < startMs || sample.TimestampMs > _nowMs)
                 {
                     continue;
                 }
 
-                double x = Math.Clamp((double)(sample.TimestampMs - startMs) / _windowMs, 0.0, 1.0) * width;
-
                 if (sample.IsSuccess)
                 {
-                    double normY = Math.Clamp(sample.LatencyMs / yMax, 0.0, 1.0);
-                    double y = padY + (1.0 - normY) * plotHeight;
+                    double x = Math.Clamp((double)(sample.TimestampMs - startMs) / _windowMs, 0.0, 1.0) * width;
+                    double normY = yMax > 0 ? Math.Clamp(sample.LatencyMs / yMax, 0.0, 1.0) : 0.0;
+                    double y = PlotVerticalPadding + (1.0 - normY) * plotHeight;
 
                     if (currentSegment is null)
                     {
@@ -178,49 +172,115 @@ public sealed partial class PingLatencyChart : UserControl
                 }
                 else
                 {
-                    // Break the line on loss/timeout and draw a failure marker at the bottom baseline
                     currentSegment = null;
-
-                    Line tick = new()
-                    {
-                        X1 = x,
-                        X2 = x,
-                        Y1 = height - 14,
-                        Y2 = height - 2,
-                        Stroke = lossBrush,
-                        StrokeThickness = 2.0
-                    };
-                    PlotCanvas.Children.Add(tick);
-
-                    Ellipse marker = new()
-                    {
-                        Width = 6,
-                        Height = 6,
-                        Fill = lossBrush
-                    };
-                    Canvas.SetLeft(marker, x - 3);
-                    Canvas.SetTop(marker, height - 17);
-                    PlotCanvas.Children.Add(marker);
                 }
+            }
+        }
+
+        RenderLossLane(width, startMs, targetAnalyses);
+    }
+
+    private void RenderLossLane(
+        double width,
+        long startMs,
+        IReadOnlyList<(ChartTargetSeries Target, PingLossAnalysis Loss)> targetAnalyses)
+    {
+        List<(ChartTargetSeries Target, IReadOnlyList<PingLossSegment> Segments)> lossRows = [];
+        foreach ((ChartTargetSeries target, PingLossAnalysis loss) in targetAnalyses)
+        {
+            if (loss.HasLosses)
+            {
+                lossRows.Add((target, loss.Segments));
+            }
+        }
+
+        if (lossRows.Count == 0)
+        {
+            LossLaneContainer.Visibility = Visibility.Collapsed;
+            LossLaneCanvas.Height = 0;
+            return;
+        }
+
+        double laneHeight = lossRows.Count * LossRowHeight + Math.Max(0, lossRows.Count - 1) * LossRowSpacing;
+        LossLaneCanvas.Height = laneHeight;
+        LossLaneCanvas.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, width, laneHeight)
+        };
+        LossLaneContainer.Visibility = Visibility.Visible;
+
+        for (int rowIndex = 0; rowIndex < lossRows.Count; rowIndex++)
+        {
+            (ChartTargetSeries target, IReadOnlyList<PingLossSegment> segments) = lossRows[rowIndex];
+            SolidColorBrush rowBrush = new(target.Color);
+            double top = rowIndex * (LossRowHeight + LossRowSpacing);
+
+            foreach (PingLossSegment seg in segments)
+            {
+                double x1 = Math.Clamp((double)(seg.StartMs - startMs) / _windowMs, 0.0, 1.0) * width;
+                double x2 = Math.Clamp((double)(seg.EndMs - startMs) / _windowMs, 0.0, 1.0) * width;
+                double segWidth = Math.Max(MinLossSegmentWidth, x2 - x1);
+                if (x1 + segWidth > width)
+                {
+                    x1 = Math.Max(0.0, width - segWidth);
+                }
+
+                Rectangle bar = new()
+                {
+                    Width = segWidth,
+                    Height = LossRowHeight,
+                    RadiusX = LossRowHeight / 2.0,
+                    RadiusY = LossRowHeight / 2.0,
+                    Fill = rowBrush
+                };
+                Canvas.SetLeft(bar, x1);
+                Canvas.SetTop(bar, top);
+                LossLaneCanvas.Children.Add(bar);
             }
         }
     }
 
-    private void DrawGridLines(double width, double height, Brush gridBrush)
+    private void DrawYAxisAndGridLines(
+        double width,
+        double height,
+        double plotHeight,
+        double yMax,
+        IReadOnlyList<double> ticks,
+        Brush gridBrush)
     {
-        for (int i = 1; i <= 3; i++)
+        Style captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
+        Brush secondaryTextBrush = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+
+        foreach (double tick in ticks)
         {
-            double y = height * i / 4.0;
-            PlotCanvas.Children.Add(new Line
+            double normY = yMax > 0 ? Math.Clamp(tick / yMax, 0.0, 1.0) : 0.0;
+            double y = PlotVerticalPadding + (1.0 - normY) * plotHeight;
+
+            if (tick > 0 && tick < yMax)
             {
-                X1 = 0,
-                X2 = width,
-                Y1 = y,
-                Y2 = y,
-                Stroke = gridBrush,
-                StrokeThickness = 1,
-                StrokeDashArray = [3, 3]
-            });
+                PlotCanvas.Children.Add(new Line
+                {
+                    X1 = 0,
+                    X2 = width,
+                    Y1 = y,
+                    Y2 = y,
+                    Stroke = gridBrush,
+                    StrokeThickness = 1,
+                    StrokeDashArray = [3, 3]
+                });
+            }
+
+            TextBlock label = new()
+            {
+                Text = $"{tick.ToString("0.##", CultureInfo.CurrentCulture)} ms",
+                Style = captionStyle,
+                Foreground = secondaryTextBrush,
+                Width = 50,
+                TextAlignment = TextAlignment.Right
+            };
+            Canvas.SetLeft(label, 0);
+            Canvas.SetTop(label, Math.Clamp(y - 8.0, 0.0, Math.Max(0.0, height - 16.0)));
+            YAxisCanvas.Children.Add(label);
         }
     }
 
@@ -235,10 +295,17 @@ public sealed partial class PingLatencyChart : UserControl
             : $"-{_windowMs / 2000}s";
     }
 
-    private void BuildLegend()
+    private void BuildLegend(IReadOnlyList<(ChartTargetSeries Target, PingLossAnalysis Loss)> targetAnalyses)
     {
-        List<UIElement> items = new(_series.Count + 1);
-        foreach (ChartTargetSeries target in _series)
+        string noReplyText = _noReplyLabel
+            ?? App.CurrentApp?.Services?.Localizer["PingTracer.Chart.NoReply"]
+            ?? "no reply";
+
+        Style captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
+        Brush secondaryTextBrush = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+
+        List<UIElement> items = new(targetAnalyses.Count + 1);
+        foreach ((ChartTargetSeries target, PingLossAnalysis loss) in targetAnalyses)
         {
             StackPanel item = new()
             {
@@ -253,18 +320,20 @@ public sealed partial class PingLatencyChart : UserControl
                 Fill = new SolidColorBrush(target.Color),
                 VerticalAlignment = VerticalAlignment.Center
             });
+
+            string labelText = loss.IsAllLost
+                ? $"{target.DisplayName} ({noReplyText})"
+                : target.DisplayName;
+
             item.Children.Add(new TextBlock
             {
-                Text = target.DisplayName,
-                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Text = labelText,
+                Style = captionStyle,
+                Foreground = loss.IsAllLost ? secondaryTextBrush : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"],
                 VerticalAlignment = VerticalAlignment.Center
             });
             items.Add(item);
         }
-
-        Color lossColor = ActualTheme == ElementTheme.Dark
-            ? Color.FromArgb(255, 255, 107, 107)
-            : Color.FromArgb(255, 196, 43, 28);
 
         StackPanel lossItem = new()
         {
@@ -272,18 +341,20 @@ public sealed partial class PingLatencyChart : UserControl
             Spacing = 6,
             VerticalAlignment = VerticalAlignment.Center
         };
-        lossItem.Children.Add(new Ellipse
+        lossItem.Children.Add(new Rectangle
         {
-            Width = 8,
-            Height = 8,
-            Fill = new SolidColorBrush(lossColor),
+            Width = 12,
+            Height = 4,
+            RadiusX = 2,
+            RadiusY = 2,
+            Fill = secondaryTextBrush,
             VerticalAlignment = VerticalAlignment.Center
         });
         lossItem.Children.Add(new TextBlock
         {
             Text = _lossLabel,
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = captionStyle,
+            Foreground = secondaryTextBrush,
             VerticalAlignment = VerticalAlignment.Center
         });
         items.Add(lossItem);

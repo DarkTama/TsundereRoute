@@ -7,7 +7,7 @@
     <Grid RowSpacing="8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="240" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -18,61 +18,58 @@
             Orientation="Vertical"
             Spacing="6" />
 
-        <!-- Chart Plot Area -->
+        <!-- Chart Plot Area + Loss Lane -->
         <Grid Grid.Row="1" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="48" />
+                <ColumnDefinition Width="52" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Y-Axis Labels -->
-            <Grid Grid.Column="0">
-                <TextBlock
-                    x:Name="YMaxText"
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Top" />
-                <TextBlock
-                    x:Name="YMidText"
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Center" />
-                <TextBlock
-                    x:Name="YMinText"
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Bottom"
-                    Text="0 ms" />
-            </Grid>
+            <!-- Y-Axis Labels (aligned to PlotCanvas height) -->
+            <Canvas
+                x:Name="YAxisCanvas"
+                Grid.Column="0"
+                Height="240"
+                VerticalAlignment="Top" />
 
-            <!-- Plot Canvas -->
+            <!-- Plot Canvas & Loss Lane -->
             <Border
                 Grid.Column="1"
                 Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"
                 CornerRadius="6">
-                <Grid>
-                    <Canvas
-                        x:Name="PlotCanvas"
-                        SizeChanged="PlotCanvas_SizeChanged" />
-                    <TextBlock
-                        x:Name="EmptyOverlayText"
-                        Style="{StaticResource BodyTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        TextWrapping="Wrap"
-                        Margin="16" />
-                </Grid>
+                <StackPanel>
+                    <Grid Height="240">
+                        <Canvas
+                            x:Name="PlotCanvas"
+                            SizeChanged="PlotCanvas_SizeChanged" />
+                        <TextBlock
+                            x:Name="EmptyOverlayText"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            TextWrapping="Wrap"
+                            Margin="16" />
+                    </Grid>
+
+                    <Border
+                        x:Name="LossLaneContainer"
+                        Visibility="Collapsed"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        BorderThickness="0,1,0,0"
+                        Padding="0,4,0,4">
+                        <Canvas
+                            x:Name="LossLaneCanvas"
+                            Height="0" />
+                    </Border>
+                </StackPanel>
             </Border>
         </Grid>
 
         <!-- X-Axis Time Labels -->
-        <Grid Grid.Row="2" Margin="56,0,0,0">
+        <Grid Grid.Row="2" Margin="60,0,0,0">
             <TextBlock
                 x:Name="XStartText"
                 Style="{StaticResource CaptionTextBlockStyle}"

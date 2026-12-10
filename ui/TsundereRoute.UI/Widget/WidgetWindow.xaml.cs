@@ -602,6 +602,10 @@ public sealed partial class WidgetWindow : Window
 
     private void SparklineHost_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        SparklineHost.Clip = new RectangleGeometry
+        {
+            Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height)
+        };
         RequestSparklineRepaint(forceImmediate: true);
     }
 
@@ -1112,7 +1116,7 @@ public sealed partial class WidgetWindow : Window
             _ringBuffer.Snapshot(),
             width,
             height,
-            verticalPadding: 2.0,
+            verticalPadding: 1.0,
             slotCount: LatencyRingBuffer.DefaultCapacity);
 
         if (!mapped.HasPoints)

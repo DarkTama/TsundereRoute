@@ -103,4 +103,174 @@ public sealed class PingTracerLogicTests
         Assert.Single(window);
         Assert.Equal(4000, window[0].TimestampMs);
     }
+
+    [Fact]
+    public void Palette_HasAtLeastTenDistinctColorsAndReadableContrast()
+    {
+        Assert.True(PingChartPalette.Count >= 10);
+
+        IReadOnlyList<RgbColor> light = PingChartPalette.GetPalette(isDarkTheme: false);
+        IReadOnlyList<RgbColor> dark = PingChartPalette.GetPalette(isDarkTheme: true);
+
+        Assert.Equal(PingChartPalette.Count, light.Count);
+        Assert.Equal(PingChartPalette.Count, dark.Count);
+        Assert.Equal(light.Count, light.Distinct().Count());
+        Assert.Equal(dark.Count, dark.Distinct().Count());
+
+        // Fluent CardBackgroundFillColorSecondaryBrush approximations
+        RgbColor lightCardBg = new(243, 243, 243);
+        RgbColor darkCardBg = new(44, 44, 44);
+
+        foreach (RgbColor c in light)
+        {
+            Assert.True(PingChartPalette.GetContrastRatio(c, lightCardBg) >= 3.0, $"Light color {c} contrast < 3:1");
+        }
+
+        foreach (RgbColor c in dark)
+        {
+            Assert.True(PingChartPalette.GetContrastRatio(c, darkCardBg) >= 3.0, $"Dark color {c} contrast < 3:1");
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Palette_IsDeterministicAndStableByIndex(bool isDarkTheme)
+    {
+        for (int i = 0; i < PingChartPalette.Count * 2; i++)
+        {
+            RgbColor first = PingChartPalette.GetColorForIndex(i, isDarkTheme);
+            RgbColor second = PingChartPalette.GetColorForIndex(i, isDarkTheme);
+            Assert.Equal(first, second);
+            Assert.Equal(
+                PingChartPalette.GetColorForIndex(i % PingChartPalette.Count, isDarkTheme),
+                first);
+        }
+    }
+
+    [Fact]
+    public void LossSegmenter_NoLosses_ReturnsEmptySegments()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(1000, 10, PingSampleStatus.Ok),
+            new(2000, 12, PingSampleStatus.Ok),
+            new(3000, 11, PingSampleStatus.Ok)
+        ];
+
+        PingLossAnalysis result = PingLossSegmenter.Analyze(samples, 1000, 3000);
+
+        Assert.Empty(result.Segments);
+        Assert.False(result.HasLosses);
+        Assert.False(result.IsAllLost);
+        Assert.True(result.HasAnyVisibleSample);
+        Assert.True(result.HasAnyVisibleSuccess);
+    }
+
+    [Fact]
+    public void LossSegmenter_IsolatedLosses_ProduceSeparateSegments()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(1000, 10, PingSampleStatus.Ok),
+            new(2000, -1, PingSampleStatus.Timeout),
+            new(3000, 12, PingSampleStatus.Ok),
+            new(4000, -1, PingSampleStatus.Error),
+            new(5000, 11, PingSampleStatus.Ok)
+        ];
+
+        PingLossAnalysis result = PingLossSegmenter.Analyze(samples, 1000, 5000);
+
+        Assert.Equal(2, result.Segments.Count);
+        Assert.Equal(new PingLossSegment(2000, 2000), result.Segments[0]);
+        Assert.Equal(new PingLossSegment(4000, 4000), result.Segments[1]);
+        Assert.False(result.IsAllLost);
+    }
+
+    [Fact]
+    public void LossSegmenter_ConsecutiveLosses_MergeIntoSingleSegment()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(1000, 10, PingSampleStatus.Ok),
+            new(2000, -1, PingSampleStatus.Timeout),
+            new(3000, -1, PingSampleStatus.Timeout),
+            new(4000, -1, PingSampleStatus.Blocked),
+            new(5000, 15, PingSampleStatus.Ok)
+        ];
+
+        PingLossAnalysis result = PingLossSegmenter.Analyze(samples, 1000, 5000);
+
+        PingLossSegment seg = Assert.Single(result.Segments);
+        Assert.Equal(new PingLossSegment(2000, 4000), seg);
+        Assert.False(result.IsAllLost);
+    }
+
+    [Fact]
+    public void LossSegmenter_AllLost_ReturnsSingleContinuousSegmentAndIsAllLost()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(1000, -1, PingSampleStatus.Timeout),
+            new(2000, -1, PingSampleStatus.Timeout),
+            new(3000, -1, PingSampleStatus.Timeout),
+            new(4000, -1, PingSampleStatus.Timeout)
+        ];
+
+        PingLossAnalysis result = PingLossSegmenter.Analyze(samples, 1000, 4000);
+
+        PingLossSegment seg = Assert.Single(result.Segments);
+        Assert.Equal(new PingLossSegment(1000, 4000), seg);
+        Assert.True(result.IsAllLost);
+    }
+
+    [Fact]
+    public void LossSegmenter_WindowBoundaryInsideSegment_ClipsToWindow()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(500, -1, PingSampleStatus.Timeout),
+            new(1500, -1, PingSampleStatus.Timeout),
+            new(2500, 12, PingSampleStatus.Ok),
+            new(4500, -1, PingSampleStatus.Timeout),
+            new(5500, -1, PingSampleStatus.Timeout)
+        ];
+
+        PingLossAnalysis result = PingLossSegmenter.Analyze(samples, 1000, 5000);
+
+        Assert.Equal(2, result.Segments.Count);
+        Assert.Equal(new PingLossSegment(1000, 1500), result.Segments[0]);
+        Assert.Equal(new PingLossSegment(4500, 5000), result.Segments[1]);
+    }
+
+    [Theory]
+    [InlineData(7.0)]
+    [InlineData(38.0)]
+    [InlineData(75.0)]
+    [InlineData(480.0)]
+    [InlineData(2300.0)]
+    public void NiceAxis_ProducesThreeToFiveNiceTicksStartingAtZero(double maxObservedMs)
+    {
+        IReadOnlyList<double> ticks = PingNiceAxis.ComputeTicks(maxObservedMs);
+
+        Assert.InRange(ticks.Count, 3, 5);
+        Assert.Equal(0.0, ticks[0]);
+        Assert.True(ticks[^1] >= maxObservedMs);
+
+        double step = ticks[1] - ticks[0];
+        Assert.True(step > 0);
+        for (int i = 2; i < ticks.Count; i++)
+        {
+            Assert.Equal(step, ticks[i] - ticks[i - 1], 6);
+        }
+
+        // Verify step is 1, 2, or 5 * 10^n
+        double exp = Math.Floor(Math.Log10(step));
+        double mantissa = step / Math.Pow(10.0, exp);
+        Assert.True(
+            Math.Abs(mantissa - 1.0) < 1e-6 ||
+            Math.Abs(mantissa - 2.0) < 1e-6 ||
+            Math.Abs(mantissa - 5.0) < 1e-6,
+            $"Step {step} (mantissa {mantissa}) is not 1/2/5 * 10^n");
+    }
 }
