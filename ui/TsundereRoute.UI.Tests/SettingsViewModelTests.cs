@@ -412,6 +412,45 @@ public sealed class SettingsViewModelTests
         Assert.True(vm.IsDirty);
     }
 
+    [Fact]
+    public async Task AdapterDropdowns_HideVirtual_UntilShowAll_AndKeepConfiguredVirtual()
+    {
+        FakeSettingsApiClient api = new()
+        {
+            ConfigToReturn = new AppConfig
+            {
+                PrimaryAdapter = "Ethernet",
+                SecondaryAdapter = "Wi-Fi",
+                ProbeTargets = ["1.1.1.1:53"]
+            },
+            AdaptersToReturn =
+            [
+                new AdapterInfo { Name = "Ethernet", Description = "Realtek", Type = "ethernet", Status = "up" },
+                new AdapterInfo { Name = "Wi-Fi", Description = "Intel Wi-Fi", Type = "wifi", Status = "up" },
+                new AdapterInfo { Name = "Wi-Fi Direct Virtual", Description = "Microsoft Wi-Fi Direct", Type = "wifi", Status = "down", Virtual = true },
+                new AdapterInfo { Name = "vEthernet (Default Switch)", Description = "Hyper-V", Type = "other", Status = "up", Virtual = true }
+            ]
+        };
+
+        SettingsViewModel vm = new(api, new Localizer());
+        await vm.LoadAsync();
+
+        Assert.False(vm.ShowAllAdapters);
+        Assert.Equal(["Ethernet", "Wi-Fi"], vm.PrimaryAdapterOptions.Select(o => o.Name).ToArray());
+
+        vm.ShowAllAdapters = true;
+        Assert.Equal(4, vm.PrimaryAdapterOptions.Count);
+        Assert.Equal(4, vm.SecondaryAdapterOptions.Count);
+
+        vm.ShowAllAdapters = false;
+        Assert.Equal(2, vm.PrimaryAdapterOptions.Count);
+
+        // A configured virtual adapter is always listed, even with show-all off.
+        vm.SecondaryAdapter = "vEthernet (Default Switch)";
+        Assert.Contains(vm.SecondaryAdapterOptions, o => o.Name == "vEthernet (Default Switch)");
+        Assert.DoesNotContain(vm.SecondaryAdapterOptions, o => o.Name == "Wi-Fi Direct Virtual");
+    }
+
     private sealed class FakeSettingsApiClient : IApiClient
     {
         public AppConfig ConfigToReturn { get; set; } = new()

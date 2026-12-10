@@ -110,6 +110,12 @@
                             Foreground="{ThemeResource StatusDegradedBrush}"
                             TextWrapping="Wrap" />
 
+                        <!-- Virtual/tunnel adapters are hidden in the dropdowns unless this is on. -->
+                        <CheckBox
+                            x:Name="ShowAllAdaptersCheckBox"
+                            Margin="4,0,4,4"
+                            Click="ShowAllAdaptersCheckBox_Click" />
+
                         <TextBlock
                             x:Name="AdaptersErrorText"
                             Visibility="Collapsed"

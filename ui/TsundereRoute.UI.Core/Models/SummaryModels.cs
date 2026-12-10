@@ -71,6 +71,10 @@ public sealed record AdapterInfo
         init => _name = value ?? string.Empty;
     }
 
+    /// <summary>True for virtual or tunnel adapters (hidden in Settings unless "show all" is on).</summary>
+    [JsonPropertyName("virtual")]
+    public bool Virtual { get; init; }
+
     [JsonPropertyName("description")]
     public string Description
     {

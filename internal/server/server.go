@@ -233,6 +233,7 @@ type adapterResponse struct {
 	Gateway     string   `json:"gateway"`
 	IsPrimary   bool     `json:"is_primary"`
 	IsSecondary bool     `json:"is_secondary"`
+	Virtual     bool     `json:"virtual"`
 }
 
 func adapterTypeString(ifType uint32) string {
@@ -457,6 +458,7 @@ func (s *Server) handleAdapters(w http.ResponseWriter, r *http.Request) {
 			Gateway:     gw,
 			IsPrimary:   strings.EqualFold(a.Name, cfg.PrimaryAdapter),
 			IsSecondary: strings.EqualFold(a.Name, cfg.SecondaryAdapter),
+			Virtual:     a.IsVirtualOrTunnel,
 		})
 	}
 

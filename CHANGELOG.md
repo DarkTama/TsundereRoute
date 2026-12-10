@@ -23,12 +23,15 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 - Privacy policy in English and Indonesian (`PRIVACY.md`, `PRIVACY.id.md`), shown on an installer page before installation and linked from the README and the About page.
 - "Open log folder" button on the About page, next to Export diagnostics.
 - Installer Welcome and Finish pages show the coral logo on white, with images for each Windows display scale.
+- High ping limit `pingmon.high_ping_ms` (default 100 ms, range 20 to 2000). The widget shows the latency number in caution orange above it and draws the part of the sparkline above it in orange; the red RTO bars are unchanged.
+- Settings adapter dropdowns hide virtual and tunnel adapters (Wi-Fi Direct, Bluetooth PAN, TAP/TUN, Hyper-V vEthernet, VPN) by default; a "Show all adapters" checkbox shows them. A configured adapter is always listed. `/api/adapters` now returns a `virtual` flag for this.
 
 ### Changed
 
 - Replaced the earlier interface with the native WinUI 3 app, which talks to the Go backend through its loopback, token-authenticated local API.
 - Autostart no longer uses a Task Scheduler task, and the `tsundereroute://` protocol handler is gone.
 - The installer Finish page no longer lists the settings and log folders; the README has a "Where files are stored" section instead.
+- Widget "host down" rows show only the host name (for example `instagram.com · no reply 337 s`); the full `host [ip]` is in the row's tooltip. An IP target shows the IP.
 
 ### Fixed
 
