@@ -11,7 +11,7 @@
         HorizontalScrollMode="Disabled">
         <Grid Padding="24,16,24,24">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MaxWidth="1000" />
+                <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
@@ -86,9 +86,23 @@
                 </StackPanel>
 
                 <!-- Live Dashboard Content -->
-                <StackPanel x:Name="LiveContentPanel" Visibility="Collapsed" Spacing="16">
+                <!-- Narrow: one column in the order hero, mode, links, events. Wide (>= WideLayoutThreshold): hero and events share row 0. -->
+                <Grid x:Name="LiveContentPanel" Visibility="Collapsed" RowSpacing="16" ColumnSpacing="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition x:Name="LiveSecondColumn" Width="0" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition x:Name="LiveEventsRow" Height="Auto" />
+                    </Grid.RowDefinitions>
+
                     <!-- Hero Section: Current Connection -->
                     <Border
+                        x:Name="HeroCard"
+                        Grid.ColumnSpan="2"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
@@ -190,6 +204,8 @@
 
                     <!-- Mode Segmented Control -->
                     <Border
+                        Grid.Row="1"
+                        Grid.ColumnSpan="2"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
@@ -262,7 +278,10 @@
                     </Border>
 
                     <!-- Monitored Links -->
-                    <StackPanel Spacing="8">
+                    <StackPanel
+                        Grid.Row="2"
+                        Grid.ColumnSpan="2"
+                        Spacing="8">
                         <TextBlock
                             x:Name="LinksHeadingText"
                             Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -443,6 +462,9 @@
 
                     <!-- Recent Events -->
                     <Border
+                        x:Name="EventsCard"
+                        Grid.Row="3"
+                        Grid.ColumnSpan="2"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
@@ -523,7 +545,7 @@
                             </ListView>
                         </StackPanel>
                     </Border>
-                </StackPanel>
+                </Grid>
             </StackPanel>
         </Grid>
     </ScrollViewer>
