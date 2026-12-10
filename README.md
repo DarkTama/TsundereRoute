@@ -155,7 +155,7 @@ Or run the packaged `dist/app/` layout directly:
 
 ## ⚙️ Configuration (`tsundereroute.json`)
 
-If no config file is found in the working directory or executable directory, TsundereRoute creates `%LOCALAPPDATA%\TsundereRoute\tsundereroute.json` with sensible defaults on first run. See `tsundereroute.json` in the repository root for a full example, including failover thresholds, interface metrics, Wi-Fi priority SSIDs, toast notifications, language (`""`, `"en"`, `"id"`), and `pingmon` presets.
+If no config file is found in the working directory or executable directory, TsundereRoute creates `%LOCALAPPDATA%\TsundereRoute\tsundereroute.json` with sensible defaults on first run. See `tsundereroute.example.json` in the repository root for a full example (copy it to `tsundereroute.json` for the dev workflow), including failover thresholds, interface metrics, Wi-Fi priority SSIDs, toast notifications, language (`""`, `"en"`, `"id"`), and `pingmon` presets.
 
 ---
 

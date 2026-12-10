@@ -42,3 +42,6 @@ ui/**/obj/
 ui/.vs/
 ui/**/*.user
 ui/TestResults/
+
+# Personal runtime config (copy tsundereroute.example.json)
+/tsundereroute.json
