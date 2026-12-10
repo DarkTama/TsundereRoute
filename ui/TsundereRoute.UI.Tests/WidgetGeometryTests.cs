@@ -110,4 +110,62 @@ public sealed class WidgetGeometryTests
         Assert.Equal(240, WidgetGeometry.ScaleDipToPixels(240, 0));
         Assert.Equal(240, WidgetGeometry.ScaleDipToPixels(240, double.NaN));
     }
+
+    [Fact]
+    public void CalculateHeightDip_AdaptsToPinnedAlertsAndExpandedMode()
+    {
+        // Ping Tracer stopped (fallback) matches legacy compact and expanded heights.
+        Assert.Equal(76.0, WidgetGeometry.CalculateHeightDip(
+            isExpanded: false, hasPrimaryHostLabel: false, extraPinnedCount: 0,
+            visibleAlertCount: 0, hasAlertOverflow: false, hasExpandedPingMonStats: false));
+        Assert.Equal(164.0, WidgetGeometry.CalculateHeightDip(
+            isExpanded: true, hasPrimaryHostLabel: false, extraPinnedCount: 0,
+            visibleAlertCount: 0, hasAlertOverflow: false, hasExpandedPingMonStats: false));
+
+        // 1 pinned host (main row with label) vs 3 pinned hosts (main + 2 compact rows).
+        double onePinned = WidgetGeometry.CalculateHeightDip(
+            isExpanded: false, hasPrimaryHostLabel: true, extraPinnedCount: 0,
+            visibleAlertCount: 0, hasAlertOverflow: false, hasExpandedPingMonStats: false);
+        double threePinned = WidgetGeometry.CalculateHeightDip(
+            isExpanded: false, hasPrimaryHostLabel: true, extraPinnedCount: 2,
+            visibleAlertCount: 0, hasAlertOverflow: false, hasExpandedPingMonStats: false);
+        double fourPinned = WidgetGeometry.CalculateHeightDip(
+            isExpanded: false, hasPrimaryHostLabel: true, extraPinnedCount: 3,
+            visibleAlertCount: 0, hasAlertOverflow: false, hasExpandedPingMonStats: false);
+
+        Assert.Equal(94.0, onePinned);
+        Assert.Equal(142.0, threePinned);
+        Assert.Equal(164.0, fourPinned);
+
+        // Adding 1 alert, then 3 alerts + overflow increases height monotonically.
+        double threePinnedOneAlert = WidgetGeometry.CalculateHeightDip(
+            isExpanded: false, hasPrimaryHostLabel: true, extraPinnedCount: 2,
+            visibleAlertCount: 1, hasAlertOverflow: false, hasExpandedPingMonStats: false);
+        double threePinnedThreeAlertsOverflow = WidgetGeometry.CalculateHeightDip(
+            isExpanded: false, hasPrimaryHostLabel: true, extraPinnedCount: 2,
+            visibleAlertCount: 3, hasAlertOverflow: true, hasExpandedPingMonStats: false);
+
+        Assert.Equal(173.0, threePinnedOneAlert);
+        Assert.Equal(235.0, threePinnedThreeAlertsOverflow);
+
+        // Expanded mode adds base expanded height + PingMon stats height.
+        double expandedWithStats = WidgetGeometry.CalculateHeightDip(
+            isExpanded: true, hasPrimaryHostLabel: true, extraPinnedCount: 2,
+            visibleAlertCount: 1, hasAlertOverflow: false, hasExpandedPingMonStats: true);
+        Assert.Equal(threePinnedOneAlert + WidgetGeometry.ExpandedSectionBaseHeightDip + WidgetGeometry.ExpandedSectionPingMonStatsHeightDip, expandedWithStats);
+    }
+
+    [Fact]
+    public void ClampToWorkArea_KeepsTopLeftAnchorAndShiftsUpOnlyWhenExceedingBottom()
+    {
+        // Plenty of space below: keeps exact top-left anchor when height grows from 94 to 173.
+        PixelPoint staysAnchored = WidgetGeometry.ClampToWorkArea(
+            new PixelPoint(500, 200), 240, 173, PrimaryMonitor);
+        Assert.Equal(new PixelPoint(500, 200), staysAnchored);
+
+        // Near bottom of monitor (workArea bottom = 1040): shifts up so bottom aligns with 1040.
+        PixelPoint shiftedUp = WidgetGeometry.ClampToWorkArea(
+            new PixelPoint(500, 950), 240, 173, PrimaryMonitor);
+        Assert.Equal(new PixelPoint(500, 1040 - 173), shiftedUp);
+    }
 }
