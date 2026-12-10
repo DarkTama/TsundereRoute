@@ -6,31 +6,34 @@ public static class PingChartPalette
 {
     private static readonly RgbColor[] LightColors =
     [
-        new(0, 103, 192),   // 0: Fluent Blue (#0067C0)
-        new(16, 124, 16),   // 1: Green (#107C10)
-        new(157, 93, 0),    // 2: Amber (#9D5D00)
-        new(136, 23, 152),  // 3: Purple (#881798)
-        new(0, 130, 114),   // 4: Teal (#008272)
-        new(67, 56, 202),   // 5: Indigo (#4338CA)
-        new(77, 124, 15),   // 6: Lime (#4D7C0F)
-        new(180, 83, 9),    // 7: Ochre Orange (#B45309)
-        new(14, 116, 144),  // 8: Cyan (#0E7490)
-        new(162, 28, 175)   // 9: Orchid (#A21CAF)
+        new(0, 139, 230),    // 0: Blue (#008BE6)
+        new(5, 82, 0),       // 1: Dark green (#055200)
+        new(144, 134, 12),   // 2: Olive gold (#90860C)
+        new(121, 0, 80),     // 3: Plum (#790050)
+        new(12, 151, 135),   // 4: Teal (#0C9787)
+        new(7, 47, 255),     // 5: Ultramarine (#072FFF)
+        new(255, 37, 134),   // 6: Hot pink (#FF2586)
+        new(75, 34, 0),      // 7: Brown (#4B2200)
+        new(114, 110, 115),  // 8: Grey (#726E73)
+        new(0, 14, 33)       // 9: Ink navy (#000E21)
     ];
 
     private static readonly RgbColor[] DarkColors =
     [
-        new(96, 205, 255),  // 0: Light Blue (#60CDFF)
-        new(108, 203, 95),  // 1: Light Green (#6CCB5F)
-        new(252, 225, 0),   // 2: Gold (#FCE100)
-        new(210, 145, 255), // 3: Lavender (#D291FF)
-        new(78, 216, 198),  // 4: Mint (#4ED8C6)
-        new(165, 180, 252), // 5: Periwinkle (#A5B4FC)
-        new(163, 230, 53),  // 6: Lime (#A3E635)
-        new(253, 186, 116), // 7: Peach Amber (#FDBA74)
-        new(34, 211, 238),  // 8: Cyan (#22D3EE)
-        new(232, 121, 249)  // 9: Orchid (#E879F9)
+        new(27, 207, 255),   // 0: Sky blue (#1BCFFF)
+        new(0, 195, 0),      // 1: Green (#00C300)
+        new(255, 238, 13),   // 2: Yellow (#FFEE0D)
+        new(183, 66, 255),   // 3: Violet (#B742FF)
+        new(0, 255, 220),    // 4: Aqua (#00FFDC)
+        new(53, 125, 217),   // 5: Steel blue (#357DD9)
+        new(255, 178, 242),  // 6: Pale pink (#FFB2F2)
+        new(155, 141, 137),  // 7: Taupe (#9B8D89)
+        new(255, 250, 243),  // 8: White (#FFFAF3)
+        new(130, 125, 0)     // 9: Olive (#827D00)
     ];
+
+    // RTO red. High ping uses StatusHighPingBrush (App.xaml); the series colours stay away from both.
+    public static RgbColor Critical(bool isDarkTheme) => isDarkTheme ? new(255, 107, 107) : new(196, 43, 28);
 
     public static int Count => LightColors.Length;
 

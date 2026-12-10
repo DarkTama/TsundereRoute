@@ -305,6 +305,9 @@ public sealed partial class SettingsPage : Page
 
         // Failover behaviour
         FailoverSectionHeader.Text = loc["Settings.Section.Failover"];
+        PingTracerSectionHeader.Text = loc["Settings.Section.PingTracer"];
+        HighPingCard.Header = loc["Settings.HighPingLabel"];
+        HighPingCard.Description = loc["Settings.HighPingDescription"];
         ModeCard.Header = loc["Settings.ModeLabel"];
         ModeCard.Description = loc["Settings.ModeDescription"];
         ModeAutoItem.Content = loc["Mode.Auto"];
@@ -440,6 +443,7 @@ public sealed partial class SettingsPage : Page
             WifiFailoverThresholdBox.Value = _viewModel.WifiFailoverThreshold;
             WifiRoamCooldownBox.Value = _viewModel.WifiRoamCooldownSec;
             ToastCooldownBox.Value = _viewModel.ToastCooldownSec;
+            HighPingBox.Value = _viewModel.HighPingMs;
             PrimaryActiveMetricBox.Value = _viewModel.PrimaryActiveMetric;
             PrimaryInactiveMetricBox.Value = _viewModel.PrimaryInactiveMetric;
             SecondaryActiveMetricBox.Value = _viewModel.SecondaryActiveMetric;
@@ -648,6 +652,7 @@ public sealed partial class SettingsPage : Page
         SetInlineError(WifiFailoverThresholdErrorText, _viewModel.WifiFailoverThresholdErrorKey);
         SetInlineError(WifiRoamCooldownErrorText, _viewModel.WifiRoamCooldownErrorKey);
         SetInlineError(ToastCooldownErrorText, _viewModel.ToastCooldownErrorKey);
+        SetInlineError(HighPingErrorText, _viewModel.HighPingErrorKey);
         SetInlineError(PrimaryActiveMetricErrorText, _viewModel.PrimaryActiveMetricErrorKey);
         SetInlineError(PrimaryInactiveMetricErrorText, _viewModel.PrimaryInactiveMetricErrorKey);
         SetInlineError(SecondaryActiveMetricErrorText, _viewModel.SecondaryActiveMetricErrorKey);
@@ -894,6 +899,7 @@ public sealed partial class SettingsPage : Page
         else if (ReferenceEquals(sender, WifiFailoverThresholdBox)) _viewModel.WifiFailoverThreshold = val;
         else if (ReferenceEquals(sender, WifiRoamCooldownBox)) _viewModel.WifiRoamCooldownSec = val;
         else if (ReferenceEquals(sender, ToastCooldownBox)) _viewModel.ToastCooldownSec = val;
+        else if (ReferenceEquals(sender, HighPingBox)) _viewModel.HighPingMs = val;
         else if (ReferenceEquals(sender, PrimaryActiveMetricBox)) _viewModel.PrimaryActiveMetric = val;
         else if (ReferenceEquals(sender, PrimaryInactiveMetricBox)) _viewModel.PrimaryInactiveMetric = val;
         else if (ReferenceEquals(sender, SecondaryActiveMetricBox)) _viewModel.SecondaryActiveMetric = val;
@@ -1096,7 +1102,12 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        await _viewModel.SaveAsync();
+        if (await _viewModel.SaveAsync())
+        {
+            // The widget stays open across a save, so it is told directly.
+            App.CurrentApp?.Services.NotifyHighPingLimitSaved((int)_viewModel.HighPingMs);
+        }
+
         SyncAllControlsFromViewModel();
     }
 }

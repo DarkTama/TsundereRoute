@@ -78,6 +78,11 @@ public sealed class AppServices : IDisposable
     public UpdateController Updates { get; }
     public TrayController? Tray { get; private set; }
 
+    /// <summary>Raised on the UI thread after Settings saved pingmon.high_ping_ms.</summary>
+    public event EventHandler<int>? HighPingLimitSaved;
+
+    public void NotifyHighPingLimitSaved(int limitMs) => HighPingLimitSaved?.Invoke(this, limitMs);
+
     /// <summary>Adds the tray icon and starts listening for notifications.</summary>
     public void StartShell()
     {

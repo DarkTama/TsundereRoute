@@ -10,11 +10,15 @@ using Microsoft.UI.Xaml.Navigation;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.PingTracer;
 using TsundereRoute.UI.Core.Services;
+using TsundereRoute.UI.Core.Updates;
+using TsundereRoute.UI.Core.Widget;
 using TsundereRoute.UI.Helpers;
 using TsundereRoute.UI.Pages.PingTracer;
 using TsundereRoute.UI.Services;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
 using Windows.System;
 using WinRT.Interop;
 
@@ -56,7 +60,8 @@ public sealed class PingStatsRow : PingStatsRowModel
 
 public sealed partial class PingTracerPage : Page
 {
-    private const double HeaderStackThreshold = 620.0;
+    private const double HeaderStackThreshold = 860.0;
+    private const int CollapsedEventCount = 10;
     private const double ControlsStackThreshold = 680.0;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -82,6 +87,12 @@ public sealed partial class PingTracerPage : Page
     private bool? _lastRunningState;
     private bool? _isHeaderStacked;
     private bool? _isControlsStacked;
+    private bool _showAllEvents;
+    private string? _eventsSignature;
+
+    // The one place the high ping limit comes from.
+    private double HighPingLimitMs =>
+        HighPingThreshold.Normalize(_currentConfig?.HighPingMs ?? HighPingThreshold.DefaultMs);
 
     public PingTracerPage()
     {
@@ -292,6 +303,7 @@ public sealed partial class PingTracerPage : Page
             await Task.WhenAll(cfgTask, statusTask);
 
             _currentConfig = cfgTask.Result;
+            _eventsSignature = null;
             SyncConfigControls();
             ApplyStatusAndEnsureHistory(statusTask.Result);
         }
@@ -389,6 +401,14 @@ public sealed partial class PingTracerPage : Page
             return;
         }
 
+        if (e.PropertyName == nameof(SummaryStore.Summary))
+        {
+            SummaryConnectionText.Text = string.Format(
+                CultureInfo.CurrentCulture,
+                _services.Localizer["PingTracer.Summary.Connection"],
+                LatencyReportBuilder.ConnectionName(_services.SummaryStore.Summary, _services.Localizer));
+        }
+
         if (e.PropertyName == nameof(SummaryStore.IsConnected))
         {
             UpdateConnectivityState();
@@ -455,7 +475,9 @@ public sealed partial class PingTracerPage : Page
         AddTargetButton.Content = loc["PingTracer.Action.AddTarget"];
         SavePresetButton.Content = loc["PingTracer.Action.SavePreset"];
         DeletePresetButton.Content = loc["PingTracer.Action.DeletePreset"];
-        ChartTitleText.Text = loc["PingTracer.Chart.Title"];
+        CopyImageButtonText.Text = loc["PingTracer.Action.CopyImage"];
+        SaveImageButtonText.Text = loc["PingTracer.Action.SaveImage"];
+        _eventsSignature = null;
 
         ColTargetText.Text = loc["PingTracer.Table.Target"];
         ColCurrentText.Text = loc["PingTracer.Table.Current"];
@@ -585,8 +607,220 @@ public sealed partial class PingTracerPage : Page
             chartSeries,
             _selectedWindowMs,
             nowMs,
-            loc["PingTracer.Chart.LossTimeout"],
-            loc["PingTracer.Chart.Empty"]);
+            IntervalMs,
+            HighPingLimitMs,
+            loc);
+
+        RenderSummaryAndEvents(ToTargetSamples(chartSeries), sinceMs, nowMs);
+    }
+
+    private long IntervalMs => _currentStatus?.IntervalMs > 0 ? _currentStatus.IntervalMs : 1000;
+
+    private static PingTargetSamples[] ToTargetSamples(IEnumerable<ChartTargetSeries> series) =>
+        series.Select(s => new PingTargetSamples(s.DisplayName, s.Samples)).ToArray();
+
+    private void RenderSummaryAndEvents(PingTargetSamples[] targets, long sinceMs, long nowMs)
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        var loc = _services.Localizer;
+        CultureInfo culture = CultureInfo.CurrentCulture;
+        string Text(string key, params object[] args) => string.Format(culture, loc[key], args);
+        string Clock(long ms) => PingTimeAxis.FormatClock(ms, culture);
+
+        IReadOnlyList<PingRtoEvent> events = PingRtoAnalysis.FindEvents(targets, IntervalMs, nowMs);
+
+        ChartTitleText.Text = Text("PingTracer.Summary.Title", Clock(sinceMs), Clock(nowMs));
+        SummaryDateText.Text = LatencyReportBuilder.LongDate(
+            sinceMs,
+            PingTimeAxis.CultureFor(loc.CurrentLanguage, culture));
+        SummaryConnectionText.Text = Text(
+            "PingTracer.Summary.Connection",
+            LatencyReportBuilder.ConnectionName(_services.SummaryStore.Summary, loc));
+        SummaryLossText.Text = Text(
+            "PingTracer.Summary.Loss",
+            PingRtoAnalysis.AverageLossPct(targets).ToString("0.0", culture));
+        SummaryRtoText.Text = Text("PingTracer.Summary.Rto", events.Count, events.Sum(ev => ev.Seconds));
+        SummaryRtoText.Foreground = events.Count > 0
+            ? CriticalBrush()
+            : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+
+        int first = _showAllEvents ? 0 : Math.Max(0, events.Count - CollapsedEventCount);
+        string[][] rows = events
+            .Skip(first)
+            .Select(ev => new[]
+            {
+                Text("PingTracer.Events.Row", Clock(ev.StartMs), Clock(ev.EndMs), ev.Seconds),
+                string.Join(", ", ev.Hosts)
+            })
+            .ToArray();
+
+        ToggleEventsButton.Visibility = events.Count > CollapsedEventCount ? Visibility.Visible : Visibility.Collapsed;
+        ToggleEventsButton.Content = _showAllEvents
+            ? loc["PingTracer.Events.ShowLatest"]
+            : Text("PingTracer.Events.ShowAll", events.Count);
+
+        // Rebuilding unchanged rows every second would make the list flicker.
+        string signature = $"{ActualTheme}|{string.Join('\n', rows.Select(r => $"{r[0]} {r[1]}"))}";
+        if (signature == _eventsSignature)
+        {
+            return;
+        }
+
+        _eventsSignature = signature;
+        EventsPanel.Children.Clear();
+        Style captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
+        Brush critical = CriticalBrush();
+        foreach (string[] row in rows)
+        {
+            WrapRow line = new() { ColumnGap = 10 };
+            line.Children.Add(new TextBlock
+            {
+                Text = row[0],
+                Style = captionStyle,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = critical
+            });
+            line.Children.Add(new TextBlock
+            {
+                Text = row[1],
+                Style = captionStyle,
+                TextWrapping = TextWrapping.Wrap
+            });
+            EventsPanel.Children.Add(line);
+        }
+    }
+
+    private SolidColorBrush CriticalBrush() =>
+        new(PingLatencyChart.ToColor(PingChartPalette.Critical(ActualTheme == ElementTheme.Dark)));
+
+    private void ToggleEventsButton_Click(object sender, RoutedEventArgs e)
+    {
+        _showAllEvents = !_showAllEvents;
+        RenderChartAndTable();
+    }
+
+    private async void CopyImageButton_Click(object sender, RoutedEventArgs e)
+    {
+        await ExportImageAsync(async (png, _) =>
+        {
+            DataPackage package = new();
+            package.SetBitmap(RandomAccessStreamReference.CreateFromStream(png));
+            Clipboard.SetContent(package);
+            // Keeps the image available after the app closes, and before the stream goes away.
+            Clipboard.Flush();
+            await Task.CompletedTask;
+            return "PingTracer.Image.Copied";
+        });
+    }
+
+    private async void SaveImageButton_Click(object sender, RoutedEventArgs e)
+    {
+        await ExportImageAsync(async (png, fileName) =>
+        {
+            FileSavePicker picker = new()
+            {
+                SuggestedStartLocation = PickerLocationId.PicturesLibrary,
+                SuggestedFileName = fileName
+            };
+            picker.FileTypeChoices.Add("PNG", new List<string> { ".png" });
+            InitializePicker(picker);
+
+            StorageFile? file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                return null;
+            }
+
+            using IRandomAccessStream target = await file.OpenAsync(FileAccessMode.ReadWrite);
+            target.Size = 0;
+            await RandomAccessStream.CopyAsync(png, target);
+            await target.FlushAsync();
+            return "PingTracer.Image.Saved";
+        });
+    }
+
+    /// <param name="deliver">Takes the PNG and a file name; returns the success message key, or null if cancelled.</param>
+    private async Task ExportImageAsync(Func<IRandomAccessStream, string, Task<string?>> deliver)
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        var loc = _services.Localizer;
+        FeedbackInfoBar.IsOpen = false;
+        CopyImageButton.IsEnabled = false;
+        SaveImageButton.IsEnabled = false;
+        try
+        {
+            CultureInfo culture = PingTimeAxis.CultureFor(loc.CurrentLanguage, CultureInfo.CurrentCulture);
+            long nowMs = _currentStatus?.NowMs > 0
+                ? _currentStatus.NowMs
+                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long sinceMs = nowMs - _selectedWindowMs;
+            bool isDark = ActualTheme == ElementTheme.Dark;
+
+            IReadOnlyList<PingMonTargetStatus> targets = _currentStatus?.Targets ?? Array.Empty<PingMonTargetStatus>();
+            // Copied, because new samples keep arriving while the image renders.
+            ChartTargetSeries[] series = targets
+                .Select((target, i) => new ChartTargetSeries(
+                    target.Id,
+                    string.IsNullOrWhiteSpace(target.Display) ? target.Id : target.Display,
+                    PingLatencyChart.ToColor(PingChartPalette.GetColorForIndex(i, isDark)),
+                    _seriesBuffer.GetSamples(target.Id, sinceMs).ToArray()))
+                .ToArray();
+
+            LatencyReport report = LatencyReportBuilder.Build(
+                new LatencyReportInput(
+                    ToTargetSamples(series),
+                    sinceMs,
+                    nowMs,
+                    IntervalMs,
+                    HighPingLimitMs,
+                    LatencyReportBuilder.ConnectionName(_services.SummaryStore.Summary, loc),
+                    AppVersion.Of(typeof(PingTracerPage).Assembly),
+                    DateTimeOffset.Now),
+                loc,
+                culture);
+            PingChartScene scene = new(
+                series,
+                sinceMs,
+                nowMs,
+                IntervalMs,
+                HighPingLimitMs,
+                string.Format(culture, loc["PingTracer.Chart.Limit"], HighPingLimitMs),
+                culture);
+
+            using InMemoryRandomAccessStream png =
+                await LatencyReportImage.RenderPngAsync(ReportHost, report, scene, isDark);
+            string? successKey = await deliver(png, report.FileName);
+            if (successKey is not null)
+            {
+                ShowSuccess(loc[successKey]);
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowError(string.Format(CultureInfo.CurrentCulture, loc["PingTracer.Image.Failed"], ex.Message));
+        }
+        finally
+        {
+            CopyImageButton.IsEnabled = true;
+            SaveImageButton.IsEnabled = true;
+        }
+    }
+
+    private void InitializePicker(FileSavePicker picker)
+    {
+        Window? mainWindow = _services?.WindowManager.MainWindow;
+        if (mainWindow is not null)
+        {
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(mainWindow));
+        }
     }
 
     private static string FormatMs(double value) =>
@@ -878,12 +1112,7 @@ public sealed partial class PingTracerPage : Page
             };
             picker.FileTypeChoices.Add("CSV", [".csv"]);
 
-            Window? mainWindow = _services.WindowManager.MainWindow;
-            if (mainWindow is not null)
-            {
-                nint hwnd = WindowNative.GetWindowHandle(mainWindow);
-                InitializeWithWindow.Initialize(picker, hwnd);
-            }
+            InitializePicker(picker);
 
             StorageFile? file = await picker.PickSaveFileAsync();
             if (file is null)

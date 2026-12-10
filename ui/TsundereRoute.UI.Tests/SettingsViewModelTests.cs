@@ -274,6 +274,16 @@ public sealed class SettingsViewModelTests
         Assert.True(api.LastSavedConfig.ExtensionData.TryGetValue("future_flag", out JsonElement flag));
         Assert.Equal("keep-me", flag.GetString());
         Assert.False(vm.IsDirty);
+
+        Assert.Equal(100, vm.HighPingMs);
+        vm.HighPingMs = 19;
+        Assert.Equal("Settings.Error.RangeHighPing", vm.HighPingErrorKey);
+        Assert.False(vm.CanSave);
+        vm.HighPingMs = 250;
+        Assert.True(vm.CanSave);
+        Assert.True(await vm.SaveAsync());
+        Assert.Equal(250, api.LastSavedConfig.PingMon.HighPingMs);
+        Assert.Equal("C:\\logs", api.LastSavedConfig.PingMon.LogDir);
     }
 
     [Fact]

@@ -6,6 +6,7 @@
     xmlns:controls="using:TsundereRoute.UI.Pages.PingTracer"
     SizeChanged="Page_SizeChanged">
 
+    <Grid>
     <ScrollViewer
         VerticalScrollBarVisibility="Auto"
         HorizontalScrollBarVisibility="Disabled"
@@ -36,12 +37,12 @@
                         TextTrimming="CharacterEllipsis"
                         VerticalAlignment="Center" />
 
-                    <StackPanel
+                    <controls:WrapRow
                         x:Name="HeaderActionsPanel"
                         Grid.Row="0"
                         Grid.Column="1"
-                        Orientation="Horizontal"
-                        Spacing="12"
+                        ColumnGap="12"
+                        RowGap="8"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center">
                         <Border
@@ -72,7 +73,27 @@
                                 <TextBlock x:Name="ExportCsvButtonText" />
                             </StackPanel>
                         </Button>
-                    </StackPanel>
+
+                        <Button
+                            x:Name="CopyImageButton"
+                            Click="CopyImageButton_Click"
+                            VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                                <TextBlock x:Name="CopyImageButtonText" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button
+                            x:Name="SaveImageButton"
+                            Click="SaveImageButton_Click"
+                            VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE74E;" FontSize="14" />
+                                <TextBlock x:Name="SaveImageButtonText" />
+                            </StackPanel>
+                        </Button>
+                    </controls:WrapRow>
                 </Grid>
 
                 <!-- Inline Feedback InfoBar -->
@@ -215,10 +236,25 @@
                     CornerRadius="8"
                     Padding="16">
                     <StackPanel Spacing="12">
-                        <TextBlock
-                            x:Name="ChartTitleText"
-                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <StackPanel Spacing="2">
+                            <TextBlock
+                                x:Name="ChartTitleText"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                TextWrapping="Wrap" />
+                            <controls:WrapRow>
+                                <TextBlock x:Name="SummaryDateText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SummaryConnectionText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SummaryLossText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SummaryRtoText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </controls:WrapRow>
+                        </StackPanel>
                         <controls:PingLatencyChart x:Name="LatencyChart" />
+                        <StackPanel x:Name="EventsPanel" Spacing="2" />
+                        <HyperlinkButton
+                            x:Name="ToggleEventsButton"
+                            Padding="0"
+                            Visibility="Collapsed"
+                            Click="ToggleEventsButton_Click" />
                     </StackPanel>
                 </Border>
 
@@ -319,4 +355,15 @@
             </StackPanel>
         </Grid>
     </ScrollViewer>
+
+    <!-- The exported image is built here, far off screen. -->
+    <Canvas
+        x:Name="ReportHost"
+        Width="0"
+        Height="0"
+        HorizontalAlignment="Left"
+        VerticalAlignment="Top"
+        IsHitTestVisible="False"
+        AutomationProperties.AccessibilityView="Raw" />
+    </Grid>
 </Page>
