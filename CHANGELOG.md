@@ -25,6 +25,8 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 - Installer Welcome and Finish pages show the coral logo on white, with images for each Windows display scale.
 - High ping limit `pingmon.high_ping_ms` (default 100 ms, range 20 to 2000). The widget shows the latency number in caution orange above it and draws the part of the sparkline above it in orange; the red RTO bars are unchanged.
 - Settings adapter dropdowns hide virtual and tunnel adapters (Wi-Fi Direct, Bluetooth PAN, TAP/TUN, Hyper-V vEthernet, VPN) by default; a "Show all adapters" checkbox shows them. A configured adapter is always listed. `/api/adapters` now returns a `virtual` flag for this.
+- Ping Tracer marks timeouts on the chart (red dashed bridge and ✕ with a tooltip, red ticks on the time axis) and latency above the high ping limit (orange line, area and highlight).
+- Ping Tracer shows a summary of the time range (connection, average loss, RTO events) and a list of RTO events, and can copy or save a 1200 px latency report image.
 
 ### Changed
 
@@ -32,6 +34,7 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 - Autostart no longer uses a Task Scheduler task, and the `tsundereroute://` protocol handler is gone.
 - The installer Finish page no longer lists the settings and log folders; the README has a "Where files are stored" section instead.
 - Widget "host down" rows show only the host name (for example `instagram.com · no reply 337 s`); the full `host [ip]` is in the row's tooltip. An IP target shows the IP.
+- The Ping Tracer time axis shows wall-clock times, and its ten chart colours are easier to tell apart.
 
 ### Fixed
 
