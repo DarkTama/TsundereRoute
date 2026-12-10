@@ -53,6 +53,9 @@ type MetricManager struct {
 	secondarySaved *SavedMetric
 
 	backupFilePath string
+
+	// restoreOverride replaces the real metric restore. Tests set it so they never touch real adapters.
+	restoreOverride func(*SavedMetric) error
 }
 
 // NewMetricManager creates a new MetricManager
@@ -313,6 +316,10 @@ func (m *MetricManager) RestoreStaleBackup() {
 func (m *MetricManager) restoreAdapterMetric(saved *SavedMetric) error {
 	if saved == nil {
 		return nil
+	}
+
+	if m.restoreOverride != nil {
+		return m.restoreOverride(saved)
 	}
 
 	if runtime.GOOS != "windows" {

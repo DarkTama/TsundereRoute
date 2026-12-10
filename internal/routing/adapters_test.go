@@ -15,16 +15,12 @@ func TestNativeGetAdapters(t *testing.T) {
 		t.Fatalf("GetAdaptersAddressesNative failed: %v", err)
 	}
 
-	foundEthernet := false
 	for _, a := range adapters {
-		t.Logf("Adapter: %s, Desc: %s, IfIndex: %d, IP: %v, GW: %v, Metric: %d, AutoMetric: %v, Virtual: %v",
-			a.Name, a.Description, a.IfIndex, a.IPv4, a.GatewayIPv4, a.Metric, a.UseAutomaticMetric, a.IsVirtualOrTunnel)
-		if a.Name == "Ethernet" {
-			foundEthernet = true
-		}
+		t.Logf("Adapter: %s, Desc: %s, IfIndex: %d, Virtual: %v", a.Name, a.Description, a.IfIndex, a.IsVirtualOrTunnel)
 	}
 
-	if !foundEthernet {
-		t.Errorf("expected to find Ethernet adapter")
+	// Adapter names depend on the machine (CI runners have no "Ethernet"), so only require that some exist.
+	if len(adapters) == 0 {
+		t.Errorf("expected at least one adapter")
 	}
 }
