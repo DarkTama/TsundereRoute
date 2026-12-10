@@ -69,6 +69,7 @@ public sealed class WidgetAlertRowViewModel : INotifyPropertyChanged
     private string _displayName;
     private string _suffixText;
     private string _accessibleName;
+    private string _tooltipText;
     private Brush _alertBrush;
 
     public WidgetAlertRowViewModel(
@@ -76,12 +77,14 @@ public sealed class WidgetAlertRowViewModel : INotifyPropertyChanged
         string displayName,
         string suffixText,
         string accessibleName,
+        string tooltipText,
         Brush alertBrush)
     {
         TargetId = targetId;
         _displayName = displayName;
         _suffixText = suffixText;
         _accessibleName = accessibleName;
+        _tooltipText = tooltipText;
         _alertBrush = alertBrush;
     }
 
@@ -93,12 +96,21 @@ public sealed class WidgetAlertRowViewModel : INotifyPropertyChanged
 
     public string AccessibleName => _accessibleName;
 
+    /// <summary>Full "host [ip]" label, shown as the row's tooltip.</summary>
+    public string TooltipText => _tooltipText;
+
     public Brush AlertBrush => _alertBrush;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public void Update(string displayName, string suffixText, string accessibleName, Brush alertBrush)
+    public void Update(string displayName, string suffixText, string accessibleName, string tooltipText, Brush alertBrush)
     {
+        if (!string.Equals(_tooltipText, tooltipText, StringComparison.Ordinal))
+        {
+            _tooltipText = tooltipText;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TooltipText)));
+        }
+
         if (!string.Equals(_displayName, displayName, StringComparison.Ordinal))
         {
             _displayName = displayName;

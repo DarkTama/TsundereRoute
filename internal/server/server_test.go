@@ -450,6 +450,14 @@ func TestAdaptersEndpoint(t *testing.T) {
 			IfType:      71,
 		},
 		{
+			Name:              "vEthernet (Default Switch)",
+			Description:       "Hyper-V Virtual Ethernet Adapter",
+			IfIndex:           30,
+			OperStatus:        1,
+			IfType:            6,
+			IsVirtualOrTunnel: true,
+		},
+		{
 			Name:       "Loopback Pseudo-Interface 1",
 			IfIndex:    1,
 			OperStatus: 1,
@@ -474,8 +482,11 @@ func TestAdaptersEndpoint(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode adapters: %v", err)
 	}
-	if len(resp) != 2 {
-		t.Fatalf("expected 2 non-loopback adapters, got %d: %+v", len(resp), resp)
+	if len(resp) != 3 {
+		t.Fatalf("expected 3 non-loopback adapters, got %d: %+v", len(resp), resp)
+	}
+	if resp[0].Virtual || resp[1].Virtual || !resp[2].Virtual {
+		t.Errorf("virtual flag not passed through: %+v", resp)
 	}
 	if resp[0].Name != "Ethernet" || resp[0].Type != "ethernet" || resp[0].Status != "up" ||
 		len(resp[0].IPv4) != 2 || resp[0].Gateway != "192.168.1.1" || !resp[0].IsPrimary || resp[0].IsSecondary {

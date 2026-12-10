@@ -136,6 +136,8 @@ func TestPingMonDefaultsAndValidation(t *testing.T) {
 		func(p *PingMonConfig) { p.Presets[0].Targets = append(p.Presets[0].Targets, "1.1.1.1") },
 		func(p *PingMonConfig) { p.Presets = append(p.Presets, PingPreset{Name: "Default"}) },
 		func(p *PingMonConfig) { p.LogRetentionDays = 0 },
+		func(p *PingMonConfig) { p.HighPingMs = MinHighPingMs - 1 },
+		func(p *PingMonConfig) { p.HighPingMs = MaxHighPingMs + 1 },
 	}
 	for i, mut := range bad {
 		c := DefaultConfig()
@@ -298,5 +300,41 @@ func TestTsundereQuotesDefaultsToTrueWhenMissing(t *testing.T) {
 	}
 	if !cfg.Clone().TsundereQuotes {
 		t.Fatal("tsundere_quotes should default to true")
+	}
+}
+
+func TestPingMonHighPingMsDefaultAndMissingField(t *testing.T) {
+	if got := DefaultConfig().PingMon.HighPingMs; got != 100 {
+		t.Fatalf("default high_ping_ms = %d, want 100", got)
+	}
+
+	// An old config whose pingmon section predates high_ping_ms keeps 100.
+	cfgPath := filepath.Join(t.TempDir(), "tsundereroute.json")
+	raw := `{"pingmon": {"interval_ms": 1000, "timeout_ms": 1000, "source": "auto",
+		"retention_min": 60, "stats_window_sec": 300, "log_mode": "failures",
+		"log_retention_days": 14, "log_max_mb": 200, "active_preset": "Default",
+		"presets": [{"name": "Default", "targets": ["1.1.1.1"]}]}}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o644); err != nil {
+		t.Fatalf("write test config: %v", err)
+	}
+	loaded, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if loaded.PingMon.HighPingMs != 100 {
+		t.Fatalf("missing high_ping_ms loaded as %d, want 100", loaded.PingMon.HighPingMs)
+	}
+
+	// Explicit values in range round-trip.
+	loaded.PingMon.HighPingMs = 250
+	if err := Save(cfgPath, loaded); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	again, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load after save: %v", err)
+	}
+	if again.PingMon.HighPingMs != 250 {
+		t.Fatalf("high_ping_ms after round-trip = %d, want 250", again.PingMon.HighPingMs)
 	}
 }

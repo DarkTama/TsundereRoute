@@ -192,4 +192,36 @@ public sealed class WidgetTargetSelectionTests
         };
         Assert.Equal("1.1.1.1", WidgetTargetSelection.FormatTargetLabel(ipOnly));
     }
+
+    [Fact]
+    public void FormatTargetHostName_ShowsHostWithoutIp()
+    {
+        PingMonTargetStatus host = MakeTarget("instagram.com", name: "instagram.com", ip: "157.240.1.35", display: "instagram.com [157.240.1.35]");
+        Assert.Equal("instagram.com", WidgetTargetSelection.FormatTargetHostName(host));
+        Assert.Equal("instagram.com [157.240.1.35]", WidgetTargetSelection.FormatTargetLabel(host));
+    }
+
+    [Fact]
+    public void FormatTargetHostName_IpTargetShowsIp()
+    {
+        PingMonTargetStatus ipTarget = new()
+        {
+            Id = "1.1.1.1",
+            Name = "1.1.1.1",
+            Ip = "1.1.1.1",
+            Display = "1.1.1.1"
+        };
+        Assert.Equal("1.1.1.1", WidgetTargetSelection.FormatTargetHostName(ipTarget));
+        Assert.Equal("1.1.1.1", WidgetTargetSelection.FormatTargetLabel(ipTarget));
+    }
+
+    [Fact]
+    public void FormatTargetHostName_FallsBackToIpThenId()
+    {
+        PingMonTargetStatus noName = new() { Id = "gateway", Name = "", Ip = "192.168.1.1" };
+        Assert.Equal("192.168.1.1", WidgetTargetSelection.FormatTargetHostName(noName));
+
+        PingMonTargetStatus idOnly = new() { Id = "gateway", Name = " ", Ip = "" };
+        Assert.Equal("gateway", WidgetTargetSelection.FormatTargetHostName(idOnly));
+    }
 }

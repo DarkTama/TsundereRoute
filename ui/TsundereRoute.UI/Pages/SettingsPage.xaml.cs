@@ -290,6 +290,7 @@ public sealed partial class SettingsPage : Page
         PrimaryAdapterCard.Description = loc["Settings.PrimaryAdapterDescription"];
         SecondaryAdapterCard.Header = loc["Settings.SecondaryAdapterLabel"];
         SecondaryAdapterCard.Description = loc["Settings.SecondaryAdapterDescription"];
+        ShowAllAdaptersCheckBox.Content = loc["Settings.ShowAllAdapters"];
 
         WifiPriorityTitleText.Text = loc["Settings.WifiPriorityLabel"];
         WifiPriorityDescriptionText.Text = loc["Settings.WifiPriorityDescription"];
@@ -514,11 +515,23 @@ public sealed partial class SettingsPage : Page
         {
             PopulateAdapterComboBox(PrimaryAdapterComboBox, _viewModel.PrimaryAdapterOptions, _viewModel.PrimaryAdapter);
             PopulateAdapterComboBox(SecondaryAdapterComboBox, _viewModel.SecondaryAdapterOptions, _viewModel.SecondaryAdapter);
+            ShowAllAdaptersCheckBox.IsChecked = _viewModel.ShowAllAdapters;
         }
         finally
         {
             _isSyncingUi = prev;
         }
+    }
+
+    private void ShowAllAdaptersCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.ShowAllAdapters = ShowAllAdaptersCheckBox.IsChecked == true;
+        RebuildAdapterComboBoxes();
     }
 
     private void PopulateAdapterComboBox(

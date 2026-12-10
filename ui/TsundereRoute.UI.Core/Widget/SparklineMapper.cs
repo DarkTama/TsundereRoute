@@ -19,6 +19,16 @@ public sealed record SparklineResult(
     public double SlotWidth { get; init; }
 
     public bool HasLoss => LossMarkers.Count > 0;
+
+    /// <summary>
+    /// Portions of the curve above the high-ping limit, one polyline per run. Each run starts at the
+    /// valid sample just before it (when there is one), so the highlight joins the base curve.
+    /// Empty when no limit was given.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<SparklinePoint>> HighPingSegments { get; init; } =
+        Array.Empty<IReadOnlyList<SparklinePoint>>();
+
+    public bool HasHighPing => HighPingSegments.Count > 0;
 }
 
 public static class SparklineMapper
@@ -29,13 +39,16 @@ public static class SparklineMapper
     /// Maps chronological latency samples into polyline segments within a (width x height) viewport.
     /// When <paramref name="slotCount"/> is provided (e.g. 60), samples are right-aligned to the newest edge.
     /// Null samples split the curve into separate segments.
+    /// When <paramref name="highPingMs"/> is provided, samples strictly above it are also returned as
+    /// <see cref="SparklineResult.HighPingSegments"/>.
     /// </summary>
     public static SparklineResult Map(
         IReadOnlyList<double?> samples,
         double width,
         double height,
         double verticalPadding = 2.0,
-        int? slotCount = null)
+        int? slotCount = null,
+        double? highPingMs = null)
     {
         if (samples is null || samples.Count == 0 || width <= 0 || height <= 0)
         {
@@ -100,6 +113,9 @@ public static class SparklineMapper
 
         List<IReadOnlyList<SparklinePoint>> segments = [];
         List<SparklinePoint>? currentSegment = null;
+        List<IReadOnlyList<SparklinePoint>> highSegments = [];
+        List<SparklinePoint>? currentHigh = null;
+        SparklinePoint? previousPoint = null;
 
         for (int i = 0; i < samples.Count; i++)
         {
@@ -112,6 +128,13 @@ public static class SparklineMapper
                     currentSegment = null;
                 }
 
+                if (currentHigh is not null)
+                {
+                    highSegments.Add(currentHigh);
+                    currentHigh = null;
+                }
+
+                previousPoint = null;
                 continue;
             }
 
@@ -122,8 +145,30 @@ public static class SparklineMapper
                 ? clampedPadding + usableHeight / 2.0
                 : clampedPadding + (1.0 - (raw.Value - min) / (max - min)) * usableHeight;
 
+            SparklinePoint point = new(x, y);
             currentSegment ??= [];
-            currentSegment.Add(new SparklinePoint(x, y));
+            currentSegment.Add(point);
+
+            if (highPingMs.HasValue && raw.Value > highPingMs.Value)
+            {
+                if (currentHigh is null)
+                {
+                    currentHigh = [];
+                    if (previousPoint is SparklinePoint before)
+                    {
+                        currentHigh.Add(before);
+                    }
+                }
+
+                currentHigh.Add(point);
+            }
+            else if (currentHigh is not null)
+            {
+                highSegments.Add(currentHigh);
+                currentHigh = null;
+            }
+
+            previousPoint = point;
         }
 
         if (currentSegment is not null)
@@ -131,10 +176,16 @@ public static class SparklineMapper
             segments.Add(currentSegment);
         }
 
+        if (currentHigh is not null)
+        {
+            highSegments.Add(currentHigh);
+        }
+
         return new SparklineResult(segments, min, max, isFlatLine)
         {
             LossMarkers = lossMarkers.ToArray(),
-            SlotWidth = slotWidth
+            SlotWidth = slotWidth,
+            HighPingSegments = highSegments.ToArray()
         };
     }
 

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Net.Http;
 using System.Text.Json;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Dispatching;
@@ -76,6 +77,7 @@ public sealed partial class WidgetWindow : Window
     private double _pingMonJitterMs = -1;
     private double? _latestLatencyMs;
     private bool _isPrimaryTargetTimedOut;
+    private int _highPingMs = HighPingThreshold.DefaultMs;
 
     private bool _sparklineDirty;
     private long _lastSparklineRenderTicks;
@@ -150,6 +152,42 @@ public sealed partial class WidgetWindow : Window
 #else
         _pingMonSse.Start();
 #endif
+        _ = LoadHighPingThresholdAsync();
+    }
+
+    /// <summary>Reads pingmon.high_ping_ms once; the default stays in place if the backend is unreachable.</summary>
+    private async Task LoadHighPingThresholdAsync()
+    {
+        try
+        {
+            PingMonConfig config = await _services.ApiClient.GetPingMonConfigAsync(_lifetimeCts.Token);
+            if (_isClosed)
+            {
+                return;
+            }
+
+            int normalized = HighPingThreshold.Normalize(config.HighPingMs);
+            if (normalized == _highPingMs)
+            {
+                return;
+            }
+
+            _highPingMs = normalized;
+            UpdateLatencyDisplay();
+            RequestSparklineRepaint(forceImmediate: true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ApiException)
+        {
+        }
+        catch (BackendNotRunningException)
+        {
+        }
+        catch (HttpRequestException)
+        {
+        }
     }
 
 #if DEBUG
@@ -1291,6 +1329,7 @@ public sealed partial class WidgetWindow : Window
         LinkLabelText.Opacity = contentOpacity;
         LatencyValueText.Opacity = contentOpacity;
         SparklinePath.Opacity = visual.IsOffline ? 0.35 : 1.0;
+        SparklineHighPath.Opacity = visual.IsOffline ? 0.35 : 1.0;
 
         UpdatePrimaryHostLabel();
         UpdateLatencyDisplay();
@@ -1367,6 +1406,11 @@ public sealed partial class WidgetWindow : Window
         double? latency = isOffline
             ? null
             : _latestLatencyMs ?? (!_isPingMonRunning && _services.SummaryStore.Summary is { LatencyMs: > 0 } s ? s.LatencyMs : null);
+
+        if (HighPingThreshold.IsHigh(latency, _highPingMs))
+        {
+            LatencyValueText.Foreground = StatusVisualHelper.GetHighPingBrush();
+        }
 
         string formatted = WidgetPresentation.FormatLatencyNumber(latency, CultureInfo.CurrentCulture);
         LatencyValueText.Text = formatted;
@@ -1483,18 +1527,24 @@ public sealed partial class WidgetWindow : Window
             int existingIdx = FindAlertRowIndex(alert.TargetId);
             if (existingIdx == desiredIdx)
             {
-                _alertRows[existingIdx].Update(alert.DisplayName, suffix, accessibleName, alertBrush);
+                _alertRows[existingIdx].Update(alert.DisplayName, suffix, accessibleName, alert.FullLabel, alertBrush);
             }
             else if (existingIdx >= 0)
             {
                 _alertRows.Move(existingIdx, desiredIdx);
-                _alertRows[desiredIdx].Update(alert.DisplayName, suffix, accessibleName, alertBrush);
+                _alertRows[desiredIdx].Update(alert.DisplayName, suffix, accessibleName, alert.FullLabel, alertBrush);
             }
             else
             {
                 _alertRows.Insert(
                     desiredIdx,
-                    new WidgetAlertRowViewModel(alert.TargetId, alert.DisplayName, suffix, accessibleName, alertBrush));
+                    new WidgetAlertRowViewModel(
+                        alert.TargetId,
+                        alert.DisplayName,
+                        suffix,
+                        accessibleName,
+                        alert.FullLabel,
+                        alertBrush));
             }
         }
 
@@ -1621,18 +1671,24 @@ public sealed partial class WidgetWindow : Window
             width,
             height,
             verticalPadding: LossMarkerHeight + 2.0,
-            slotCount: LatencyRingBuffer.DefaultCapacity);
+            slotCount: LatencyRingBuffer.DefaultCapacity,
+            highPingMs: _highPingMs);
 
         RenderLossMarkers(mapped);
 
-        if (!mapped.HasPoints)
+        SparklinePath.Data = BuildSparklineGeometry(mapped.Segments);
+        SparklineHighPath.Data = BuildSparklineGeometry(mapped.HighPingSegments);
+    }
+
+    private static PathGeometry? BuildSparklineGeometry(IReadOnlyList<IReadOnlyList<SparklinePoint>> segments)
+    {
+        if (segments.Count == 0)
         {
-            SparklinePath.Data = null;
-            return;
+            return null;
         }
 
         PathGeometry geometry = new();
-        foreach (IReadOnlyList<SparklinePoint> segment in mapped.Segments)
+        foreach (IReadOnlyList<SparklinePoint> segment in segments)
         {
             if (segment.Count == 0)
             {
@@ -1668,7 +1724,7 @@ public sealed partial class WidgetWindow : Window
             geometry.Figures.Add(figure);
         }
 
-        SparklinePath.Data = geometry;
+        return geometry;
     }
 
     private const double LossMarkerHeight = 3.0;

@@ -5,6 +5,7 @@ namespace TsundereRoute.UI.Core.Widget;
 public sealed record WidgetDownAlert(
     string TargetId,
     string DisplayName,
+    string FullLabel,
     long DownSinceMs,
     int DownDurationSeconds,
     int TargetOrder);
@@ -189,7 +190,8 @@ public sealed class WidgetDownDetector
 
             downAlerts.Add(new WidgetDownAlert(
                 TargetId: target.Id,
-                DisplayName: WidgetTargetSelection.FormatTargetLabel(target),
+                DisplayName: WidgetTargetSelection.FormatTargetHostName(target),
+                FullLabel: WidgetTargetSelection.FormatTargetLabel(target),
                 DownSinceMs: downSinceMs,
                 DownDurationSeconds: durationSec,
                 TargetOrder: i));

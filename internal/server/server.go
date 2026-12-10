@@ -233,6 +233,7 @@ type adapterResponse struct {
 	Gateway     string   `json:"gateway"`
 	IsPrimary   bool     `json:"is_primary"`
 	IsSecondary bool     `json:"is_secondary"`
+	Virtual     bool     `json:"virtual"`
 }
 
 func adapterTypeString(ifType uint32) string {
@@ -457,6 +458,7 @@ func (s *Server) handleAdapters(w http.ResponseWriter, r *http.Request) {
 			Gateway:     gw,
 			IsPrimary:   strings.EqualFold(a.Name, cfg.PrimaryAdapter),
 			IsSecondary: strings.EqualFold(a.Name, cfg.SecondaryAdapter),
+			Virtual:     a.IsVirtualOrTunnel,
 		})
 	}
 
@@ -618,8 +620,12 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// A client that omits tsundere_quotes keeps the current value.
-		newCfg := config.Config{TsundereQuotes: s.cfg.Clone().TsundereQuotes}
+		// A client that omits tsundere_quotes or pingmon.high_ping_ms keeps the current value.
+		cur := s.cfg.Clone()
+		newCfg := config.Config{
+			TsundereQuotes: cur.TsundereQuotes,
+			PingMon:        config.PingMonConfig{HighPingMs: cur.PingMon.HighPingMs},
+		}
 		if err := json.Unmarshal(body, &newCfg); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid JSON: %v", err)})
 			return
@@ -920,13 +926,15 @@ func (s *Server) handlePingMonConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// A client that omits high_ping_ms keeps the current value.
+		current := s.pingmon.Config()
 		// Try unmarshaling as config.PingMonConfig directly
-		var newCfg config.PingMonConfig
+		newCfg := config.PingMonConfig{HighPingMs: current.HighPingMs}
 		if err := json.Unmarshal(body, &newCfg); err != nil {
 			// If wrapped in {"pingmon": ...}
-			var wrapper struct {
+			wrapper := struct {
 				PingMon config.PingMonConfig `json:"pingmon"`
-			}
+			}{PingMon: config.PingMonConfig{HighPingMs: current.HighPingMs}}
 			if err2 := json.Unmarshal(body, &wrapper); err2 != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid JSON: %v", err)})
 				return

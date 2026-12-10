@@ -36,6 +36,7 @@ public sealed class SettingsViewModel : ObservableObject
     private string _primaryAdapter = "Ethernet";
     private string _secondaryAdapter = "Wi-Fi";
     private bool _primaryAdapterMissing;
+    private bool _showAllAdapters;
     private bool _secondaryAdapterMissing;
     private bool _autoConnectFallbackWifi = true;
     private bool _autoWifiRoaming = true;
@@ -217,6 +218,19 @@ public sealed class SettingsViewModel : ObservableObject
 
                 OnPropertyChanged(nameof(AdaptersErrorKey));
                 NotifyValidationAndDirty();
+            }
+        }
+    }
+
+    /// <summary>Lists virtual and tunnel adapters in the adapter dropdowns. Not saved to the config.</summary>
+    public bool ShowAllAdapters
+    {
+        get => _showAllAdapters;
+        set
+        {
+            if (SetProperty(ref _showAllAdapters, value))
+            {
+                RebuildAdapterOptions();
             }
         }
     }
@@ -1032,7 +1046,13 @@ public sealed class SettingsViewModel : ObservableObject
             }
         }
 
-        foreach (AdapterInfo adapter in _adapters)
+        IReadOnlyList<AdapterInfo> visibleAdapters = AdapterVisibility.Filter(
+            _adapters,
+            ShowAllAdapters,
+            _primaryAdapter,
+            _secondaryAdapter);
+
+        foreach (AdapterInfo adapter in visibleAdapters)
         {
             PrimaryAdapterOptions.Add(AdapterOption.FromAdapterInfo(
                 adapter,

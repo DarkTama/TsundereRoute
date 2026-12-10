@@ -155,6 +155,7 @@ public static class StringCatalog
         ["Settings.SecondaryAdapterLabel"] = "Secondary adapter",
         ["Settings.SecondaryAdapterDescription"] = "Fallback connection used when the primary link fails.",
         ["Settings.AdapterNotFoundSuffix"] = " (not found)",
+        ["Settings.ShowAllAdapters"] = "Show all adapters",
         ["Settings.AdapterMissingWarning"] = "Configured adapter \"{0}\" was not found on this PC.",
 
         ["Settings.WifiPriorityLabel"] = "Wi-Fi priority list",
@@ -485,6 +486,7 @@ public static class StringCatalog
         ["Settings.SecondaryAdapterLabel"] = "Adapter cadangan",
         ["Settings.SecondaryAdapterDescription"] = "Koneksi cadangan yang dipakai saat jalur utama bermasalah.",
         ["Settings.AdapterNotFoundSuffix"] = " (tidak ditemukan)",
+        ["Settings.ShowAllAdapters"] = "Tampilkan semua adapter",
         ["Settings.AdapterMissingWarning"] = "Adapter \"{0}\" yang tersimpan tidak ditemukan di PC ini.",
 
         ["Settings.WifiPriorityLabel"] = "Daftar prioritas Wi-Fi",

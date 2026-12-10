@@ -43,6 +43,7 @@ This is the contract between the Go backend (`TsundereRoute.exe`, the `TsundereR
 ## Config
 
 - `tsundere_quotes` (bool, default `true`, also when missing from the file): tsundere lines in notifications and on the Dashboard. A `POST /api/config` without it keeps the current value.
+- `pingmon.high_ping_ms` (int, default `100`, valid `20`..`2000`, also when missing from the file): latency in ms above which a sample counts as high ping. The widget shows the big latency number in caution orange and draws the part of the sparkline above it in orange; Ping Tracer uses it the same way. `POST /api/config` and `POST /api/pingmon/config` without it keep the current value.
 
 ## Existing endpoints (keep behaviour; add auth)
 
@@ -107,11 +108,13 @@ Lists the network adapters that are up or present, so the UI can show a dropdown
 ```json
 [
   {"name": "Ethernet", "description": "Realtek PCIe GbE", "type": "ethernet", "status": "up",
-   "ipv4": ["192.168.1.10"], "gateway": "192.168.1.1", "is_primary": true, "is_secondary": false}
+   "ipv4": ["192.168.1.10"], "gateway": "192.168.1.1", "is_primary": true, "is_secondary": false,
+   "virtual": false}
 ]
 ```
 - `type`: `ethernet` | `wifi` | `other`
 - `status`: `up` | `down`
+- `virtual`: `true` for virtual or tunnel adapters (Wi-Fi Direct, Bluetooth PAN, TAP/TUN, Hyper-V vEthernet, VPN and similar). The Settings adapter dropdowns hide them unless "Show all adapters" is on. Loopback is not listed at all.
 - `gateway`: the real default gateway taken from the routing table (IP Helper `GetIpForwardTable2` / existing routing package). It is not guessed from private IP ranges. If there is none it is `""`.
 
 ### `POST /api/mode`
