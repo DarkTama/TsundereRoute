@@ -4,13 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
-	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/routing"
+	"github.com/DarkTama/TsundereRoute/internal/sysexec"
 )
 
 // NetworkInfo represents an available Wi-Fi network
@@ -88,7 +88,7 @@ func (w *WifiManager) ListProfiles() ([]string, error) {
 		return w.cachedProfiles, nil
 	}
 
-	cmd := exec.Command("netsh", "wlan", "show", "profiles")
+	cmd := sysexec.Command("netsh", "wlan", "show", "profiles")
 	out, err := cmd.Output()
 	if err != nil {
 		if len(w.cachedProfiles) > 0 {
@@ -172,7 +172,7 @@ func (w *WifiManager) GetCurrentSSID(iface string) (ssid string, status string, 
 		args = append(args, fmt.Sprintf("interface=%s", iface))
 	}
 
-	cmd := exec.Command("netsh", args...)
+	cmd := sysexec.Command("netsh", args...)
 	out, err := cmd.CombinedOutput()
 	outStr := string(out)
 
@@ -216,7 +216,7 @@ func (w *WifiManager) GetCurrentSSID(iface string) (ssid string, status string, 
 
 	// 3. Fallback: Query Windows Network Connection Profile (does NOT require Location permission)
 	if detail != nil && detail.IfIndex > 0 {
-		psCmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+		psCmd := sysexec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
 			fmt.Sprintf("(Get-NetConnectionProfile -InterfaceIndex %d).Name", detail.IfIndex),
 		)
 		psOut, psErr := psCmd.Output()
@@ -268,7 +268,7 @@ func (w *WifiManager) Connect(profileName string, ssid string, iface string) err
 		args = append(args, fmt.Sprintf("interface=%s", iface))
 	}
 
-	cmd := exec.Command("netsh", args...)
+	cmd := sysexec.Command("netsh", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("failed to connect Wi-Fi (%s): %w", strings.TrimSpace(string(out)), err)
@@ -293,7 +293,7 @@ func (w *WifiManager) Disconnect(iface string) error {
 		args = append(args, fmt.Sprintf("interface=%s", iface))
 	}
 
-	cmd := exec.Command("netsh", args...)
+	cmd := sysexec.Command("netsh", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("failed to disconnect Wi-Fi (%s): %w", strings.TrimSpace(string(out)), err)

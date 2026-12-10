@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/DarkTama/TsundereRoute/internal/sysexec"
 	"golang.org/x/sys/windows"
 )
 
@@ -37,8 +37,7 @@ var (
 const (
 	swHide             = 0
 	attachParentProc   = ^uint32(0) // ATTACH_PARENT_PROCESS (DWORD)-1
-	createNoWindow     = 0x08000000
-	langIndonesianMask = 0x21 // primary language id for Indonesian
+	langIndonesianMask = 0x21       // primary language id for Indonesian
 	mbOK               = 0x00000000
 	mbIconWarning      = 0x00000030
 )
@@ -106,7 +105,7 @@ func (s *SingleInstance) Release() {
 // OpenURL opens a URL in the user's default browser. It goes through
 // explorer.exe so the browser starts un-elevated even when we run as admin.
 func OpenURL(url string) error {
-	cmd := exec.Command("explorer.exe", url)
+	cmd := sysexec.Command("explorer.exe", url)
 	return cmd.Start() // explorer exits with 1 even on success; don't Wait
 }
 
@@ -317,8 +316,7 @@ const taskName = AppName
 
 // AutostartEnabled reports whether the logon task exists.
 func AutostartEnabled() bool {
-	cmd := exec.Command("schtasks.exe", "/Query", "/TN", taskName)
-	hide(cmd)
+	cmd := sysexec.Command("schtasks.exe", "/Query", "/TN", taskName)
 	return cmd.Run() == nil
 }
 
@@ -328,8 +326,7 @@ func SetAutostart(enabled bool) error {
 		if !AutostartEnabled() {
 			return nil
 		}
-		cmd := exec.Command("schtasks.exe", "/Delete", "/TN", taskName, "/F")
-		hide(cmd)
+		cmd := sysexec.Command("schtasks.exe", "/Delete", "/TN", taskName, "/F")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("schtasks delete: %v: %s", err, strings.TrimSpace(string(out)))
 		}
@@ -351,8 +348,7 @@ func SetAutostart(enabled bool) error {
 	}
 	defer os.Remove(xmlPath)
 
-	cmd := exec.Command("schtasks.exe", "/Create", "/TN", taskName, "/XML", xmlPath, "/F")
-	hide(cmd)
+	cmd := sysexec.Command("schtasks.exe", "/Create", "/TN", taskName, "/XML", xmlPath, "/F")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("schtasks create: %v: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -469,8 +465,4 @@ func WaitProcessExit(pid int, timeout time.Duration) error {
 		return fmt.Errorf("process %d did not exit within %s", pid, timeout)
 	}
 	return nil
-}
-
-func hide(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 }
