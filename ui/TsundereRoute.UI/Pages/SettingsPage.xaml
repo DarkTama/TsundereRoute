@@ -3,7 +3,8 @@
     x:Class="TsundereRoute.UI.Pages.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:TsundereRoute.UI.Pages.Settings">
+    xmlns:local="using:TsundereRoute.UI.Pages.Settings"
+    SizeChanged="Page_SizeChanged">
 
     <Grid>
         <Grid.RowDefinitions>
@@ -11,8 +12,18 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
-            <StackPanel Padding="24,16,24,24" Spacing="20" MaxWidth="920" HorizontalAlignment="Stretch">
+        <ScrollViewer
+            Grid.Row="0"
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled"
+            HorizontalScrollMode="Disabled">
+            <Grid Padding="24,16,24,24">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MaxWidth="1000" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Spacing="20" HorizontalAlignment="Stretch">
                 <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
 
                 <InfoBar
@@ -635,6 +646,7 @@
                                     <TextBlock
                                         x:Name="RestoreConfirmText"
                                         Style="{StaticResource CaptionTextBlockStyle}"
+                                        TextWrapping="Wrap"
                                         VerticalAlignment="Center" />
                                     <Button
                                         x:Name="ConfirmRestoreButton"
@@ -649,6 +661,7 @@
                     </StackPanel>
                 </StackPanel>
             </StackPanel>
+            </Grid>
         </ScrollViewer>
 
         <!-- Sticky bottom bar (only when dirty) -->
@@ -660,27 +673,46 @@
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="0,1,0,0"
             Padding="24,12">
-            <Grid MaxWidth="920" HorizontalAlignment="Stretch">
+            <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" MaxWidth="1000" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <TextBlock
-                    x:Name="UnsavedChangesText"
-                    Grid.Column="0"
-                    Style="{StaticResource BodyStrongTextBlockStyle}"
-                    VerticalAlignment="Center" />
+                <Grid Grid.Column="0" ColumnSpacing="12" RowSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition x:Name="UnsavedActionsColumn" Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                    <Button
-                        x:Name="DiscardButton"
-                        Click="DiscardButton_Click" />
-                    <Button
-                        x:Name="SaveButton"
-                        Style="{StaticResource AccentButtonStyle}"
-                        Click="SaveButton_Click" />
-                </StackPanel>
+                    <TextBlock
+                        x:Name="UnsavedChangesText"
+                        Grid.Row="0"
+                        Grid.Column="0"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        TextWrapping="Wrap"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel
+                        x:Name="UnsavedActionsPanel"
+                        Grid.Row="0"
+                        Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="8"
+                        HorizontalAlignment="Right">
+                        <Button
+                            x:Name="DiscardButton"
+                            Click="DiscardButton_Click" />
+                        <Button
+                            x:Name="SaveButton"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="SaveButton_Click" />
+                    </StackPanel>
+                </Grid>
             </Grid>
         </Border>
     </Grid>
