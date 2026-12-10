@@ -54,6 +54,18 @@ Nothing is installed on its own. **Update now** downloads the installer and its 
 
 **Export diagnostics** on the About page saves a zip with the app, backend and Windows versions, the current status, your settings and the last 7 days of logs. Wi-Fi network names, IP and MAC addresses, user and computer names and the API token are replaced with placeholders. Loopback and the public DNS servers 1.1.1.1, 8.8.8.8 and 9.9.9.9 are kept. Host names you typed as ping targets are not masked, so look through the file before you share it.
 
+## Privacy
+
+TsundereRoute has no telemetry, analytics or accounts. It contacts only the ping targets you set and, once a day, GitHub for update checks (which you can turn off). The full policy is in [PRIVACY.md](PRIVACY.md) (Bahasa Indonesia: [PRIVACY.id.md](PRIVACY.id.md)).
+
+## Where files are stored
+
+- `%LOCALAPPDATA%\TsundereRoute`: each user's settings and UI state.
+- `%ProgramData%\TsundereRoute\logs`: service logs and daily ping CSV logs. **Open log folder** on the About page opens it. The runtime file the service writes is in `%ProgramData%\TsundereRoute`.
+- `%TEMP%\TsundereRoute-update`: update downloads, only while an update is installed.
+
+Uninstalling keeps these folders. Delete them to remove all data.
+
 ## Configuration
 
 Each Windows user has their own settings in `%LOCALAPPDATA%\TsundereRoute\tsundereroute.json`, and the service follows the user at the console. The service always listens on `127.0.0.1:9099` and writes ping logs to `%ProgramData%\TsundereRoute\logs`, whatever `listen_addr` and `pingmon.log_dir` say.

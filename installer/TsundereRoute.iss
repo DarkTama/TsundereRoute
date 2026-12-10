@@ -29,6 +29,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 SetupIconFile=TsundereRoute.ico
+WizardImageFile=wizard-large-164.bmp,wizard-large-205.bmp,wizard-large-246.bmp,wizard-large-287.bmp,wizard-large-328.bmp,wizard-large-369.bmp,wizard-large-410.bmp,wizard-large-492.bmp
 WizardSmallImageFile=wizard-small-55.bmp,wizard-small-110.bmp
 UninstallDisplayIcon={app}\TsundereRoute.ico
 UninstallDisplayName={#AppName}
@@ -50,12 +51,12 @@ UsePreviousAppDir=no
 UsedUserAreasWarning=no
 
 [Languages]
-Name: "en"; MessagesFile: "compiler:Default.isl"
-Name: "id"; MessagesFile: "Indonesian.isl"
+Name: "en"; MessagesFile: "compiler:Default.isl"; InfoBeforeFile: "privacy-en.txt"
+Name: "id"; MessagesFile: "Indonesian.isl"; InfoBeforeFile: "privacy-id.txt"
 
 [Messages]
-en.FinishedLabel=Setup has finished installing [name] on your computer. The application may be launched by selecting the installed shortcuts.%n%nEach Windows user's settings are stored in %LOCALAPPDATA%\TsundereRoute and the service logs in %ProgramData%\TsundereRoute\logs. Both are preserved if you uninstall later.
-id.FinishedLabel=Pemasangan [name] di komputer Anda telah selesai. Aplikasi dapat dijalankan melalui pintasan yang terpasang.%n%nPengaturan tiap pengguna Windows disimpan di %LOCALAPPDATA%\TsundereRoute dan log layanan di %ProgramData%\TsundereRoute\logs. Keduanya tetap dipertahankan saat pencopotan.
+en.FinishedLabel=Setup has finished installing [name] on your computer. The application may be launched by selecting the installed shortcuts.
+id.FinishedLabel=Pemasangan [name] di komputer Anda telah selesai. Aplikasi dapat dijalankan melalui pintasan yang terpasang.
 en.UninstalledAll=%1 was successfully removed from your computer.%n%nSettings in %LOCALAPPDATA%\TsundereRoute and logs in %ProgramData%\TsundereRoute were left in place.
 id.UninstalledAll=%1 berhasil dihapus dari komputer Anda.%n%nPengaturan di %LOCALAPPDATA%\TsundereRoute dan log di %ProgramData%\TsundereRoute tetap disimpan.
 

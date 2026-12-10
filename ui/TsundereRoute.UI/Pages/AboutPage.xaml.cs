@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -65,12 +66,14 @@ public sealed partial class AboutPage : Page
         ProjectDescriptionText.Text = loc["About.ProjectDescription"];
         SourceCodeLinkText.Text = loc["About.Link.SourceCode"];
         ReportIssueLinkText.Text = loc["About.Link.ReportIssue"];
+        PrivacyPolicyLinkText.Text = loc["About.Link.Privacy"];
         DeveloperHeadingText.Text = loc["About.DeveloperHeading"];
         DeveloperDescriptionText.Text = loc["About.DeveloperDescription"];
         WebsiteLinkText.Text = loc["About.Link.Website"];
         GitHubProfileLinkText.Text = loc["About.Link.GitHubProfile"];
         AutomationProperties.SetName(SourceCodeLink, SourceCodeLinkText.Text);
         AutomationProperties.SetName(ReportIssueLink, ReportIssueLinkText.Text);
+        AutomationProperties.SetName(PrivacyPolicyLink, PrivacyPolicyLinkText.Text);
         AutomationProperties.SetName(WebsiteLink, WebsiteLinkText.Text);
         AutomationProperties.SetName(GitHubProfileLink, GitHubProfileLinkText.Text);
 
@@ -83,6 +86,7 @@ public sealed partial class AboutPage : Page
         DiagnosticsHeadingText.Text = loc["Diagnostics.Heading"];
         DiagnosticsDescriptionText.Text = loc["Diagnostics.Description"];
         ExportDiagnosticsButton.Content = loc["Diagnostics.Export"];
+        OpenLogFolderButton.Content = loc["Diagnostics.OpenLogs"];
         ShowUpdateState();
     }
 
@@ -161,8 +165,40 @@ public sealed partial class AboutPage : Page
         }
     }
 
-    private void ShowDiagnosticsStatus(string text)
+    private void OpenLogFolderButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_services is null)
+        {
+            return;
+        }
+
+        string folder = DiagnosticsSources.DefaultServiceLogDirectory;
+        try
+        {
+            if (!Directory.Exists(folder))
+            {
+                ShowLogFolderMessage(_services.Localizer.Format("Diagnostics.LogFolderMissing", folder));
+                return;
+            }
+
+            // Opening a folder path hands it to Explorer.
+            Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
+            LogFolderInfoBar.IsOpen = false;
+        }
+        catch (Exception ex)
+        {
+            ShowLogFolderMessage(_services.Localizer.Format("Diagnostics.LogFolderFailed", ex.Message));
+        }
+    }
+
+    private void ShowLogFolderMessage(string text)
+    {
+        LogFolderInfoBar.Message = text;
+        LogFolderInfoBar.IsOpen = true;
+    }
+
+    private void ShowDiagnosticsStatus(string text)
+        {
         DiagnosticsStatusText.Text = text;
         DiagnosticsStatusText.Visibility = Visibility.Visible;
     }

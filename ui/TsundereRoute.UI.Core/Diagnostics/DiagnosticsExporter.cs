@@ -23,14 +23,17 @@ public sealed record DiagnosticsSources
     public required string MachineName { get; init; }
     public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
 
+    /// <summary>%ProgramData%\TsundereRoute\logs, where the service writes its logs.</summary>
+    public static string DefaultServiceLogDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "TsundereRoute",
+        "logs");
+
     public static DiagnosticsSources ForCurrentUser(string appVersion) => new()
     {
         AppVersion = appVersion,
         UserDataDirectory = RuntimeInfoProvider.GetDefaultDataDirectory(),
-        ServiceLogDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "TsundereRoute",
-            "logs"),
+        ServiceLogDirectory = DefaultServiceLogDirectory,
         UserName = Environment.UserName,
         MachineName = Environment.MachineName
     };
