@@ -641,16 +641,19 @@
 
                     <local:SettingsRowCard x:Name="HighPingCard" Glyph="&#xE9D9;">
                         <StackPanel Spacing="4" HorizontalAlignment="Right">
-                            <NumberBox
-                                x:Name="HighPingBox"
-                                Width="160"
-                                Minimum="20"
-                                Maximum="2000"
-                                SpinButtonPlacementMode="Inline"
-                                ValidationMode="Disabled"
-                                SmallChange="10"
-                                LargeChange="50"
-                                ValueChanged="NumberBox_ValueChanged" />
+                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                <NumberBox
+                                    x:Name="HighPingBox"
+                                    Width="160"
+                                    Minimum="20"
+                                    Maximum="2000"
+                                    SpinButtonPlacementMode="Inline"
+                                    ValidationMode="Disabled"
+                                    SmallChange="10"
+                                    LargeChange="50"
+                                    ValueChanged="NumberBox_ValueChanged" />
+                                <TextBlock Text="ms" VerticalAlignment="Center" />
+                            </StackPanel>
                             <TextBlock
                                 x:Name="HighPingErrorText"
                                 Visibility="Collapsed"
