@@ -242,6 +242,11 @@ public static class StringCatalog
         ["About.VersionLabel"] = "Version",
         ["About.RuntimeLabel"] = "Runtime",
         ["About.RuntimeValue"] = "WinUI 3 (.NET 10)",
+        ["About.LinksHeading"] = "Links",
+        ["About.Link.GitHubProject"] = "GitHub project",
+        ["About.Link.Portfolio"] = "Portfolio",
+        ["About.Link.GitHubProfile"] = "GitHub profile",
+        ["About.Link.ReportIssue"] = "Report an issue",
 
         ["Widget.Title"] = "TsundereRoute Widget",
         ["Widget.LinkKind.Cable"] = "Cable",
@@ -513,6 +518,11 @@ public static class StringCatalog
         ["About.VersionLabel"] = "Versi",
         ["About.RuntimeLabel"] = "Runtime",
         ["About.RuntimeValue"] = "WinUI 3 (.NET 10)",
+        ["About.LinksHeading"] = "Tautan",
+        ["About.Link.GitHubProject"] = "Proyek GitHub",
+        ["About.Link.Portfolio"] = "Portofolio",
+        ["About.Link.GitHubProfile"] = "Profil GitHub",
+        ["About.Link.ReportIssue"] = "Laporkan masalah",
 
         ["Widget.Title"] = "Widget TsundereRoute",
         ["Widget.LinkKind.Cable"] = "Kabel",

@@ -84,6 +84,34 @@
                         </Grid>
                     </StackPanel>
                 </Border>
+
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="20">
+                    <StackPanel Spacing="8">
+                        <TextBlock
+                            x:Name="LinksHeadingText"
+                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <!-- Vertical list so the links stay readable at any width, including compact pane mode. -->
+                        <StackPanel Spacing="4" HorizontalAlignment="Left">
+                            <HyperlinkButton
+                                x:Name="GitHubProjectLink"
+                                NavigateUri="https://github.com/DarkTama/TsundereRoute" />
+                            <HyperlinkButton
+                                x:Name="PortfolioLink"
+                                NavigateUri="https://darktama.dev" />
+                            <HyperlinkButton
+                                x:Name="GitHubProfileLink"
+                                NavigateUri="https://github.com/DarkTama" />
+                            <HyperlinkButton
+                                x:Name="ReportIssueLink"
+                                NavigateUri="https://github.com/DarkTama/TsundereRoute/issues/new/choose" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </Grid>
     </ScrollViewer>

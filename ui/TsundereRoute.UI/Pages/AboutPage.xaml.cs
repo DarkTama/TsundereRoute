@@ -55,6 +55,12 @@ public sealed partial class AboutPage : Page
         RuntimeLabelText.Text = loc["About.RuntimeLabel"];
         RuntimeValueText.Text = loc["About.RuntimeValue"];
 
+        LinksHeadingText.Text = loc["About.LinksHeading"];
+        GitHubProjectLink.Content = loc["About.Link.GitHubProject"];
+        PortfolioLink.Content = loc["About.Link.Portfolio"];
+        GitHubProfileLink.Content = loc["About.Link.GitHubProfile"];
+        ReportIssueLink.Content = loc["About.Link.ReportIssue"];
+
         string? version = _services.RuntimeInfoProvider.Current?.Version;
         if (string.IsNullOrWhiteSpace(version))
         {
