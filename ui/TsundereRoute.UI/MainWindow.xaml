@@ -60,8 +60,23 @@
             <Grid x:Name="NavContentGrid">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
+
+                <!-- Shown on Dashboard and About when a newer release exists. -->
+                <InfoBar
+                    x:Name="UpdateInfoBar"
+                    Grid.Row="1"
+                    Margin="24,12,24,0"
+                    Severity="Informational"
+                    IsOpen="False"
+                    IsClosable="True"
+                    CloseButtonClick="UpdateInfoBar_CloseButtonClick">
+                    <InfoBar.ActionButton>
+                        <Button x:Name="UpdateNowButton" Click="UpdateNowButton_Click" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
 
                 <InfoBar
                     x:Name="ConnectionInfoBar"
@@ -76,7 +91,7 @@
 
                 <Frame
                     x:Name="ContentFrame"
-                    Grid.Row="1"
+                    Grid.Row="2"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch"
                     HorizontalContentAlignment="Stretch"

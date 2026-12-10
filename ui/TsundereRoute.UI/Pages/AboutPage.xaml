@@ -92,6 +92,55 @@
                     CornerRadius="8"
                     Padding="20">
                     <StackPanel Spacing="8">
+                        <TextBlock x:Name="UpdateHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock
+                            x:Name="UpdateStatusText"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap" />
+                        <ProgressBar x:Name="UpdateProgressBar" Maximum="1" Visibility="Collapsed" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="CheckUpdateButton" Click="CheckUpdateButton_Click" />
+                            <Button
+                                x:Name="AboutUpdateNowButton"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Visibility="Collapsed"
+                                Click="AboutUpdateNowButton_Click" />
+                        </StackPanel>
+                        <HyperlinkButton x:Name="ReleaseNotesLink" Visibility="Collapsed" />
+                    </StackPanel>
+                </Border>
+
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="20">
+                    <StackPanel Spacing="8">
+                        <TextBlock x:Name="DiagnosticsHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock
+                            x:Name="DiagnosticsDescriptionText"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap" />
+                        <Button x:Name="ExportDiagnosticsButton" Click="ExportDiagnosticsButton_Click" />
+                        <TextBlock
+                            x:Name="DiagnosticsStatusText"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            IsTextSelectionEnabled="True"
+                            TextWrapping="Wrap"
+                            Visibility="Collapsed" />
+                    </StackPanel>
+                </Border>
+
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="20">
+                    <StackPanel Spacing="8">
                         <TextBlock
                             x:Name="LinksHeadingText"
                             Style="{StaticResource BodyStrongTextBlockStyle}" />

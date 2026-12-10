@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.Services;
+using TsundereRoute.UI.Core.Updates;
 using TsundereRoute.UI.Helpers;
 using TsundereRoute.UI.Pages;
 using TsundereRoute.UI.Services;
@@ -30,6 +31,7 @@ public sealed partial class MainWindow : Window
     private readonly AppServices _services;
     private string _currentPageKey = "dashboard";
     private bool _isPromptingNavigation;
+    private bool _updateBannerDismissed;
 
     public MainWindow(AppServices services)
     {
@@ -49,6 +51,7 @@ public sealed partial class MainWindow : Window
         _services.Localizer.LanguageChanged += OnLanguageChanged;
         _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
         Closed += OnWindowClosed;
+        _services.Updates.Changed += OnUpdatesChanged;
 
         NavigateTo("dashboard");
     }
@@ -70,7 +73,32 @@ public sealed partial class MainWindow : Window
         }
 
         SyncNavigationSelection(normalized);
+        UpdateUpdateBanner();
     }
+
+    private void OnUpdatesChanged(object? sender, EventArgs e) => UpdateUpdateBanner();
+
+    private void UpdateUpdateBanner()
+    {
+        UpdateController updates = _services.Updates;
+        bool onPage = _currentPageKey is "dashboard" or "about";
+        if (updates.Available is null || !onPage || _updateBannerDismissed)
+        {
+            UpdateInfoBar.IsOpen = false;
+            return;
+        }
+
+        UpdateInfoBar.Title = _services.Localizer["Update.Banner.Title"];
+        UpdateInfoBar.Message = UpdateText.Status(updates, _services.Localizer);
+        UpdateNowButton.Content = _services.Localizer["Update.UpdateNow"];
+        UpdateNowButton.IsEnabled = updates.Phase is not (UpdatePhase.Checking or UpdatePhase.Downloading or UpdatePhase.Installing);
+        UpdateInfoBar.IsOpen = true;
+    }
+
+    private void UpdateNowButton_Click(object sender, RoutedEventArgs e) =>
+        _ = _services.Updates.DownloadAndInstallAsync();
+
+    private void UpdateInfoBar_CloseButtonClick(InfoBar sender, object args) => _updateBannerDismissed = true;
 
     public void SaveBounds()
     {
@@ -233,6 +261,7 @@ public sealed partial class MainWindow : Window
     {
         ApplyLocalizedText();
         UpdateConnectionBanner();
+        UpdateUpdateBanner();
     }
 
     private void OnSummaryStorePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -291,6 +320,7 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         SaveBounds();
+        _services.Updates.Changed -= OnUpdatesChanged;
         _services.Localizer.LanguageChanged -= OnLanguageChanged;
         _services.SummaryStore.PropertyChanged -= OnSummaryStorePropertyChanged;
         Closed -= OnWindowClosed;

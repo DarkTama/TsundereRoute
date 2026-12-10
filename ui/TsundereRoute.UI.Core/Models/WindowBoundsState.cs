@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using TsundereRoute.UI.Core.Updates;
 using TsundereRoute.UI.Core.Widget;
 
 namespace TsundereRoute.UI.Core.Models;
@@ -23,4 +24,8 @@ public sealed record WindowBoundsState
     [JsonPropertyName("widget")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WidgetWindowState? Widget { get; init; }
+
+    [JsonPropertyName("update")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public UpdateState? Update { get; init; }
 }

@@ -2,6 +2,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Services;
+using TsundereRoute.UI.Core.Updates;
 
 namespace TsundereRoute.UI.Services;
 
@@ -12,6 +13,8 @@ public sealed class AppServices : IDisposable
 {
     private readonly HttpClient _apiHttpClient;
     private readonly HttpClient _sseHttpClient;
+    private readonly HttpClient _updateHttpClient;
+    private readonly CancellationTokenSource _lifetime = new();
     private bool _disposed;
 
     public AppServices(DispatcherQueue uiDispatcherQueue)
@@ -50,6 +53,17 @@ public sealed class AppServices : IDisposable
             });
         WidgetHost.AttachServices(this);
         Notifications = new NotificationService(this);
+
+        // Infinite: an installer download may take long; checks have their own timeout.
+        _updateHttpClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        Updates = new UpdateController(
+            new UpdateService(_updateHttpClient),
+            WindowStateStore,
+            AppVersion.Of(typeof(AppServices).Assembly),
+            InstallerLauncher.Launch,
+            UiDispatcher);
+        Updates.UpdateFound += (_, release) => Notifications.ShowUpdate(release.Version);
+        Updates.InstallerStarted += (_, _) => WindowManager.Quit();
     }
 
     public IUiDispatcher UiDispatcher { get; }
@@ -61,6 +75,7 @@ public sealed class AppServices : IDisposable
     public WidgetHost WidgetHost { get; }
     public WindowManager WindowManager { get; }
     public NotificationService Notifications { get; }
+    public UpdateController Updates { get; }
     public TrayController? Tray { get; private set; }
 
     /// <summary>Adds the tray icon and starts listening for notifications.</summary>
@@ -68,6 +83,7 @@ public sealed class AppServices : IDisposable
     {
         Tray = new TrayController(this);
         Notifications.Start();
+        _ = Updates.RunScheduleAsync(_lifetime.Token);
     }
 
     public SseClient CreateSseClient(string relativePath) =>
@@ -81,6 +97,8 @@ public sealed class AppServices : IDisposable
         }
 
         _disposed = true;
+        _lifetime.Cancel();
+        _updateHttpClient.Dispose();
         Notifications.Dispose();
         Tray?.Dispose();
         SummaryStore.Dispose();

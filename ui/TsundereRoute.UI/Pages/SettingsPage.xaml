@@ -629,6 +629,17 @@
                     </StackPanel>
                 </StackPanel>
 
+                <!-- Updates (UI preference, applies at once) -->
+                <StackPanel Spacing="8">
+                    <TextBlock x:Name="UpdatesSectionHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                    <local:SettingsRowCard x:Name="AutoUpdateCard" Glyph="&#xE895;">
+                        <ToggleSwitch
+                            x:Name="AutoUpdateToggleSwitch"
+                            Toggled="AutoUpdateToggleSwitch_Toggled" />
+                    </local:SettingsRowCard>
+                </StackPanel>
+
                 <!-- 4. About this config -->
                 <StackPanel Spacing="8">
                     <TextBlock x:Name="AboutConfigSectionHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />

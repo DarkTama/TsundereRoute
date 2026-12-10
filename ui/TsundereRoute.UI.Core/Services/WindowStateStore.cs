@@ -1,5 +1,6 @@
 using System.Text.Json;
 using TsundereRoute.UI.Core.Models;
+using TsundereRoute.UI.Core.Updates;
 using TsundereRoute.UI.Core.Widget;
 
 namespace TsundereRoute.UI.Core.Services;
@@ -36,13 +37,14 @@ public sealed class WindowStateStore
         lock (_sync)
         {
             WindowBoundsState toWrite = state;
-            if (toWrite.Widget is null)
+            if (toWrite.Widget is null || toWrite.Update is null)
             {
                 WindowBoundsState? existing = LoadCore();
-                if (existing?.Widget is not null)
+                toWrite = toWrite with
                 {
-                    toWrite = toWrite with { Widget = existing.Widget };
-                }
+                    Widget = toWrite.Widget ?? existing?.Widget,
+                    Update = toWrite.Update ?? existing?.Update
+                };
             }
 
             WriteCore(toWrite);
@@ -65,6 +67,25 @@ public sealed class WindowStateStore
         {
             WindowBoundsState existing = LoadCore() ?? new WindowBoundsState();
             WriteCore(existing with { Widget = widgetState });
+        }
+    }
+
+    public UpdateState LoadUpdateState()
+    {
+        lock (_sync)
+        {
+            return LoadCore()?.Update ?? new UpdateState();
+        }
+    }
+
+    public void UpdateUpdateState(Func<UpdateState, UpdateState> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+
+        lock (_sync)
+        {
+            WindowBoundsState existing = LoadCore() ?? new WindowBoundsState();
+            WriteCore(existing with { Update = change(existing.Update ?? new UpdateState()) });
         }
     }
 

@@ -1,6 +1,9 @@
-using System.Reflection;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.Windows.Storage.Pickers;
+using TsundereRoute.UI.Core.Diagnostics;
+using TsundereRoute.UI.Core.Updates;
 using TsundereRoute.UI.Services;
 
 namespace TsundereRoute.UI.Pages;
@@ -25,6 +28,7 @@ public sealed partial class AboutPage : Page
         }
 
         _services.Localizer.LanguageChanged += OnLanguageChanged;
+        _services.Updates.Changed += OnUpdatesChanged;
         ApplyLocalizedText();
     }
 
@@ -35,6 +39,7 @@ public sealed partial class AboutPage : Page
         if (_services is not null)
         {
             _services.Localizer.LanguageChanged -= OnLanguageChanged;
+            _services.Updates.Changed -= OnUpdatesChanged;
         }
     }
 
@@ -61,12 +66,96 @@ public sealed partial class AboutPage : Page
         GitHubProfileLink.Content = loc["About.Link.GitHubProfile"];
         ReportIssueLink.Content = loc["About.Link.ReportIssue"];
 
-        string? version = _services.RuntimeInfoProvider.Current?.Version;
-        if (string.IsNullOrWhiteSpace(version))
+        VersionValueText.Text = _services.Updates.CurrentVersion;
+
+        UpdateHeadingText.Text = loc["Update.Heading"];
+        CheckUpdateButton.Content = loc["Update.CheckButton"];
+        AboutUpdateNowButton.Content = loc["Update.UpdateNow"];
+        ReleaseNotesLink.Content = loc["Update.ReleaseNotes"];
+        DiagnosticsHeadingText.Text = loc["Diagnostics.Heading"];
+        DiagnosticsDescriptionText.Text = loc["Diagnostics.Description"];
+        ExportDiagnosticsButton.Content = loc["Diagnostics.Export"];
+        ShowUpdateState();
+    }
+
+    private void OnUpdatesChanged(object? sender, EventArgs e) => ShowUpdateState();
+
+    private void ShowUpdateState()
+    {
+        if (_services is null)
         {
-            version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
+            return;
         }
 
-        VersionValueText.Text = version;
+        UpdateController updates = _services.Updates;
+        bool busy = updates.Phase is UpdatePhase.Checking or UpdatePhase.Downloading or UpdatePhase.Installing;
+
+        UpdateStatusText.Text = UpdateText.Status(updates, _services.Localizer);
+        CheckUpdateButton.IsEnabled = !busy;
+        UpdateProgressBar.Visibility = Show(updates.Phase == UpdatePhase.Downloading);
+        UpdateProgressBar.Value = updates.Progress;
+        AboutUpdateNowButton.Visibility = Show(updates.Available is not null);
+        AboutUpdateNowButton.IsEnabled = !busy;
+        ReleaseNotesLink.Visibility = Show(updates.Available is not null);
+        if (updates.Available is { } release && Uri.TryCreate(release.NotesUrl, UriKind.Absolute, out Uri? notes) &&
+            notes.Scheme == Uri.UriSchemeHttps)
+        {
+            ReleaseNotesLink.NavigateUri = notes;
+        }
+
+        static Visibility Show(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void CheckUpdateButton_Click(object sender, RoutedEventArgs e) => _ = _services?.Updates.CheckAsync();
+
+    private void AboutUpdateNowButton_Click(object sender, RoutedEventArgs e) =>
+        _ = _services?.Updates.DownloadAndInstallAsync();
+
+    private async void ExportDiagnosticsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        ExportDiagnosticsButton.IsEnabled = false;
+        try
+        {
+            // The Windows App SDK picker also works when the app runs elevated.
+            FileSavePicker picker = new(XamlRoot.ContentIslandEnvironment.AppWindowId)
+            {
+                SuggestedFileName = $"TsundereRoute-diagnostics-{DateTime.Now:yyyyMMdd-HHmm}",
+                SuggestedStartLocation = PickerLocationId.Desktop
+            };
+            picker.FileTypeChoices.Add("ZIP", new List<string> { ".zip" });
+
+            PickFileResult? target = await picker.PickSaveFileAsync();
+            if (target is null)
+            {
+                return;
+            }
+
+            ShowDiagnosticsStatus(_services.Localizer["Diagnostics.Exporting"]);
+            DiagnosticsExporter exporter = new(
+                _services.ApiClient,
+                _services.RuntimeInfoProvider,
+                DiagnosticsSources.ForCurrentUser(_services.Updates.CurrentVersion));
+            await exporter.ExportAsync(target.Path);
+            ShowDiagnosticsStatus(_services.Localizer.Format("Diagnostics.Saved", target.Path));
+        }
+        catch (Exception ex)
+        {
+            ShowDiagnosticsStatus(_services.Localizer.Format("Diagnostics.Failed", ex.Message));
+        }
+        finally
+        {
+            ExportDiagnosticsButton.IsEnabled = true;
+        }
+    }
+
+    private void ShowDiagnosticsStatus(string text)
+    {
+        DiagnosticsStatusText.Text = text;
+        DiagnosticsStatusText.Visibility = Visibility.Visible;
     }
 }
