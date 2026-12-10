@@ -28,6 +28,7 @@ public sealed partial class MainWindow : Window
 
     private readonly AppServices _services;
     private string _currentPageKey = "dashboard";
+    private bool _isPromptingNavigation;
 
     public MainWindow(AppServices services)
     {
@@ -160,25 +161,58 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    private async void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (args.IsSettingsSelected)
+        if (_isPromptingNavigation)
         {
-            if (_currentPageKey != "settings")
-            {
-                NavigateTo("settings");
-            }
-
             return;
         }
 
-        if (args.SelectedItemContainer is NavigationViewItem item && item.Tag is string tag)
+        string? targetKey = args.IsSettingsSelected
+            ? "settings"
+            : (args.SelectedItemContainer as NavigationViewItem)?.Tag as string;
+
+        if (string.IsNullOrEmpty(targetKey) ||
+            string.Equals(_currentPageKey, targetKey, StringComparison.OrdinalIgnoreCase))
         {
-            if (!string.Equals(_currentPageKey, tag, StringComparison.OrdinalIgnoreCase))
+            return;
+        }
+
+        if (ContentFrame.Content is SettingsPage { HasUnsavedChanges: true })
+        {
+            _isPromptingNavigation = true;
+            SyncNavigationSelection(_currentPageKey);
+            try
             {
-                NavigateTo(tag);
+                bool leave = await ConfirmLeaveUnsavedAsync();
+                if (!leave)
+                {
+                    return;
+                }
+            }
+            finally
+            {
+                _isPromptingNavigation = false;
             }
         }
+
+        NavigateTo(targetKey);
+    }
+
+    private async Task<bool> ConfirmLeaveUnsavedAsync()
+    {
+        var dialog = new ContentDialog
+        {
+            Title = _services.Localizer["Settings.LeaveDialog.Title"],
+            Content = _services.Localizer["Settings.LeaveDialog.Message"],
+            PrimaryButtonText = _services.Localizer["Settings.LeaveDialog.Leave"],
+            CloseButtonText = _services.Localizer["Settings.LeaveDialog.Stay"],
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = Content.XamlRoot
+        };
+
+        ContentDialogResult result = await dialog.ShowAsync();
+        return result == ContentDialogResult.Primary;
     }
 
     private void RetryButton_Click(object sender, RoutedEventArgs e)

@@ -2,43 +2,671 @@
 <Page
     x:Class="TsundereRoute.UI.Pages.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:TsundereRoute.UI.Pages.Settings">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="24,16,24,24" Spacing="16" MaxWidth="920" HorizontalAlignment="Stretch">
-            <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
 
-            <Border
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="20">
-                <StackPanel Spacing="12">
-                    <TextBlock x:Name="LanguageLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <ComboBox
-                        x:Name="LanguageComboBox"
-                        MinWidth="220"
-                        SelectionChanged="LanguageComboBox_SelectionChanged">
-                        <ComboBoxItem x:Name="LangAutoItem" Tag="" />
-                        <ComboBoxItem x:Name="LangEnItem" Tag="en" />
-                        <ComboBoxItem x:Name="LangIdItem" Tag="id" />
-                    </ComboBox>
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Padding="24,16,24,24" Spacing="20" MaxWidth="920" HorizontalAlignment="Stretch">
+                <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
+
+                <InfoBar
+                    x:Name="FeedbackInfoBar"
+                    IsOpen="False"
+                    IsClosable="True" />
+
+                <!-- 1. General -->
+                <StackPanel Spacing="8">
+                    <TextBlock x:Name="GeneralSectionHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                    <StackPanel Spacing="4">
+                        <local:SettingsRowCard x:Name="LanguageCard" Glyph="&#xF2B7;">
+                            <ComboBox
+                                x:Name="LanguageComboBox"
+                                MinWidth="220"
+                                SelectionChanged="LanguageComboBox_SelectionChanged">
+                                <ComboBoxItem x:Name="LangAutoItem" Tag="" />
+                                <ComboBoxItem x:Name="LangEnItem" Tag="en" />
+                                <ComboBoxItem x:Name="LangIdItem" Tag="id" />
+                            </ComboBox>
+                        </local:SettingsRowCard>
+
+                        <local:SettingsRowCard x:Name="ToastCard" Glyph="&#xEA8F;">
+                            <ToggleSwitch
+                                x:Name="ToastToggleSwitch"
+                                Toggled="ToastToggleSwitch_Toggled" />
+                        </local:SettingsRowCard>
+
+                        <local:SettingsRowCard x:Name="RecoveryNotifyCard" Glyph="&#xE7E7;">
+                            <ToggleSwitch
+                                x:Name="RecoveryNotifyToggleSwitch"
+                                Toggled="RecoveryNotifyToggleSwitch_Toggled" />
+                        </local:SettingsRowCard>
+                    </StackPanel>
+
+                    <TextBlock
+                        x:Name="TrayAutostartHintText"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Margin="4,0,0,0"
+                        TextWrapping="Wrap" />
                 </StackPanel>
-            </Border>
 
-            <Border
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="20">
+                <!-- 2. Connections -->
+                <StackPanel Spacing="8">
+                    <TextBlock x:Name="ConnectionsSectionHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                    <StackPanel Spacing="4">
+                        <local:SettingsRowCard x:Name="PrimaryAdapterCard" Glyph="&#xE839;">
+                            <ComboBox
+                                x:Name="PrimaryAdapterComboBox"
+                                MinWidth="280"
+                                MaxWidth="380"
+                                SelectionChanged="PrimaryAdapterComboBox_SelectionChanged" />
+                        </local:SettingsRowCard>
+
+                        <TextBlock
+                            x:Name="PrimaryAdapterWarningText"
+                            Visibility="Collapsed"
+                            Margin="4,2,4,4"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource StatusDegradedBrush}"
+                            TextWrapping="Wrap" />
+
+                        <local:SettingsRowCard x:Name="SecondaryAdapterCard" Glyph="&#xE701;">
+                            <ComboBox
+                                x:Name="SecondaryAdapterComboBox"
+                                MinWidth="280"
+                                MaxWidth="380"
+                                SelectionChanged="SecondaryAdapterComboBox_SelectionChanged" />
+                        </local:SettingsRowCard>
+
+                        <TextBlock
+                            x:Name="SecondaryAdapterWarningText"
+                            Visibility="Collapsed"
+                            Margin="4,2,4,4"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource StatusDegradedBrush}"
+                            TextWrapping="Wrap" />
+
+                        <TextBlock
+                            x:Name="AdaptersErrorText"
+                            Visibility="Collapsed"
+                            Margin="4,2,4,4"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource StatusDownBrush}"
+                            TextWrapping="Wrap" />
+
+                        <!-- Wi-Fi priority list -->
+                        <Border
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="16,14">
+                            <StackPanel Spacing="12">
+                                <StackPanel Spacing="2">
+                                    <TextBlock x:Name="WifiPriorityTitleText" Style="{StaticResource BodyTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="WifiPriorityDescriptionText"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <AutoSuggestBox
+                                        x:Name="WifiSsidInput"
+                                        Grid.Column="0"
+                                        TextChanged="WifiSsidInput_TextChanged"
+                                        GotFocus="WifiSsidInput_GotFocus"
+                                        SuggestionChosen="WifiSsidInput_SuggestionChosen" />
+
+                                    <Button
+                                        x:Name="AddWifiButton"
+                                        Grid.Column="1"
+                                        Click="AddWifiButton_Click" />
+                                </Grid>
+
+                                <TextBlock
+                                    x:Name="WifiErrorText"
+                                    Visibility="Collapsed"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource StatusDownBrush}"
+                                    TextWrapping="Wrap" />
+
+                                <TextBlock
+                                    x:Name="WifiEmptyText"
+                                    Visibility="Collapsed"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextWrapping="Wrap" />
+
+                                <ListView
+                                    x:Name="WifiPriorityListView"
+                                    CanReorderItems="True"
+                                    AllowDrop="True"
+                                    SelectionMode="None"
+                                    ContainerContentChanging="WifiPriorityListView_ContainerContentChanging">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Padding" Value="4,2" />
+                                            <Setter Property="MinHeight" Value="36" />
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <FontIcon
+                                                    Grid.Column="0"
+                                                    Glyph="&#xE700;"
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    VerticalAlignment="Center" />
+
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    Text="{x:Bind}"
+                                                    VerticalAlignment="Center"
+                                                    TextTrimming="CharacterEllipsis" />
+
+                                                <Button
+                                                    Grid.Column="2"
+                                                    Tag="{x:Bind}"
+                                                    Padding="6"
+                                                    Click="MoveWifiUp_Click">
+                                                    <FontIcon Glyph="&#xE70E;" FontSize="12" />
+                                                </Button>
+
+                                                <Button
+                                                    Grid.Column="3"
+                                                    Tag="{x:Bind}"
+                                                    Padding="6"
+                                                    Click="MoveWifiDown_Click">
+                                                    <FontIcon Glyph="&#xE70D;" FontSize="12" />
+                                                </Button>
+
+                                                <Button
+                                                    Grid.Column="4"
+                                                    Tag="{x:Bind}"
+                                                    Padding="6"
+                                                    Click="RemoveWifi_Click">
+                                                    <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                                </Button>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </StackPanel>
+                        </Border>
+
+                        <local:SettingsRowCard x:Name="AutoConnectWifiCard" Glyph="&#xE8CE;">
+                            <ToggleSwitch
+                                x:Name="AutoConnectWifiToggleSwitch"
+                                Toggled="AutoConnectWifiToggleSwitch_Toggled" />
+                        </local:SettingsRowCard>
+
+                        <local:SettingsRowCard x:Name="AutoRoamingCard" Glyph="&#xEC3F;">
+                            <ToggleSwitch
+                                x:Name="AutoRoamingToggleSwitch"
+                                Toggled="AutoRoamingToggleSwitch_Toggled" />
+                        </local:SettingsRowCard>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- 3. Failover behaviour -->
+                <StackPanel Spacing="8">
+                    <TextBlock x:Name="FailoverSectionHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                    <StackPanel Spacing="4">
+                        <local:SettingsRowCard x:Name="ModeCard" Glyph="&#xE8AB;">
+                            <ComboBox
+                                x:Name="ModeComboBox"
+                                MinWidth="220"
+                                SelectionChanged="ModeComboBox_SelectionChanged">
+                                <ComboBoxItem x:Name="ModeAutoItem" Tag="auto" />
+                                <ComboBoxItem x:Name="ModeForcePrimaryItem" Tag="force_primary" />
+                                <ComboBoxItem x:Name="ModeForceSecondaryItem" Tag="force_secondary" />
+                            </ComboBox>
+                        </local:SettingsRowCard>
+
+                        <local:SettingsRowCard x:Name="FailoverPolicyCard" Glyph="&#xE946;">
+                            <ComboBox
+                                x:Name="FailoverPolicyComboBox"
+                                MinWidth="220"
+                                SelectionChanged="FailoverPolicyComboBox_SelectionChanged">
+                                <ComboBoxItem x:Name="PolicyAutoItem" Tag="auto" />
+                                <ComboBoxItem x:Name="PolicyAskFirstItem" Tag="ask_first" />
+                            </ComboBox>
+                        </local:SettingsRowCard>
+
+                        <local:SettingsRowCard x:Name="SensitivityCard" Glyph="&#xEC4A;">
+                            <ComboBox
+                                x:Name="SensitivityComboBox"
+                                MinWidth="220"
+                                SelectionChanged="SensitivityComboBox_SelectionChanged">
+                                <ComboBoxItem x:Name="SensitivityRelaxedItem" Tag="Relaxed" />
+                                <ComboBoxItem x:Name="SensitivityBalancedItem" Tag="Balanced" />
+                                <ComboBoxItem x:Name="SensitivitySensitiveItem" Tag="Sensitive" />
+                                <ComboBoxItem x:Name="SensitivityCustomItem" Tag="Custom" IsEnabled="False" />
+                            </ComboBox>
+                        </local:SettingsRowCard>
+
+                        <Expander
+                            x:Name="AdvancedExpander"
+                            IsExpanded="False"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Padding="12">
+                            <Expander.Header>
+                                <Grid ColumnSpacing="16" Padding="0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Grid.Column="0" Glyph="&#xE90F;" FontSize="16" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock x:Name="AdvancedHeaderText" Style="{StaticResource BodyTextBlockStyle}" />
+                                        <TextBlock
+                                            x:Name="AdvancedDescriptionText"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Grid>
+                            </Expander.Header>
+
+                            <StackPanel Spacing="4">
+                                <local:SettingsRowCard x:Name="ProbeIntervalCard">
+                                    <StackPanel Spacing="4" HorizontalAlignment="Right">
+                                        <NumberBox
+                                            x:Name="ProbeIntervalBox"
+                                            Width="160"
+                                            SpinButtonPlacementMode="Inline"
+                                            ValidationMode="Disabled"
+                                            SmallChange="250"
+                                            LargeChange="1000"
+                                            ValueChanged="NumberBox_ValueChanged" />
+                                        <TextBlock
+                                            x:Name="ProbeIntervalErrorText"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource StatusDownBrush}"
+                                            TextWrapping="Wrap"
+                                            MaxWidth="260" />
+                                    </StackPanel>
+                                </local:SettingsRowCard>
+
+                                <local:SettingsRowCard x:Name="ProbeTimeoutCard">
+                                    <StackPanel Spacing="4" HorizontalAlignment="Right">
+                                        <NumberBox
+                                            x:Name="ProbeTimeoutBox"
+                                            Width="160"
+                                            SpinButtonPlacementMode="Inline"
+                                            ValidationMode="Disabled"
+                                            SmallChange="100"
+                                            LargeChange="500"
+                                            ValueChanged="NumberBox_ValueChanged" />
+                                        <TextBlock
+                                            x:Name="ProbeTimeoutErrorText"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource StatusDownBrush}"
+                                            TextWrapping="Wrap"
+                                            MaxWidth="260" />
+                                    </StackPanel>
+                                </local:SettingsRowCard>
+
+                                <local:SettingsRowCard x:Name="FailoverThresholdCard">
+                                    <StackPanel Spacing="4" HorizontalAlignment="Right">
+                                        <NumberBox
+                                            x:Name="FailoverThresholdBox"
+                                            Width="160"
+                                            SpinButtonPlacementMode="Inline"
+                                            ValidationMode="Disabled"
+                                            SmallChange="1"
+                                            LargeChange="5"
+                                            ValueChanged="NumberBox_ValueChanged" />
+                                        <TextBlock
+                                            x:Name="FailoverThresholdErrorText"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource StatusDownBrush}"
+                                            TextWrapping="Wrap"
+                                            MaxWidth="260" />
+                                    </StackPanel>
+                                </local:SettingsRowCard>
+
+                                <local:SettingsRowCard x:Name="RecoveryThresholdCard">
+                                    <StackPanel Spacing="4" HorizontalAlignment="Right">
+                                        <NumberBox
+                                            x:Name="RecoveryThresholdBox"
+                                            Width="160"
+                                            SpinButtonPlacementMode="Inline"
+                                            ValidationMode="Disabled"
+                                            SmallChange="1"
+                                            LargeChange="5"
+                                            ValueChanged="NumberBox_ValueChanged" />
+                                        <TextBlock
+                                            x:Name="RecoveryThresholdErrorText"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource StatusDownBrush}"
+                                            TextWrapping="Wrap"
+                                            MaxWidth="260" />
+                                    </StackPanel>
+                                </local:SettingsRowCard>
+
+                                <local:SettingsRowCard x:Name="WifiFailoverThresholdCard">
+                                    <StackPanel Spacing="4" HorizontalAlignment="Right">
+                                        <NumberBox
+                                            x:Name="WifiFailoverThresholdBox"
+                                            Width="160"
+                                            SpinButtonPlacementMode="Inline"
+                                            ValidationMode="Disabled"
+                                            SmallChange="1"
+                                            LargeChange="5"
+                                            ValueChanged="NumberBox_ValueChanged" />
+                                        <TextBlock
+                                            x:Name="WifiFailoverThresholdErrorText"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource StatusDownBrush}"
+                                            TextWrapping="Wrap"
+                                            MaxWidth="260" />
+                                    </StackPanel>
+                                </local:SettingsRowCard>
+
+                                <local:SettingsRowCard x:Name="WifiRoamCooldownCard">
+                                    <StackPanel Spacing="4" HorizontalAlignment="Right">
+                                        <NumberBox
+                                            x:Name="WifiRoamCooldownBox"
+                                            Width="160"
+                                            SpinButtonPlacementMode="Inline"
+                                            ValidationMode="Disabled"
+                                            SmallChange="5"
+                                            LargeChange="30"
+                                            ValueChanged="NumberBox_ValueChanged" />
+                                        <TextBlock
+                                            x:Name="WifiRoamCooldownErrorText"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource StatusDownBrush}"
+                                            TextWrapping="Wrap"
+                                            MaxWidth="260" />
+                                    </StackPanel>
+                                </local:SettingsRowCard>
+
+                                <local:SettingsRowCard x:Name="ToastCooldownCard">
+                                    <StackPanel Spacing="4" HorizontalAlignment="Right">
+                                        <NumberBox
+                                            x:Name="ToastCooldownBox"
+                                            Width="160"
+                                            SpinButtonPlacementMode="Inline"
+                                            ValidationMode="Disabled"
+                                            SmallChange="5"
+                                            LargeChange="30"
+                                            ValueChanged="NumberBox_ValueChanged" />
+                                        <TextBlock
+                                            x:Name="ToastCooldownErrorText"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource StatusDownBrush}"
+                                            TextWrapping="Wrap"
+                                            MaxWidth="260" />
+                                    </StackPanel>
+                                </local:SettingsRowCard>
+
+                                <!-- Probe targets -->
+                                <local:SettingsRowCard x:Name="ProbeTargetsCard" IsVertical="True">
+                                    <StackPanel Spacing="10" HorizontalAlignment="Stretch">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox
+                                                x:Name="ProbeTargetInput"
+                                                Grid.Column="0"
+                                                KeyDown="ProbeTargetInput_KeyDown" />
+                                            <Button
+                                                x:Name="AddProbeTargetButton"
+                                                Grid.Column="1"
+                                                Click="AddProbeTargetButton_Click" />
+                                        </Grid>
+
+                                        <TextBlock
+                                            x:Name="ProbeTargetErrorText"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource StatusDownBrush}"
+                                            TextWrapping="Wrap" />
+
+                                        <ListView
+                                            x:Name="ProbeTargetsListView"
+                                            SelectionMode="None"
+                                            ContainerContentChanging="ProbeTargetsListView_ContainerContentChanging">
+                                            <ListView.ItemContainerStyle>
+                                                <Style TargetType="ListViewItem">
+                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                    <Setter Property="Padding" Value="4,2" />
+                                                    <Setter Property="MinHeight" Value="34" />
+                                                </Style>
+                                            </ListView.ItemContainerStyle>
+                                            <ListView.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <TextBlock
+                                                            Grid.Column="0"
+                                                            Text="{x:Bind}"
+                                                            VerticalAlignment="Center" />
+
+                                                        <Button
+                                                            Grid.Column="1"
+                                                            Tag="{x:Bind}"
+                                                            Padding="6"
+                                                            Click="RemoveProbeTarget_Click">
+                                                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                                        </Button>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ListView.ItemTemplate>
+                                        </ListView>
+                                    </StackPanel>
+                                </local:SettingsRowCard>
+
+                                <!-- Route metrics warning + inputs -->
+                                <Border
+                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="16,14">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock
+                                            x:Name="MetricsWarningText"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource StatusDegradedBrush}"
+                                            TextWrapping="Wrap" />
+
+                                        <Grid ColumnSpacing="16" RowSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+
+                                            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
+                                                <TextBlock x:Name="PrimaryActiveMetricLabelText" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                <NumberBox
+                                                    x:Name="PrimaryActiveMetricBox"
+                                                    SpinButtonPlacementMode="Inline"
+                                                    ValidationMode="Disabled"
+                                                    SmallChange="1"
+                                                    LargeChange="10"
+                                                    ValueChanged="NumberBox_ValueChanged" />
+                                                <TextBlock
+                                                    x:Name="PrimaryActiveMetricErrorText"
+                                                    Visibility="Collapsed"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource StatusDownBrush}"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4">
+                                                <TextBlock x:Name="PrimaryInactiveMetricLabelText" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                <NumberBox
+                                                    x:Name="PrimaryInactiveMetricBox"
+                                                    SpinButtonPlacementMode="Inline"
+                                                    ValidationMode="Disabled"
+                                                    SmallChange="1"
+                                                    LargeChange="10"
+                                                    ValueChanged="NumberBox_ValueChanged" />
+                                                <TextBlock
+                                                    x:Name="PrimaryInactiveMetricErrorText"
+                                                    Visibility="Collapsed"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource StatusDownBrush}"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Row="1" Grid.Column="0" Spacing="4">
+                                                <TextBlock x:Name="SecondaryActiveMetricLabelText" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                <NumberBox
+                                                    x:Name="SecondaryActiveMetricBox"
+                                                    SpinButtonPlacementMode="Inline"
+                                                    ValidationMode="Disabled"
+                                                    SmallChange="1"
+                                                    LargeChange="10"
+                                                    ValueChanged="NumberBox_ValueChanged" />
+                                                <TextBlock
+                                                    x:Name="SecondaryActiveMetricErrorText"
+                                                    Visibility="Collapsed"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource StatusDownBrush}"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                                                <TextBlock x:Name="SecondaryInactiveMetricLabelText" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                <NumberBox
+                                                    x:Name="SecondaryInactiveMetricBox"
+                                                    SpinButtonPlacementMode="Inline"
+                                                    ValidationMode="Disabled"
+                                                    SmallChange="1"
+                                                    LargeChange="10"
+                                                    ValueChanged="NumberBox_ValueChanged" />
+                                                <TextBlock
+                                                    x:Name="SecondaryInactiveMetricErrorText"
+                                                    Visibility="Collapsed"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource StatusDownBrush}"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Expander>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- 4. About this config -->
+                <StackPanel Spacing="8">
+                    <TextBlock x:Name="AboutConfigSectionHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                    <StackPanel Spacing="4">
+                        <local:SettingsRowCard x:Name="ConfigPathCard" Glyph="&#xE8A5;" />
+
+                        <local:SettingsRowCard x:Name="RestoreDefaultsCard" Glyph="&#xE777;">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    x:Name="RestoreDefaultsButton"
+                                    Click="RestoreDefaultsButton_Click" />
+
+                                <StackPanel
+                                    x:Name="RestoreConfirmPanel"
+                                    Visibility="Collapsed"
+                                    Orientation="Horizontal"
+                                    Spacing="8"
+                                    VerticalAlignment="Center">
+                                    <TextBlock
+                                        x:Name="RestoreConfirmText"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        VerticalAlignment="Center" />
+                                    <Button
+                                        x:Name="ConfirmRestoreButton"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Click="ConfirmRestoreButton_Click" />
+                                    <Button
+                                        x:Name="CancelRestoreButton"
+                                        Click="CancelRestoreButton_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </local:SettingsRowCard>
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Sticky bottom bar (only when dirty) -->
+        <Border
+            x:Name="UnsavedBar"
+            Grid.Row="1"
+            Visibility="Collapsed"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="24,12">
+            <Grid MaxWidth="920" HorizontalAlignment="Stretch">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
                 <TextBlock
-                    x:Name="PlaceholderText"
-                    Style="{StaticResource BodyTextBlockStyle}"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    TextWrapping="Wrap" />
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+                    x:Name="UnsavedChangesText"
+                    Grid.Column="0"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    VerticalAlignment="Center" />
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <Button
+                        x:Name="DiscardButton"
+                        Click="DiscardButton_Click" />
+                    <Button
+                        x:Name="SaveButton"
+                        Style="{StaticResource AccentButtonStyle}"
+                        Click="SaveButton_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
 </Page>

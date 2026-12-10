@@ -1,20 +1,32 @@
+using System.ComponentModel;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using TsundereRoute.UI.Core.Models;
+using TsundereRoute.UI.Core.Services;
+using TsundereRoute.UI.Core.Settings;
 using TsundereRoute.UI.Services;
+using Windows.System;
 
 namespace TsundereRoute.UI.Pages;
 
 public sealed partial class SettingsPage : Page
 {
     private AppServices? _services;
-    private bool _updatingSelection;
+    private SettingsViewModel? _viewModel;
+    private bool _isSyncingUi;
 
     public SettingsPage()
     {
         InitializeComponent();
     }
 
-    protected override void OnNavigatedTo(NavigationEventArgs e)
+    public bool HasUnsavedChanges => _viewModel?.IsDirty == true;
+
+    protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
 
@@ -24,9 +36,20 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
+        _viewModel = new SettingsViewModel(_services.ApiClient, _services.Localizer);
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+
+        WifiPriorityListView.ItemsSource = _viewModel.WifiPrioritySsids;
+        ProbeTargetsListView.ItemsSource = _viewModel.ProbeTargets;
+
         _services.Localizer.LanguageChanged += OnLanguageChanged;
+        _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
+
         ApplyLocalizedText();
-        SyncLanguageSelection();
+        SyncAllControlsFromViewModel();
+
+        await _viewModel.LoadAsync();
+        SyncAllControlsFromViewModel();
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -36,13 +59,71 @@ public sealed partial class SettingsPage : Page
         if (_services is not null)
         {
             _services.Localizer.LanguageChanged -= OnLanguageChanged;
+            _services.SummaryStore.PropertyChanged -= OnSummaryStorePropertyChanged;
+        }
+
+        if (_viewModel is not null)
+        {
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         ApplyLocalizedText();
-        SyncLanguageSelection();
+        SyncValidationAndStatusUi();
+    }
+
+    private async void OnSummaryStorePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_services is null || _viewModel is null)
+        {
+            return;
+        }
+
+        if ((string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(SummaryStore.ConnectionState)) &&
+            _services.SummaryStore.ConnectionState == ConnectionState.Connected &&
+            !_viewModel.IsLoaded &&
+            !_viewModel.IsLoading)
+        {
+            await _viewModel.LoadAsync();
+            SyncAllControlsFromViewModel();
+        }
+        else if ((string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(SummaryStore.Summary)) &&
+                 _services.SummaryStore.Summary is { } summary &&
+                 !_viewModel.IsUpdatingMode)
+        {
+            _viewModel.Mode = summary.Mode;
+            SyncModeSelection();
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        switch (e.PropertyName)
+        {
+            case nameof(SettingsViewModel.PrimaryAdapterOptions):
+            case nameof(SettingsViewModel.SecondaryAdapterOptions):
+            case nameof(SettingsViewModel.PrimaryAdapterMissing):
+            case nameof(SettingsViewModel.SecondaryAdapterMissing):
+                RebuildAdapterComboBoxes();
+                break;
+
+            case nameof(SettingsViewModel.SensitivityPreset):
+                SyncSensitivitySelection();
+                break;
+
+            case nameof(SettingsViewModel.Mode):
+                SyncModeSelection();
+                break;
+        }
+
+        SyncValidationAndStatusUi();
     }
 
     private void ApplyLocalizedText()
@@ -54,21 +135,115 @@ public sealed partial class SettingsPage : Page
 
         var loc = _services.Localizer;
         PageTitleText.Text = loc["Settings.Title"];
-        LanguageLabelText.Text = loc["Settings.LanguageLabel"];
+
+        // General
+        GeneralSectionHeader.Text = loc["Settings.Section.General"];
+        LanguageCard.Header = loc["Settings.LanguageLabel"];
+        LanguageCard.Description = loc["Settings.LanguageDescription"];
         LangAutoItem.Content = loc["Settings.LanguageAuto"];
         LangEnItem.Content = loc["Settings.LanguageEnglish"];
         LangIdItem.Content = loc["Settings.LanguageIndonesian"];
-        PlaceholderText.Text = loc["Settings.Placeholder"];
+
+        ToastCard.Header = loc["Settings.ToastLabel"];
+        ToastCard.Description = loc["Settings.ToastDescription"];
+        RecoveryNotifyCard.Header = loc["Settings.RecoveryNotifyLabel"];
+        RecoveryNotifyCard.Description = loc["Settings.RecoveryNotifyDescription"];
+        TrayAutostartHintText.Text = loc["Settings.TrayAutostartHint"];
+
+        // Connections
+        ConnectionsSectionHeader.Text = loc["Settings.Section.Connections"];
+        PrimaryAdapterCard.Header = loc["Settings.PrimaryAdapterLabel"];
+        PrimaryAdapterCard.Description = loc["Settings.PrimaryAdapterDescription"];
+        SecondaryAdapterCard.Header = loc["Settings.SecondaryAdapterLabel"];
+        SecondaryAdapterCard.Description = loc["Settings.SecondaryAdapterDescription"];
+
+        WifiPriorityTitleText.Text = loc["Settings.WifiPriorityLabel"];
+        WifiPriorityDescriptionText.Text = loc["Settings.WifiPriorityDescription"];
+        WifiSsidInput.PlaceholderText = loc["Settings.WifiInputPlaceholder"];
+        AddWifiButton.Content = loc["Settings.WifiAddButton"];
+        WifiEmptyText.Text = loc["Settings.WifiEmpty"];
+
+        AutoConnectWifiCard.Header = loc["Settings.AutoConnectWifiLabel"];
+        AutoConnectWifiCard.Description = loc["Settings.AutoConnectWifiDescription"];
+        AutoRoamingCard.Header = loc["Settings.AutoRoamingLabel"];
+        AutoRoamingCard.Description = loc["Settings.AutoRoamingDescription"];
+
+        // Failover behaviour
+        FailoverSectionHeader.Text = loc["Settings.Section.Failover"];
+        ModeCard.Header = loc["Settings.ModeLabel"];
+        ModeCard.Description = loc["Settings.ModeDescription"];
+        ModeAutoItem.Content = loc["Mode.Auto"];
+        ModeForcePrimaryItem.Content = loc["Mode.ForcePrimary"];
+        ModeForceSecondaryItem.Content = loc["Mode.ForceSecondary"];
+
+        FailoverPolicyCard.Header = loc["Settings.FailoverPolicyLabel"];
+        FailoverPolicyCard.Description = loc["Settings.FailoverPolicyDescription"];
+        PolicyAutoItem.Content = loc["Settings.FailoverPolicyAuto"];
+        PolicyAskFirstItem.Content = loc["Settings.FailoverPolicyAskFirst"];
+
+        SensitivityCard.Header = loc["Settings.SensitivityLabel"];
+        SensitivityCard.Description = loc["Settings.SensitivityDescription"];
+        SensitivityRelaxedItem.Content = loc["Settings.Sensitivity.Relaxed"];
+        SensitivityBalancedItem.Content = loc["Settings.Sensitivity.Balanced"];
+        SensitivitySensitiveItem.Content = loc["Settings.Sensitivity.Sensitive"];
+        SensitivityCustomItem.Content = loc["Settings.Sensitivity.Custom"];
+
+        AdvancedHeaderText.Text = loc["Settings.AdvancedLabel"];
+        AdvancedDescriptionText.Text = loc["Settings.AdvancedDescription"];
+
+        ProbeIntervalCard.Header = loc["Settings.ProbeIntervalLabel"];
+        ProbeIntervalCard.Description = loc["Settings.ProbeIntervalDescription"];
+        ProbeTimeoutCard.Header = loc["Settings.ProbeTimeoutLabel"];
+        ProbeTimeoutCard.Description = loc["Settings.ProbeTimeoutDescription"];
+        FailoverThresholdCard.Header = loc["Settings.FailoverThresholdLabel"];
+        FailoverThresholdCard.Description = loc["Settings.FailoverThresholdDescription"];
+        RecoveryThresholdCard.Header = loc["Settings.RecoveryThresholdLabel"];
+        RecoveryThresholdCard.Description = loc["Settings.RecoveryThresholdDescription"];
+        WifiFailoverThresholdCard.Header = loc["Settings.WifiFailoverThresholdLabel"];
+        WifiFailoverThresholdCard.Description = loc["Settings.WifiFailoverThresholdDescription"];
+        WifiRoamCooldownCard.Header = loc["Settings.WifiRoamCooldownLabel"];
+        WifiRoamCooldownCard.Description = loc["Settings.WifiRoamCooldownDescription"];
+        ToastCooldownCard.Header = loc["Settings.ToastCooldownLabel"];
+        ToastCooldownCard.Description = loc["Settings.ToastCooldownDescription"];
+
+        ProbeTargetsCard.Header = loc["Settings.ProbeTargetsLabel"];
+        ProbeTargetsCard.Description = loc["Settings.ProbeTargetsDescription"];
+        ProbeTargetInput.PlaceholderText = loc["Settings.ProbeTargetPlaceholder"];
+        AddProbeTargetButton.Content = loc["Settings.ProbeTargetAdd"];
+
+        MetricsWarningText.Text = loc["Settings.MetricsWarning"];
+        PrimaryActiveMetricLabelText.Text = loc["Settings.PrimaryActiveMetricLabel"];
+        PrimaryInactiveMetricLabelText.Text = loc["Settings.PrimaryInactiveMetricLabel"];
+        SecondaryActiveMetricLabelText.Text = loc["Settings.SecondaryActiveMetricLabel"];
+        SecondaryInactiveMetricLabelText.Text = loc["Settings.SecondaryInactiveMetricLabel"];
+
+        // About this config
+        AboutConfigSectionHeader.Text = loc["Settings.Section.AboutConfig"];
+        ConfigPathCard.Header = loc["Settings.ConfigPathLabel"];
+        ConfigPathCard.Description = loc["Settings.ConfigPathUnavailable"];
+        RestoreDefaultsCard.Header = loc["Settings.RestoreDefaultsLabel"];
+        RestoreDefaultsCard.Description = loc["Settings.RestoreDefaultsDescription"];
+        RestoreDefaultsButton.Content = loc["Settings.RestoreDefaultsButton"];
+        RestoreConfirmText.Text = loc["Settings.RestoreConfirmPrompt"];
+        ConfirmRestoreButton.Content = loc["Settings.RestoreConfirmYes"];
+        CancelRestoreButton.Content = loc["Settings.RestoreConfirmCancel"];
+
+        // Bottom bar
+        UnsavedChangesText.Text = loc["Settings.UnsavedChanges"];
+        DiscardButton.Content = loc["Settings.Discard"];
+        SaveButton.Content = loc["Settings.Save"];
+
+        RebuildAdapterComboBoxes();
     }
 
-    private void SyncLanguageSelection()
+    private void SyncAllControlsFromViewModel()
     {
-        if (_services is null)
+        if (_viewModel is null || _services is null)
         {
             return;
         }
 
-        _updatingSelection = true;
+        _isSyncingUi = true;
         try
         {
             LanguageComboBox.SelectedItem = _services.Localizer.ConfiguredLanguage switch
@@ -77,23 +252,646 @@ public sealed partial class SettingsPage : Page
                 "id" => LangIdItem,
                 _ => LangAutoItem
             };
+
+            ToastToggleSwitch.IsOn = _viewModel.EnableWindowsToast;
+            RecoveryNotifyToggleSwitch.IsOn = _viewModel.NotifyOnRecovery;
+            AutoConnectWifiToggleSwitch.IsOn = _viewModel.AutoConnectFallbackWifi;
+            AutoRoamingToggleSwitch.IsOn = _viewModel.AutoWifiRoaming;
+
+            RebuildAdapterComboBoxes();
+
+            ModeComboBox.SelectedItem = _viewModel.Mode switch
+            {
+                LinkMode.ForcePrimary => ModeForcePrimaryItem,
+                LinkMode.ForceSecondary => ModeForceSecondaryItem,
+                _ => ModeAutoItem
+            };
+
+            FailoverPolicyComboBox.SelectedItem = _viewModel.FailoverPolicy == FailoverPolicyKind.AskFirst
+                ? PolicyAskFirstItem
+                : PolicyAutoItem;
+
+            SyncSensitivitySelection();
+
+            ProbeIntervalBox.Value = _viewModel.ProbeIntervalMs;
+            ProbeTimeoutBox.Value = _viewModel.ProbeTimeoutMs;
+            FailoverThresholdBox.Value = _viewModel.FailoverThreshold;
+            RecoveryThresholdBox.Value = _viewModel.RecoveryThreshold;
+            WifiFailoverThresholdBox.Value = _viewModel.WifiFailoverThreshold;
+            WifiRoamCooldownBox.Value = _viewModel.WifiRoamCooldownSec;
+            ToastCooldownBox.Value = _viewModel.ToastCooldownSec;
+            PrimaryActiveMetricBox.Value = _viewModel.PrimaryActiveMetric;
+            PrimaryInactiveMetricBox.Value = _viewModel.PrimaryInactiveMetric;
+            SecondaryActiveMetricBox.Value = _viewModel.SecondaryActiveMetric;
+            SecondaryInactiveMetricBox.Value = _viewModel.SecondaryInactiveMetric;
         }
         finally
         {
-            _updatingSelection = false;
+            _isSyncingUi = false;
+        }
+
+        SyncValidationAndStatusUi();
+    }
+
+    private void SyncSensitivitySelection()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        bool prev = _isSyncingUi;
+        _isSyncingUi = true;
+        try
+        {
+            SensitivityComboBox.SelectedItem = _viewModel.SensitivityPreset switch
+            {
+                SensitivityPresetKind.Relaxed => SensitivityRelaxedItem,
+                SensitivityPresetKind.Balanced => SensitivityBalancedItem,
+                SensitivityPresetKind.Sensitive => SensitivitySensitiveItem,
+                _ => SensitivityCustomItem
+            };
+        }
+        finally
+        {
+            _isSyncingUi = prev;
+        }
+    }
+
+    private void SyncModeSelection()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        bool prev = _isSyncingUi;
+        _isSyncingUi = true;
+        try
+        {
+            ModeComboBox.SelectedItem = _viewModel.Mode switch
+            {
+                LinkMode.ForcePrimary => ModeForcePrimaryItem,
+                LinkMode.ForceSecondary => ModeForceSecondaryItem,
+                _ => ModeAutoItem
+            };
+        }
+        finally
+        {
+            _isSyncingUi = prev;
+        }
+    }
+
+    private void RebuildAdapterComboBoxes()
+    {
+        if (_viewModel is null || _services is null)
+        {
+            return;
+        }
+
+        bool prev = _isSyncingUi;
+        _isSyncingUi = true;
+        try
+        {
+            PopulateAdapterComboBox(PrimaryAdapterComboBox, _viewModel.PrimaryAdapterOptions, _viewModel.PrimaryAdapter);
+            PopulateAdapterComboBox(SecondaryAdapterComboBox, _viewModel.SecondaryAdapterOptions, _viewModel.SecondaryAdapter);
+        }
+        finally
+        {
+            _isSyncingUi = prev;
+        }
+    }
+
+    private void PopulateAdapterComboBox(
+        ComboBox comboBox,
+        IReadOnlyList<AdapterOption> options,
+        string selectedName)
+    {
+        comboBox.Items.Clear();
+        ComboBoxItem? selectedItem = null;
+
+        foreach (AdapterOption opt in options)
+        {
+            var item = new ComboBoxItem
+            {
+                Tag = opt.Name,
+                IsEnabled = opt.IsEnabled,
+                Content = BuildAdapterItemContent(opt)
+            };
+
+            comboBox.Items.Add(item);
+            if (string.Equals(opt.Name, selectedName, StringComparison.OrdinalIgnoreCase))
+            {
+                selectedItem = item;
+            }
+        }
+
+        comboBox.SelectedItem = selectedItem;
+    }
+
+    private StackPanel BuildAdapterItemContent(AdapterOption opt)
+    {
+        string notFoundSuffix = _services?.Localizer["Settings.AdapterNotFoundSuffix"] ?? " (not found)";
+        string titleText = opt.IsMissing ? $"{opt.Name}{notFoundSuffix}" : opt.Name;
+
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10
+        };
+
+        var icon = new FontIcon
+        {
+            Glyph = opt.TypeGlyph,
+            FontSize = 14,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        row.Children.Add(icon);
+
+        var textStack = new StackPanel { Spacing = 1 };
+        var nameBlock = new TextBlock
+        {
+            Text = titleText,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        if (opt.IsMissing && Application.Current.Resources.TryGetValue("StatusDegradedBrush", out object? warnBrush) && warnBrush is Brush brush)
+        {
+            nameBlock.Foreground = brush;
+        }
+
+        textStack.Children.Add(nameBlock);
+
+        if (!string.IsNullOrEmpty(opt.SecondaryText))
+        {
+            textStack.Children.Add(new TextBlock
+            {
+                Text = opt.SecondaryText,
+                FontSize = 11,
+                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+        }
+
+        row.Children.Add(textStack);
+        return row;
+    }
+
+    private void SyncValidationAndStatusUi()
+    {
+        if (_viewModel is null || _services is null)
+        {
+            return;
+        }
+
+        var loc = _services.Localizer;
+
+        // Adapter missing warnings
+        if (_viewModel.PrimaryAdapterMissing)
+        {
+            PrimaryAdapterWarningText.Text = loc.Format("Settings.AdapterMissingWarning", _viewModel.PrimaryAdapter);
+            PrimaryAdapterWarningText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PrimaryAdapterWarningText.Visibility = Visibility.Collapsed;
+        }
+
+        if (_viewModel.SecondaryAdapterMissing)
+        {
+            SecondaryAdapterWarningText.Text = loc.Format("Settings.AdapterMissingWarning", _viewModel.SecondaryAdapter);
+            SecondaryAdapterWarningText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SecondaryAdapterWarningText.Visibility = Visibility.Collapsed;
+        }
+
+        SetInlineError(AdaptersErrorText, _viewModel.AdaptersErrorKey);
+        SetInlineError(ProbeIntervalErrorText, _viewModel.ProbeIntervalErrorKey);
+        SetInlineError(ProbeTimeoutErrorText, _viewModel.ProbeTimeoutErrorKey);
+        SetInlineError(FailoverThresholdErrorText, _viewModel.FailoverThresholdErrorKey);
+        SetInlineError(RecoveryThresholdErrorText, _viewModel.RecoveryThresholdErrorKey);
+        SetInlineError(WifiFailoverThresholdErrorText, _viewModel.WifiFailoverThresholdErrorKey);
+        SetInlineError(WifiRoamCooldownErrorText, _viewModel.WifiRoamCooldownErrorKey);
+        SetInlineError(ToastCooldownErrorText, _viewModel.ToastCooldownErrorKey);
+        SetInlineError(PrimaryActiveMetricErrorText, _viewModel.PrimaryActiveMetricErrorKey);
+        SetInlineError(PrimaryInactiveMetricErrorText, _viewModel.PrimaryInactiveMetricErrorKey);
+        SetInlineError(SecondaryActiveMetricErrorText, _viewModel.SecondaryActiveMetricErrorKey);
+        SetInlineError(SecondaryInactiveMetricErrorText, _viewModel.SecondaryInactiveMetricErrorKey);
+
+        if (_viewModel.ProbeTargetsErrorKey is not null)
+        {
+            SetInlineError(ProbeTargetErrorText, _viewModel.ProbeTargetsErrorKey);
+        }
+
+        WifiEmptyText.Visibility = _viewModel.WifiPrioritySsids.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        // Sticky bottom bar
+        UnsavedBar.Visibility = _viewModel.IsDirty ? Visibility.Visible : Visibility.Collapsed;
+        SaveButton.IsEnabled = _viewModel.CanSave;
+        DiscardButton.IsEnabled = !_viewModel.IsSaving;
+
+        // Feedback InfoBar
+        if (!string.IsNullOrEmpty(_viewModel.LoadError))
+        {
+            FeedbackInfoBar.Severity = InfoBarSeverity.Error;
+            FeedbackInfoBar.Title = loc["Settings.LoadErrorTitle"];
+            FeedbackInfoBar.Message = _viewModel.LoadError;
+            FeedbackInfoBar.IsOpen = true;
+        }
+        else if (!string.IsNullOrEmpty(_viewModel.SaveError))
+        {
+            FeedbackInfoBar.Severity = InfoBarSeverity.Error;
+            FeedbackInfoBar.Title = loc["Settings.SaveErrorTitle"];
+            FeedbackInfoBar.Message = _viewModel.SaveError;
+            FeedbackInfoBar.IsOpen = true;
+        }
+        else if (_viewModel.SaveSucceeded)
+        {
+            FeedbackInfoBar.Severity = InfoBarSeverity.Success;
+            FeedbackInfoBar.Title = loc["Settings.SaveSuccessTitle"];
+            FeedbackInfoBar.Message = loc["Settings.SaveSuccessMessage"];
+            FeedbackInfoBar.IsOpen = true;
+        }
+    }
+
+    private void SetInlineError(TextBlock target, string? errorKey)
+    {
+        if (_services is null || string.IsNullOrEmpty(errorKey))
+        {
+            target.Visibility = Visibility.Collapsed;
+            target.Text = string.Empty;
+        }
+        else
+        {
+            target.Text = _services.Localizer[errorKey];
+            target.Visibility = Visibility.Visible;
         }
     }
 
     private void LanguageComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_updatingSelection || _services is null)
+        if (_isSyncingUi || _viewModel is null)
         {
             return;
         }
 
         if (LanguageComboBox.SelectedItem is ComboBoxItem item && item.Tag is string code)
         {
-            _services.Localizer.SetLanguage(code);
+            _viewModel.Language = code;
         }
+    }
+
+    private void ToastToggleSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.EnableWindowsToast = ToastToggleSwitch.IsOn;
+    }
+
+    private void RecoveryNotifyToggleSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.NotifyOnRecovery = RecoveryNotifyToggleSwitch.IsOn;
+    }
+
+    private void PrimaryAdapterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        if (PrimaryAdapterComboBox.SelectedItem is ComboBoxItem item && item.Tag is string name)
+        {
+            _viewModel.PrimaryAdapter = name;
+        }
+    }
+
+    private void SecondaryAdapterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        if (SecondaryAdapterComboBox.SelectedItem is ComboBoxItem item && item.Tag is string name)
+        {
+            _viewModel.SecondaryAdapter = name;
+        }
+    }
+
+    private void AutoConnectWifiToggleSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.AutoConnectFallbackWifi = AutoConnectWifiToggleSwitch.IsOn;
+    }
+
+    private void AutoRoamingToggleSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.AutoWifiRoaming = AutoRoamingToggleSwitch.IsOn;
+    }
+
+    private async void ModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null || _services is null)
+        {
+            return;
+        }
+
+        if (ModeComboBox.SelectedItem is ComboBoxItem item && item.Tag is string mode)
+        {
+            (bool ok, string? error) = await _viewModel.SetModeImmediateAsync(mode);
+            if (!ok && !string.IsNullOrEmpty(error))
+            {
+                FeedbackInfoBar.Severity = InfoBarSeverity.Error;
+                FeedbackInfoBar.Title = _services.Localizer["Settings.ModeErrorTitle"];
+                FeedbackInfoBar.Message = error;
+                FeedbackInfoBar.IsOpen = true;
+            }
+        }
+    }
+
+    private void FailoverPolicyComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        if (FailoverPolicyComboBox.SelectedItem is ComboBoxItem item && item.Tag is string policy)
+        {
+            _viewModel.FailoverPolicy = policy;
+        }
+    }
+
+    private void SensitivityComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        if (SensitivityComboBox.SelectedItem is ComboBoxItem item &&
+            item.Tag is string tag &&
+            Enum.TryParse(tag, out SensitivityPresetKind preset) &&
+            preset != SensitivityPresetKind.Custom)
+        {
+            _viewModel.SensitivityPreset = preset;
+            _isSyncingUi = true;
+            try
+            {
+                ProbeIntervalBox.Value = _viewModel.ProbeIntervalMs;
+                ProbeTimeoutBox.Value = _viewModel.ProbeTimeoutMs;
+                FailoverThresholdBox.Value = _viewModel.FailoverThreshold;
+                RecoveryThresholdBox.Value = _viewModel.RecoveryThreshold;
+                WifiFailoverThresholdBox.Value = _viewModel.WifiFailoverThreshold;
+            }
+            finally
+            {
+                _isSyncingUi = false;
+            }
+
+            SyncValidationAndStatusUi();
+        }
+    }
+
+    private void NumberBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        double val = args.NewValue;
+        if (ReferenceEquals(sender, ProbeIntervalBox)) _viewModel.ProbeIntervalMs = val;
+        else if (ReferenceEquals(sender, ProbeTimeoutBox)) _viewModel.ProbeTimeoutMs = val;
+        else if (ReferenceEquals(sender, FailoverThresholdBox)) _viewModel.FailoverThreshold = val;
+        else if (ReferenceEquals(sender, RecoveryThresholdBox)) _viewModel.RecoveryThreshold = val;
+        else if (ReferenceEquals(sender, WifiFailoverThresholdBox)) _viewModel.WifiFailoverThreshold = val;
+        else if (ReferenceEquals(sender, WifiRoamCooldownBox)) _viewModel.WifiRoamCooldownSec = val;
+        else if (ReferenceEquals(sender, ToastCooldownBox)) _viewModel.ToastCooldownSec = val;
+        else if (ReferenceEquals(sender, PrimaryActiveMetricBox)) _viewModel.PrimaryActiveMetric = val;
+        else if (ReferenceEquals(sender, PrimaryInactiveMetricBox)) _viewModel.PrimaryInactiveMetric = val;
+        else if (ReferenceEquals(sender, SecondaryActiveMetricBox)) _viewModel.SecondaryActiveMetric = val;
+        else if (ReferenceEquals(sender, SecondaryInactiveMetricBox)) _viewModel.SecondaryInactiveMetric = val;
+    }
+
+    private void WifiSsidInput_GotFocus(object sender, RoutedEventArgs e)
+    {
+        UpdateWifiSuggestions(WifiSsidInput.Text);
+        WifiSsidInput.IsSuggestionListOpen = true;
+    }
+
+    private void WifiSsidInput_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
+        {
+            UpdateWifiSuggestions(sender.Text);
+        }
+    }
+
+    private void WifiSsidInput_SuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
+    {
+        if (args.SelectedItem is string chosen)
+        {
+            sender.Text = chosen;
+        }
+    }
+
+    private void UpdateWifiSuggestions(string query)
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        string trimmed = query?.Trim() ?? string.Empty;
+        List<string> matches = _viewModel.AvailableWifiProfiles
+            .Where(p => !_viewModel.WifiPrioritySsids.Contains(p, StringComparer.Ordinal))
+            .Where(p => string.IsNullOrEmpty(trimmed) || p.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        WifiSsidInput.ItemsSource = matches;
+    }
+
+    private void AddWifiButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        (bool added, string? errorKey) = _viewModel.AddWifiSsid(WifiSsidInput.Text);
+        if (added)
+        {
+            WifiSsidInput.Text = string.Empty;
+            SetInlineError(WifiErrorText, null);
+        }
+        else
+        {
+            SetInlineError(WifiErrorText, errorKey);
+        }
+    }
+
+    private void MoveWifiUp_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || sender is not Button btn || btn.Tag is not string ssid)
+        {
+            return;
+        }
+
+        int idx = _viewModel.WifiPrioritySsids.IndexOf(ssid);
+        _viewModel.MoveWifiSsidUp(idx);
+    }
+
+    private void MoveWifiDown_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || sender is not Button btn || btn.Tag is not string ssid)
+        {
+            return;
+        }
+
+        int idx = _viewModel.WifiPrioritySsids.IndexOf(ssid);
+        _viewModel.MoveWifiSsidDown(idx);
+    }
+
+    private void RemoveWifi_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || sender is not Button btn || btn.Tag is not string ssid)
+        {
+            return;
+        }
+
+        int idx = _viewModel.WifiPrioritySsids.IndexOf(ssid);
+        _viewModel.RemoveWifiSsid(idx);
+    }
+
+    private void WifiPriorityListView_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (_services is null || args.ItemContainer.ContentTemplateRoot is not Grid grid)
+        {
+            return;
+        }
+
+        var buttons = grid.Children.OfType<Button>().ToList();
+        if (buttons.Count >= 3)
+        {
+            AutomationProperties.SetName(buttons[0], _services.Localizer["Settings.WifiMoveUp"]);
+            AutomationProperties.SetName(buttons[1], _services.Localizer["Settings.WifiMoveDown"]);
+            AutomationProperties.SetName(buttons[2], _services.Localizer["Settings.WifiRemove"]);
+        }
+    }
+
+    private void ProbeTargetInput_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            TryAddProbeTarget();
+        }
+    }
+
+    private void AddProbeTargetButton_Click(object sender, RoutedEventArgs e) =>
+        TryAddProbeTarget();
+
+    private void TryAddProbeTarget()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        (bool added, string? errorKey) = _viewModel.AddProbeTarget(ProbeTargetInput.Text);
+        if (added)
+        {
+            ProbeTargetInput.Text = string.Empty;
+            SetInlineError(ProbeTargetErrorText, _viewModel.ProbeTargetsErrorKey);
+        }
+        else
+        {
+            SetInlineError(ProbeTargetErrorText, errorKey);
+        }
+    }
+
+    private void RemoveProbeTarget_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || sender is not Button btn || btn.Tag is not string target)
+        {
+            return;
+        }
+
+        int idx = _viewModel.ProbeTargets.IndexOf(target);
+        _viewModel.RemoveProbeTarget(idx);
+    }
+
+    private void ProbeTargetsListView_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (_services is null || args.ItemContainer.ContentTemplateRoot is not Grid grid)
+        {
+            return;
+        }
+
+        Button? removeButton = grid.Children.OfType<Button>().FirstOrDefault();
+        if (removeButton is not null)
+        {
+            AutomationProperties.SetName(removeButton, _services.Localizer["Settings.ProbeTargetRemove"]);
+        }
+    }
+
+    private void RestoreDefaultsButton_Click(object sender, RoutedEventArgs e)
+    {
+        RestoreDefaultsButton.Visibility = Visibility.Collapsed;
+        RestoreConfirmPanel.Visibility = Visibility.Visible;
+    }
+
+    private void ConfirmRestoreButton_Click(object sender, RoutedEventArgs e)
+    {
+        RestoreConfirmPanel.Visibility = Visibility.Collapsed;
+        RestoreDefaultsButton.Visibility = Visibility.Visible;
+
+        _viewModel?.RestoreDefaults();
+        SyncAllControlsFromViewModel();
+    }
+
+    private void CancelRestoreButton_Click(object sender, RoutedEventArgs e)
+    {
+        RestoreConfirmPanel.Visibility = Visibility.Collapsed;
+        RestoreDefaultsButton.Visibility = Visibility.Visible;
+    }
+
+    private void DiscardButton_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel?.Discard();
+        SyncAllControlsFromViewModel();
+    }
+
+    private async void SaveButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        await _viewModel.SaveAsync();
+        SyncAllControlsFromViewModel();
     }
 }
