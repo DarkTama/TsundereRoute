@@ -6,11 +6,10 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/DarkTama/TsundereRoute/internal/sysexec"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -48,14 +47,13 @@ func (w *WindowsNotifier) Notify(n Notification) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		cmd := exec.CommandContext(ctx, "powershell.exe",
+		cmd := sysexec.CommandContext(ctx, "powershell.exe",
 			"-NoProfile",
 			"-NonInteractive",
 			"-ExecutionPolicy", "Bypass",
 			"-Command", toastPowerShellScript,
 		)
 		cmd.Stdin = strings.NewReader(xmlPayload)
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 
 		out, err := cmd.CombinedOutput()
 		if err != nil {
