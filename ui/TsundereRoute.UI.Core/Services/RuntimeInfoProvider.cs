@@ -27,12 +27,12 @@ public sealed class RuntimeInfoProvider : IRuntimeInfoProvider
         PropertyNameCaseInsensitive = true
     };
 
-    private readonly string _runtimeFilePath;
+    private readonly IReadOnlyList<string> _runtimeFilePaths;
     private readonly Func<int, bool> _isProcessAlive;
     private readonly object _sync = new();
     private readonly bool _watchFile;
 
-    private FileSystemWatcher? _watcher;
+    private readonly Dictionary<string, FileSystemWatcher> _watchers = new(StringComparer.OrdinalIgnoreCase);
     private Timer? _debounceTimer;
     private RuntimeInfo? _current;
     private bool _disposed;
@@ -40,18 +40,19 @@ public sealed class RuntimeInfoProvider : IRuntimeInfoProvider
     public RuntimeInfoProvider(
         string? runtimeFilePath = null,
         Func<int, bool>? isProcessAlive = null,
-        bool watchFile = true)
+        bool watchFile = true,
+        IReadOnlyList<string>? runtimeFilePaths = null)
     {
-        _runtimeFilePath = string.IsNullOrWhiteSpace(runtimeFilePath)
-            ? GetDefaultRuntimeFilePath()
-            : runtimeFilePath;
+        _runtimeFilePaths = !string.IsNullOrWhiteSpace(runtimeFilePath)
+            ? new[] { runtimeFilePath }
+            : runtimeFilePaths ?? GetDefaultRuntimeFilePaths();
         _isProcessAlive = isProcessAlive ?? DefaultIsProcessAlive;
         _watchFile = watchFile;
 
         RefreshInternal(raiseEventIfChanged: false);
         if (_watchFile)
         {
-            TryStartWatcher();
+            TryStartWatchers();
         }
     }
 
@@ -60,8 +61,18 @@ public sealed class RuntimeInfoProvider : IRuntimeInfoProvider
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "TsundereRoute");
 
-    public static string GetDefaultRuntimeFilePath() =>
-        Path.Combine(GetDefaultDataDirectory(), "runtime.json");
+    /// <summary>
+    /// The Windows service's file under ProgramData, then the per-user file of a
+    /// foreground (development) backend.
+    /// </summary>
+    public static IReadOnlyList<string> GetDefaultRuntimeFilePaths() => new[]
+    {
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "TsundereRoute",
+            "runtime.json"),
+        Path.Combine(GetDefaultDataDirectory(), "runtime.json")
+    };
 
     public RuntimeInfo? Current
     {
@@ -84,9 +95,9 @@ public sealed class RuntimeInfoProvider : IRuntimeInfoProvider
 
     public RuntimeInfo? Refresh()
     {
-        if (_watchFile && _watcher is null)
+        if (_watchFile)
         {
-            TryStartWatcher();
+            TryStartWatchers();
         }
 
         return RefreshInternal(raiseEventIfChanged: true);
@@ -111,9 +122,23 @@ public sealed class RuntimeInfoProvider : IRuntimeInfoProvider
         return parsed;
     }
 
+    // First valid file wins; a stale one (dead PID) falls through to the next.
     private RuntimeInfo? ReadAndValidate()
     {
-        if (!File.Exists(_runtimeFilePath))
+        foreach (string path in _runtimeFilePaths)
+        {
+            if (ReadAndValidate(path) is { } info)
+            {
+                return info;
+            }
+        }
+
+        return null;
+    }
+
+    private RuntimeInfo? ReadAndValidate(string path)
+    {
+        if (!File.Exists(path))
         {
             return null;
         }
@@ -122,7 +147,7 @@ public sealed class RuntimeInfoProvider : IRuntimeInfoProvider
         {
             try
             {
-                using FileStream stream = new(_runtimeFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 RuntimeInfo? info = JsonSerializer.Deserialize<RuntimeInfo>(stream, JsonOptions);
                 return Validate(info);
             }
@@ -173,43 +198,51 @@ public sealed class RuntimeInfoProvider : IRuntimeInfoProvider
         return info with { BaseUrl = info.BaseUrl.TrimEnd('/') };
     }
 
-    private void TryStartWatcher()
+    private void TryStartWatchers()
     {
         lock (_sync)
         {
-            if (_disposed || _watcher is not null)
+            if (_disposed)
             {
                 return;
             }
 
-            string? directory = Path.GetDirectoryName(_runtimeFilePath);
-            string fileName = Path.GetFileName(_runtimeFilePath);
-            if (string.IsNullOrEmpty(directory) || string.IsNullOrEmpty(fileName) || !Directory.Exists(directory))
+            foreach (string path in _runtimeFilePaths)
             {
-                return;
-            }
-
-            try
-            {
-                FileSystemWatcher watcher = new(directory, fileName)
+                if (_watchers.ContainsKey(path))
                 {
-                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime | NotifyFilters.Size,
-                    IncludeSubdirectories = false,
-                    EnableRaisingEvents = true
-                };
+                    continue;
+                }
 
-                watcher.Changed += OnFileEvent;
-                watcher.Created += OnFileEvent;
-                watcher.Deleted += OnFileEvent;
-                watcher.Renamed += OnFileEvent;
-                _watcher = watcher;
-            }
-            catch (IOException)
-            {
-                // Directory unavailable; caller refresh will retry later.
-            }
-            catch (UnauthorizedAccessException)
-            {
+                string? directory = Path.GetDirectoryName(path);
+                string fileName = Path.GetFileName(path);
+                if (string.IsNullOrEmpty(directory) || string.IsNullOrEmpty(fileName) || !Directory.Exists(directory))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    FileSystemWatcher watcher = new(directory, fileName)
+                    {
+                        NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime | NotifyFilters.Size,
+                        IncludeSubdirectories = false,
+                        EnableRaisingEvents = true
+                    };
+
+                    watcher.Changed += OnFileEvent;
+                    watcher.Created += OnFileEvent;
+                    watcher.Deleted += OnFileEvent;
+                    watcher.Renamed += OnFileEvent;
+                    _watchers[path] = watcher;
+                }
+                catch (IOException)
+                {
+                    // Directory unavailable; caller refresh will retry later.
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
             }
         }
     }
@@ -296,16 +329,17 @@ public sealed class RuntimeInfoProvider : IRuntimeInfoProvider
             _debounceTimer?.Dispose();
             _debounceTimer = null;
 
-            if (_watcher is not null)
+            foreach (FileSystemWatcher watcher in _watchers.Values)
             {
-                _watcher.EnableRaisingEvents = false;
-                _watcher.Changed -= OnFileEvent;
-                _watcher.Created -= OnFileEvent;
-                _watcher.Deleted -= OnFileEvent;
-                _watcher.Renamed -= OnFileEvent;
-                _watcher.Dispose();
-                _watcher = null;
+                watcher.EnableRaisingEvents = false;
+                watcher.Changed -= OnFileEvent;
+                watcher.Created -= OnFileEvent;
+                watcher.Deleted -= OnFileEvent;
+                watcher.Renamed -= OnFileEvent;
+                watcher.Dispose();
             }
+
+            _watchers.Clear();
         }
     }
 

@@ -5,7 +5,9 @@ namespace TsundereRoute.UI.Core.Models;
 public enum LaunchAction
 {
     ShowMainWindow,
-    ToggleWidget
+    ToggleWidget,
+    /// <summary>Start hidden: tray icon only.</summary>
+    TrayOnly
 }
 
 public sealed record CommandLineOptions(LaunchAction Action, string? Page = null)
@@ -26,6 +28,19 @@ public sealed record CommandLineOptions(LaunchAction Action, string? Page = null
             if (arg.Equals("--widget", StringComparison.OrdinalIgnoreCase))
             {
                 action = LaunchAction.ToggleWidget;
+                continue;
+            }
+
+            if (arg.Equals("--tray", StringComparison.OrdinalIgnoreCase))
+            {
+                action = LaunchAction.TrayOnly;
+                continue;
+            }
+
+            // A click on a toast started the app; the click itself decides what to show.
+            if (arg.StartsWith("----AppNotificationActivated", StringComparison.OrdinalIgnoreCase))
+            {
+                action = LaunchAction.TrayOnly;
                 continue;
             }
 
@@ -71,6 +86,24 @@ public sealed record CommandLineOptions(LaunchAction Action, string? Page = null
         }
 
         return Parse(tokens);
+    }
+
+    /// <summary>
+    /// The value of "--autostart on|off|register", which changes the sign-in
+    /// entry and exits without opening the app. Null when absent or unknown.
+    /// </summary>
+    public static string? ParseAutostartCommand(IReadOnlyList<string> args)
+    {
+        for (int i = 0; i + 1 < args.Count; i++)
+        {
+            if (args[i].Equals("--autostart", StringComparison.OrdinalIgnoreCase))
+            {
+                string value = args[i + 1].Trim().ToLowerInvariant();
+                return value is "on" or "off" or "register" ? value : null;
+            }
+        }
+
+        return null;
     }
 
     public static string? NormalizePage(string? raw)

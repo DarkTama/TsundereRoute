@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.Services;
 using TsundereRoute.UI.Core.Settings;
@@ -21,6 +22,9 @@ public sealed partial class SettingsPage : Page
     private SettingsViewModel? _viewModel;
     private bool _isSyncingUi;
     private bool _isUnsavedBarStacked;
+    private string _activeUser = string.Empty;
+    private bool _isSyncingAutostart;
+    private readonly StartupRegistration _startup = StartupRegistration.ForCurrentProcess();
 
     public SettingsPage()
     {
@@ -52,8 +56,85 @@ public sealed partial class SettingsPage : Page
         SyncAllControlsFromViewModel();
         UpdateResponsiveLayout(ActualWidth);
 
+        SyncAutostartToggle();
+
         await _viewModel.LoadAsync();
         SyncAllControlsFromViewModel();
+        await LoadActiveUserAsync(_services);
+    }
+
+    // Autostart is a per-user registry entry, so it applies at once instead of
+    // waiting for Save. Task Manager can change it too, hence the re-read.
+    private void SyncAutostartToggle()
+    {
+        _isSyncingAutostart = true;
+        try
+        {
+            AutostartToggleSwitch.IsOn = _startup.IsEnabled;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            AutostartToggleSwitch.IsEnabled = false;
+        }
+        finally
+        {
+            _isSyncingAutostart = false;
+        }
+    }
+
+    private void AutostartToggleSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingAutostart || _services is null || AutostartToggleSwitch.IsOn == _startup.IsEnabled)
+        {
+            return;
+        }
+
+        try
+        {
+            if (AutostartToggleSwitch.IsOn)
+            {
+                _startup.Enable();
+            }
+            else
+            {
+                _startup.Disable();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            FeedbackInfoBar.Severity = InfoBarSeverity.Error;
+            FeedbackInfoBar.Message = _services.Localizer.Format("Settings.AutostartError", ex.Message);
+            FeedbackInfoBar.IsOpen = true;
+            SyncAutostartToggle();
+        }
+    }
+
+    private async Task LoadActiveUserAsync(AppServices services)
+    {
+        try
+        {
+            HealthResponse health = await services.ApiClient.GetHealthAsync();
+            _activeUser = health.ActiveUser;
+            UpdateConfigPathDescription();
+        }
+        catch (Exception)
+        {
+            // The connection banner already reports an unreachable backend.
+        }
+    }
+
+    private void UpdateConfigPathDescription()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        ILocalizer loc = _services.Localizer;
+        string location = loc["Settings.ConfigPathUnavailable"];
+        ConfigPathCard.Description = _activeUser.Length == 0
+            ? location
+            : $"{loc.Format("Settings.ConfigPathActiveUser", _activeUser)} {location}";
     }
 
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -185,7 +266,8 @@ public sealed partial class SettingsPage : Page
         ToastCard.Description = loc["Settings.ToastDescription"];
         RecoveryNotifyCard.Header = loc["Settings.RecoveryNotifyLabel"];
         RecoveryNotifyCard.Description = loc["Settings.RecoveryNotifyDescription"];
-        TrayAutostartHintText.Text = loc["Settings.TrayAutostartHint"];
+        AutostartCard.Header = loc["Settings.AutostartLabel"];
+        AutostartCard.Description = loc["Settings.AutostartDescription"];
 
         // Connections
         ConnectionsSectionHeader.Text = loc["Settings.Section.Connections"];
@@ -257,7 +339,7 @@ public sealed partial class SettingsPage : Page
         // About this config
         AboutConfigSectionHeader.Text = loc["Settings.Section.AboutConfig"];
         ConfigPathCard.Header = loc["Settings.ConfigPathLabel"];
-        ConfigPathCard.Description = loc["Settings.ConfigPathUnavailable"];
+        UpdateConfigPathDescription();
         RestoreDefaultsCard.Header = loc["Settings.RestoreDefaultsLabel"];
         RestoreDefaultsCard.Description = loc["Settings.RestoreDefaultsDescription"];
         RestoreDefaultsButton.Content = loc["Settings.RestoreDefaultsButton"];
