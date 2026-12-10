@@ -144,6 +144,13 @@ public sealed partial class MainWindow : Window
         return new RectInt32(x, y, width, height);
     }
 
+    private void NavView_DisplayModeChanged(NavigationView sender, NavigationViewDisplayModeChangedEventArgs args)
+    {
+        NavContentGrid.Margin = args.DisplayMode == NavigationViewDisplayMode.Minimal
+            ? new Thickness(0, 40, 0, 0)
+            : new Thickness(0);
+    }
+
     private void SyncNavigationSelection(string pageKey)
     {
         object? targetItem = pageKey switch

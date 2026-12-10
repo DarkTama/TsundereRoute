@@ -359,7 +359,7 @@ public sealed partial class PingLatencyChart : UserControl
         });
         items.Add(lossItem);
 
-        const int itemsPerRow = 4;
+        int itemsPerRow = LegendPanel.ActualWidth > 0 && LegendPanel.ActualWidth < 560 ? 2 : 4;
         for (int i = 0; i < items.Count; i += itemsPerRow)
         {
             StackPanel row = new()

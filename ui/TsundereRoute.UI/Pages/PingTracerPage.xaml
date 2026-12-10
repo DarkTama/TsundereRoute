@@ -3,266 +3,320 @@
     x:Class="TsundereRoute.UI.Pages.PingTracerPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:controls="using:TsundereRoute.UI.Pages.PingTracer">
+    xmlns:controls="using:TsundereRoute.UI.Pages.PingTracer"
+    SizeChanged="Page_SizeChanged">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="24,16,24,24" Spacing="16" MaxWidth="960" HorizontalAlignment="Stretch">
-            <!-- Header -->
-            <Grid ColumnSpacing="12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+    <ScrollViewer
+        VerticalScrollBarVisibility="Auto"
+        HorizontalScrollBarVisibility="Disabled"
+        HorizontalScrollMode="Disabled">
+        <Grid Padding="24,16,24,24">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MaxWidth="1000" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
-                <TextBlock
-                    x:Name="PageTitleText"
-                    Grid.Column="0"
-                    Style="{StaticResource TitleTextBlockStyle}"
-                    VerticalAlignment="Center" />
+            <StackPanel Grid.Column="0" Spacing="16" HorizontalAlignment="Stretch">
+                <!-- Header -->
+                <Grid ColumnSpacing="12" RowSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition x:Name="HeaderActionsColumn" Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
+                    <TextBlock
+                        x:Name="PageTitleText"
+                        Grid.Row="0"
+                        Grid.Column="0"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        TextTrimming="CharacterEllipsis"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel
+                        x:Name="HeaderActionsPanel"
+                        Grid.Row="0"
+                        Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="12"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center">
+                        <Border
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10,4"
+                            VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Ellipse x:Name="StatusDot" Width="8" Height="8" VerticalAlignment="Center" />
+                                <TextBlock x:Name="StatusText" Style="{StaticResource CaptionTextBlockStyle}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Button
+                            x:Name="ToggleRunningButton"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="ToggleRunningButton_Click"
+                            VerticalAlignment="Center" />
+
+                        <Button
+                            x:Name="ExportCsvButton"
+                            Click="ExportCsvButton_Click"
+                            VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xEDE1;" FontSize="14" />
+                                <TextBlock x:Name="ExportCsvButtonText" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Inline Feedback InfoBar -->
+                <InfoBar
+                    x:Name="FeedbackInfoBar"
+                    IsOpen="False"
+                    IsClosable="True" />
+
+                <!-- Controls Card: Presets, Interval, Window, Add Target -->
                 <Border
-                    Grid.Column="1"
-                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="10,4"
-                    VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Ellipse x:Name="StatusDot" Width="8" Height="8" VerticalAlignment="Center" />
-                        <TextBlock x:Name="StatusText" Style="{StaticResource CaptionTextBlockStyle}" />
+                    CornerRadius="8"
+                    Padding="16">
+                    <StackPanel Spacing="12">
+                        <!-- Row 1: Presets -->
+                        <Grid ColumnSpacing="8" RowSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition x:Name="PresetActionsColumn" Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <StackPanel
+                                x:Name="PresetSelectGroup"
+                                Grid.Row="0"
+                                Grid.Column="0"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                VerticalAlignment="Center">
+                                <TextBlock
+                                    x:Name="PresetLabelText"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    VerticalAlignment="Center" />
+                                <ComboBox
+                                    x:Name="PresetComboBox"
+                                    MinWidth="140"
+                                    SelectionChanged="PresetComboBox_SelectionChanged" />
+                            </StackPanel>
+
+                            <Grid
+                                x:Name="PresetSaveGroup"
+                                Grid.Row="0"
+                                Grid.Column="1"
+                                ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox
+                                    x:Name="PresetNameTextBox"
+                                    Grid.Column="0"
+                                    MinWidth="110"
+                                    HorizontalAlignment="Stretch" />
+                                <Button
+                                    x:Name="SavePresetButton"
+                                    Grid.Column="1"
+                                    Click="SavePresetButton_Click" />
+                                <Button
+                                    x:Name="DeletePresetButton"
+                                    Grid.Column="2"
+                                    Click="DeletePresetButton_Click" />
+                            </Grid>
+                        </Grid>
+
+                        <!-- Row 2: Add Target, Interval, Window -->
+                        <Grid ColumnSpacing="8" RowSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition x:Name="SamplingControlsColumn" Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <Grid
+                                x:Name="AddTargetGroup"
+                                Grid.Row="0"
+                                Grid.Column="0"
+                                ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox
+                                    x:Name="NewTargetTextBox"
+                                    Grid.Column="0"
+                                    KeyDown="NewTargetTextBox_KeyDown" />
+                                <Button
+                                    x:Name="AddTargetButton"
+                                    Grid.Column="1"
+                                    Click="AddTargetButton_Click" />
+                            </Grid>
+
+                            <StackPanel
+                                x:Name="SamplingControlsGroup"
+                                Grid.Row="0"
+                                Grid.Column="1"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                VerticalAlignment="Center">
+                                <TextBlock
+                                    x:Name="IntervalLabelText"
+                                    Margin="4,0,0,0"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    VerticalAlignment="Center" />
+                                <ComboBox
+                                    x:Name="IntervalComboBox"
+                                    MinWidth="92"
+                                    SelectionChanged="IntervalComboBox_SelectionChanged" />
+
+                                <TextBlock
+                                    x:Name="WindowLabelText"
+                                    Margin="4,0,0,0"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    VerticalAlignment="Center" />
+                                <ComboBox
+                                    x:Name="WindowComboBox"
+                                    MinWidth="92"
+                                    SelectionChanged="WindowComboBox_SelectionChanged" />
+                            </StackPanel>
+                        </Grid>
                     </StackPanel>
                 </Border>
 
-                <Button
-                    x:Name="ToggleRunningButton"
-                    Grid.Column="2"
-                    Style="{StaticResource AccentButtonStyle}"
-                    Click="ToggleRunningButton_Click"
-                    VerticalAlignment="Center" />
-
-                <Button
-                    x:Name="ExportCsvButton"
-                    Grid.Column="3"
-                    Click="ExportCsvButton_Click"
-                    VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xEDE1;" FontSize="14" />
-                        <TextBlock x:Name="ExportCsvButtonText" />
+                <!-- Live Chart Card -->
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="16">
+                    <StackPanel Spacing="12">
+                        <TextBlock
+                            x:Name="ChartTitleText"
+                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <controls:PingLatencyChart x:Name="LatencyChart" />
                     </StackPanel>
-                </Button>
-            </Grid>
+                </Border>
 
-            <!-- Inline Feedback InfoBar -->
-            <InfoBar
-                x:Name="FeedbackInfoBar"
-                IsOpen="False"
-                IsClosable="True" />
+                <!-- Stats Table Card -->
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="16">
+                    <StackPanel Spacing="8">
+                        <!-- Table Header -->
+                        <Grid ColumnSpacing="6" Padding="8,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="2*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="36" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="ColTargetText" Grid.Column="1" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ColCurrentText" Grid.Column="2" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ColAvgText" Grid.Column="3" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ColMinText" Grid.Column="4" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ColMaxText" Grid.Column="5" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ColJitterText" Grid.Column="6" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ColLossText" Grid.Column="7" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                        </Grid>
 
-            <!-- Controls Card: Presets, Interval, Window, Add Target -->
-            <Border
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="16">
-                <StackPanel Spacing="12">
-                    <!-- Row 1: Presets -->
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                        <TextBlock
-                            x:Name="PresetLabelText"
-                            Grid.Column="0"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            VerticalAlignment="Center" />
-                        <ComboBox
-                            x:Name="PresetComboBox"
-                            Grid.Column="1"
-                            MinWidth="140"
-                            SelectionChanged="PresetComboBox_SelectionChanged" />
-                        <TextBox
-                            x:Name="PresetNameTextBox"
-                            Grid.Column="2"
-                            MinWidth="120"
-                            HorizontalAlignment="Stretch" />
-                        <Button
-                            x:Name="SavePresetButton"
-                            Grid.Column="3"
-                            Click="SavePresetButton_Click" />
-                        <Button
-                            x:Name="DeletePresetButton"
-                            Grid.Column="4"
-                            Click="DeletePresetButton_Click" />
-                    </Grid>
+                        <ListView
+                            x:Name="StatsListView"
+                            SelectionMode="None">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="8,4" />
+                                    <Setter Property="MinHeight" Value="36" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="2*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="36" />
+                                        </Grid.ColumnDefinitions>
 
-                    <!-- Row 2: Add Target, Interval, Window -->
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                                        <Ellipse
+                                            Grid.Column="0"
+                                            Width="10"
+                                            Height="10"
+                                            Fill="{Binding SwatchBrush}"
+                                            VerticalAlignment="Center" />
 
-                        <TextBox
-                            x:Name="NewTargetTextBox"
-                            Grid.Column="0"
-                            KeyDown="NewTargetTextBox_KeyDown" />
-                        <Button
-                            x:Name="AddTargetButton"
-                            Grid.Column="1"
-                            Click="AddTargetButton_Click" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Text="{Binding DisplayName}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis"
+                                            VerticalAlignment="Center" />
 
-                        <TextBlock
-                            x:Name="IntervalLabelText"
-                            Grid.Column="2"
-                            Margin="8,0,0,0"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            VerticalAlignment="Center" />
-                        <ComboBox
-                            x:Name="IntervalComboBox"
-                            Grid.Column="3"
-                            MinWidth="96"
-                            SelectionChanged="IntervalComboBox_SelectionChanged" />
+                                        <TextBlock Grid.Column="2" Text="{Binding CurrentText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="3" Text="{Binding AvgText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="4" Text="{Binding MinText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="5" Text="{Binding MaxText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="6" Text="{Binding JitterText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="7" Text="{Binding LossText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
 
-                        <TextBlock
-                            x:Name="WindowLabelText"
-                            Grid.Column="4"
-                            Margin="8,0,0,0"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            VerticalAlignment="Center" />
-                        <ComboBox
-                            x:Name="WindowComboBox"
-                            Grid.Column="5"
-                            MinWidth="96"
-                            SelectionChanged="WindowComboBox_SelectionChanged" />
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <!-- Live Chart Card -->
-            <Border
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="16">
-                <StackPanel Spacing="12">
-                    <TextBlock
-                        x:Name="ChartTitleText"
-                        Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <controls:PingLatencyChart x:Name="LatencyChart" />
-                </StackPanel>
-            </Border>
-
-            <!-- Stats Table Card -->
-            <Border
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="16">
-                <StackPanel Spacing="8">
-                    <!-- Table Header -->
-                    <Grid ColumnSpacing="8" Padding="8,4">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="16" />
-                            <ColumnDefinition Width="2*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="36" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="ColTargetText" Grid.Column="1" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock x:Name="ColCurrentText" Grid.Column="2" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" />
-                        <TextBlock x:Name="ColAvgText" Grid.Column="3" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" />
-                        <TextBlock x:Name="ColMinText" Grid.Column="4" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" />
-                        <TextBlock x:Name="ColMaxText" Grid.Column="5" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" />
-                        <TextBlock x:Name="ColJitterText" Grid.Column="6" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" />
-                        <TextBlock x:Name="ColLossText" Grid.Column="7" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" />
-                    </Grid>
-
-                    <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                    <ListView
-                        x:Name="StatsListView"
-                        SelectionMode="None">
-                        <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="Padding" Value="8,4" />
-                                <Setter Property="MinHeight" Value="36" />
-                            </Style>
-                        </ListView.ItemContainerStyle>
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="16" />
-                                        <ColumnDefinition Width="2*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="36" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <Ellipse
-                                        Grid.Column="0"
-                                        Width="10"
-                                        Height="10"
-                                        Fill="{Binding SwatchBrush}"
-                                        VerticalAlignment="Center" />
-
-                                    <TextBlock
-                                        Grid.Column="1"
-                                        Text="{Binding DisplayName}"
-                                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                                        TextTrimming="CharacterEllipsis"
-                                        VerticalAlignment="Center" />
-
-                                    <TextBlock Grid.Column="2" Text="{Binding CurrentText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="3" Text="{Binding AvgText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="4" Text="{Binding MinText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="5" Text="{Binding MaxText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="6" Text="{Binding JitterText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="7" Text="{Binding LossText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-
-                                    <Button
-                                        Grid.Column="8"
-                                        Tag="{Binding Id}"
-                                        Click="RemoveTargetButton_Click"
-                                        AutomationProperties.Name="{Binding RemoveAutomationName}"
-                                        Padding="6"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center">
-                                        <FontIcon Glyph="&#xE711;" FontSize="12" />
-                                    </Button>
-                                </Grid>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
-                </StackPanel>
-            </Border>
-        </StackPanel>
+                                        <Button
+                                            Grid.Column="8"
+                                            Tag="{Binding Id}"
+                                            Click="RemoveTargetButton_Click"
+                                            AutomationProperties.Name="{Binding RemoveAutomationName}"
+                                            Padding="6"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center">
+                                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
     </ScrollViewer>
 </Page>

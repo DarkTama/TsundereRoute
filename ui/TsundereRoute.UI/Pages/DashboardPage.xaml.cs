@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
+using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -16,17 +18,58 @@ using TsundereRoute.UI.Services;
 
 namespace TsundereRoute.UI.Pages;
 
-public sealed class DashboardEventRow
+public sealed class DashboardEventRow : ObservableObject
 {
-    public string TimeText { get; init; } = string.Empty;
-    public string SeverityGlyph { get; init; } = "\uE946";
-    public Brush SeverityBrush { get; init; } = null!;
-    public string Title { get; init; } = string.Empty;
-    public string Message { get; init; } = string.Empty;
+    public DashboardEventRow(string level)
+    {
+        Level = level;
+    }
+
+    private string _timeText = string.Empty;
+    private string _severityGlyph = "\uE946";
+    private Brush _severityBrush = null!;
+    private string _title = string.Empty;
+    private string _message = string.Empty;
+
+    public string Level { get; set; }
+
+    public string TimeText
+    {
+        get => _timeText;
+        set => SetProperty(ref _timeText, value);
+    }
+
+    public string SeverityGlyph
+    {
+        get => _severityGlyph;
+        set => SetProperty(ref _severityGlyph, value);
+    }
+
+    public Brush SeverityBrush
+    {
+        get => _severityBrush;
+        set => SetProperty(ref _severityBrush, value);
+    }
+
+    public string Title
+    {
+        get => _title;
+        set => SetProperty(ref _title, value);
+    }
+
+    public string Message
+    {
+        get => _message;
+        set => SetProperty(ref _message, value);
+    }
 }
 
 public sealed partial class DashboardPage : Page
 {
+    private const double HeroStackThreshold = 480.0;
+    private const double ModeStackThreshold = 580.0;
+    private const double LinksStackThreshold = 680.0;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -41,11 +84,19 @@ public sealed partial class DashboardPage : Page
     private EngineStatus? _lastStatus;
     private CancellationTokenSource? _pageCts;
     private bool _isActionBusy;
+    private bool _isFetchingStatus;
+    private bool _fetchedPendingStatus;
+
+    private bool? _isHeroStacked;
+    private bool? _isModeStacked;
+    private bool? _isLinksStacked;
 
     public DashboardPage()
     {
         InitializeComponent();
+        _eventListModel.Events.CollectionChanged += OnEventModelCollectionChanged;
         EventsListView.ItemsSource = _eventRows;
+        ActualThemeChanged += (_, _) => RefreshEventRowBrushes();
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -64,8 +115,10 @@ public sealed partial class DashboardPage : Page
         _services.Localizer.LanguageChanged += OnLanguageChanged;
         _services.SummaryStore.PropertyChanged += OnSummaryPropertyChanged;
 
+        ApplyLocalizedText();
         StartEventsSse();
-        RefreshAll();
+        RefreshDynamicState();
+        UpdateResponsiveLayout(ActualWidth);
 
         if (_services.SummaryStore.IsConnected)
         {
@@ -88,6 +141,81 @@ public sealed partial class DashboardPage : Page
         _pageCts?.Cancel();
         _pageCts?.Dispose();
         _pageCts = null;
+    }
+
+    private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateResponsiveLayout(e.NewSize.Width);
+    }
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        if (width <= 0)
+        {
+            return;
+        }
+
+        bool stackHero = width < HeroStackThreshold;
+        if (_isHeroStacked != stackHero)
+        {
+            _isHeroStacked = stackHero;
+            if (stackHero)
+            {
+                HeroLatencyColumn.Width = new GridLength(0);
+                Grid.SetRow(HeroLatencyPanel, 1);
+                Grid.SetColumn(HeroLatencyPanel, 0);
+                HeroLatencyPanel.HorizontalAlignment = HorizontalAlignment.Left;
+                HeroLatencyValueText.HorizontalAlignment = HorizontalAlignment.Left;
+                HeroLatencyLabelText.HorizontalAlignment = HorizontalAlignment.Left;
+            }
+            else
+            {
+                HeroLatencyColumn.Width = GridLength.Auto;
+                Grid.SetRow(HeroLatencyPanel, 0);
+                Grid.SetColumn(HeroLatencyPanel, 1);
+                HeroLatencyPanel.HorizontalAlignment = HorizontalAlignment.Right;
+                HeroLatencyValueText.HorizontalAlignment = HorizontalAlignment.Right;
+                HeroLatencyLabelText.HorizontalAlignment = HorizontalAlignment.Right;
+            }
+        }
+
+        bool stackMode = width < ModeStackThreshold;
+        if (_isModeStacked != stackMode)
+        {
+            _isModeStacked = stackMode;
+            if (stackMode)
+            {
+                Grid.SetRow(ModeButtonsContainer, 1);
+                Grid.SetColumn(ModeButtonsContainer, 0);
+                Grid.SetColumnSpan(ModeButtonsContainer, 2);
+                ModeButtonsContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
+            }
+            else
+            {
+                Grid.SetRow(ModeButtonsContainer, 0);
+                Grid.SetColumn(ModeButtonsContainer, 1);
+                Grid.SetColumnSpan(ModeButtonsContainer, 1);
+                ModeButtonsContainer.HorizontalAlignment = HorizontalAlignment.Right;
+            }
+        }
+
+        bool stackLinks = width < LinksStackThreshold;
+        if (_isLinksStacked != stackLinks)
+        {
+            _isLinksStacked = stackLinks;
+            if (stackLinks)
+            {
+                LinksSecondColumn.Width = new GridLength(0);
+                Grid.SetRow(SecondaryLinkCard, 1);
+                Grid.SetColumn(SecondaryLinkCard, 0);
+            }
+            else
+            {
+                LinksSecondColumn.Width = new GridLength(1, GridUnitType.Star);
+                Grid.SetRow(SecondaryLinkCard, 0);
+                Grid.SetColumn(SecondaryLinkCard, 1);
+            }
+        }
     }
 
     private void StartEventsSse()
@@ -162,11 +290,12 @@ public sealed partial class DashboardPage : Page
 
     private async Task FetchFullStatusAsync()
     {
-        if (_services is null || _pageCts is null)
+        if (_services is null || _pageCts is null || _isFetchingStatus)
         {
             return;
         }
 
+        _isFetchingStatus = true;
         try
         {
             EngineStatus status = await _services.ApiClient.GetStatusAsync(_pageCts.Token);
@@ -181,16 +310,25 @@ public sealed partial class DashboardPage : Page
         catch (ApiException)
         {
         }
+        finally
+        {
+            _isFetchingStatus = false;
+        }
     }
 
     private void ApplyFullStatus(EngineStatus status)
     {
         _lastStatus = status;
+        _fetchedPendingStatus = status.PendingRecommendation is not null;
         _eventListModel.Update(status.RecentEvents);
-        RefreshAll();
+        RefreshDynamicState();
     }
 
-    private void OnLanguageChanged(object? sender, EventArgs e) => RefreshAll();
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        ApplyLocalizedText();
+        RefreshDynamicState();
+    }
 
     private void OnSummaryPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -199,19 +337,26 @@ public sealed partial class DashboardPage : Page
             return;
         }
 
+        bool isPending = _services.SummaryStore.Summary?.Pending == true;
+        if (!isPending)
+        {
+            _fetchedPendingStatus = false;
+        }
+
         if (e.PropertyName == nameof(SummaryStore.IsConnected) && _services.SummaryStore.IsConnected)
         {
             _ = FetchFullStatusAsync();
         }
-        else if (_services.SummaryStore.Summary?.Pending == true && _lastStatus?.PendingRecommendation is null)
+        else if (isPending && _lastStatus?.PendingRecommendation is null && !_fetchedPendingStatus)
         {
+            _fetchedPendingStatus = true;
             _ = FetchFullStatusAsync();
         }
 
-        RefreshAll();
+        RefreshDynamicState();
     }
 
-    private void RefreshAll()
+    private void ApplyLocalizedText()
     {
         if (_services is null)
         {
@@ -219,10 +364,6 @@ public sealed partial class DashboardPage : Page
         }
 
         var loc = _services.Localizer;
-        var store = _services.SummaryStore;
-        SummarySnapshot? summary = store.Summary;
-        bool isConnected = store.IsConnected;
-
         PageTitleText.Text = loc["Dashboard.Title"];
         RefreshButtonText.Text = loc["Dashboard.Refresh"];
         AutomationProperties.SetName(RefreshButton, loc["Dashboard.Refresh"]);
@@ -247,6 +388,19 @@ public sealed partial class DashboardPage : Page
         ClearEventsButton.Content = loc["Dashboard.Events.Clear"];
         AutomationProperties.SetName(ClearEventsButton, loc["Dashboard.Events.Clear"]);
         EventsEmptyText.Text = loc["Dashboard.Events.Empty"];
+    }
+
+    private void RefreshDynamicState()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        var loc = _services.Localizer;
+        var store = _services.SummaryStore;
+        SummarySnapshot? summary = store.Summary;
+        bool isConnected = store.IsConnected;
 
         RefreshButton.IsEnabled = isConnected;
 
@@ -426,32 +580,100 @@ public sealed partial class DashboardPage : Page
 
     private void UpdateEventsSection(bool isConnected)
     {
-        _eventRows.Clear();
-        foreach (EngineEvent ev in _eventListModel.Events)
-        {
-            string level = ev.Level?.ToLowerInvariant() ?? "info";
-            (string glyph, Brush brush) = level switch
-            {
-                "error" => ("\uEA39", StatusVisualHelper.GetStateBrush(ProbeStateKind.Down)),
-                "warn" or "warning" => ("\uE7BA", StatusVisualHelper.GetStateBrush(ProbeStateKind.Degraded)),
-                "success" => ("\uE73E", StatusVisualHelper.GetStateBrush(ProbeStateKind.Healthy)),
-                _ => ("\uE946", (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"])
-            };
-
-            _eventRows.Add(new DashboardEventRow
-            {
-                TimeText = ev.Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture),
-                SeverityGlyph = glyph,
-                SeverityBrush = brush,
-                Title = ev.Title,
-                Message = ev.Message
-            });
-        }
-
         bool hasEvents = _eventRows.Count > 0;
         EventsEmptyText.Visibility = hasEvents ? Visibility.Collapsed : Visibility.Visible;
         EventsListView.Visibility = hasEvents ? Visibility.Visible : Visibility.Collapsed;
         ClearEventsButton.IsEnabled = isConnected && hasEvents;
+    }
+
+    private void OnEventModelCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add when e.NewItems is not null:
+                for (int i = 0; i < e.NewItems.Count; i++)
+                {
+                    if (e.NewItems[i] is EngineEvent ev)
+                    {
+                        _eventRows.Insert(e.NewStartingIndex + i, CreateEventRow(ev));
+                    }
+                }
+
+                break;
+
+            case NotifyCollectionChangedAction.Remove when e.OldItems is not null:
+                for (int i = 0; i < e.OldItems.Count; i++)
+                {
+                    if (e.OldStartingIndex >= 0 && e.OldStartingIndex < _eventRows.Count)
+                    {
+                        _eventRows.RemoveAt(e.OldStartingIndex);
+                    }
+                }
+
+                break;
+
+            case NotifyCollectionChangedAction.Move when e.OldStartingIndex >= 0 && e.NewStartingIndex >= 0:
+                _eventRows.Move(e.OldStartingIndex, e.NewStartingIndex);
+                break;
+
+            case NotifyCollectionChangedAction.Replace when e.NewItems is not null && e.NewItems.Count > 0:
+                if (e.NewStartingIndex >= 0 &&
+                    e.NewStartingIndex < _eventRows.Count &&
+                    e.NewItems[0] is EngineEvent updated)
+                {
+                    ApplyEventToRow(_eventRows[e.NewStartingIndex], updated);
+                }
+
+                break;
+
+            case NotifyCollectionChangedAction.Reset:
+                _eventRows.Clear();
+                foreach (EngineEvent ev in _eventListModel.Events)
+                {
+                    _eventRows.Add(CreateEventRow(ev));
+                }
+
+                break;
+        }
+    }
+
+    private void RefreshEventRowBrushes()
+    {
+        foreach (DashboardEventRow row in _eventRows)
+        {
+            (_, Brush brush) = ResolveSeverityVisual(row.Level);
+            row.SeverityBrush = brush;
+        }
+    }
+
+    private static DashboardEventRow CreateEventRow(EngineEvent ev)
+    {
+        DashboardEventRow row = new(ev.Level ?? "info");
+        ApplyEventToRow(row, ev);
+        return row;
+    }
+
+    private static void ApplyEventToRow(DashboardEventRow row, EngineEvent ev)
+    {
+        string level = ev.Level ?? "info";
+        (string glyph, Brush brush) = ResolveSeverityVisual(level);
+        row.Level = level;
+        row.TimeText = ev.Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
+        row.SeverityGlyph = glyph;
+        row.SeverityBrush = brush;
+        row.Title = ev.Title;
+        row.Message = ev.Message;
+    }
+
+    private static (string Glyph, Brush Brush) ResolveSeverityVisual(string? level)
+    {
+        return (level?.ToLowerInvariant() ?? "info") switch
+        {
+            "error" => ("\uEA39", StatusVisualHelper.GetStateBrush(ProbeStateKind.Down)),
+            "warn" or "warning" => ("\uE7BA", StatusVisualHelper.GetStateBrush(ProbeStateKind.Degraded)),
+            "success" => ("\uE73E", StatusVisualHelper.GetStateBrush(ProbeStateKind.Healthy)),
+            _ => ("\uE946", (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"])
+        };
     }
 
     private async void ModeButton_Click(object sender, RoutedEventArgs e)
@@ -478,7 +700,7 @@ public sealed partial class DashboardPage : Page
             ActionErrorInfoBar.IsOpen = true;
         }
 
-        RefreshAll();
+        RefreshDynamicState();
     }
 
     private async void RecPrimaryActionButton_Click(object sender, RoutedEventArgs e)
@@ -506,7 +728,7 @@ public sealed partial class DashboardPage : Page
 
         _isActionBusy = true;
         ActionErrorInfoBar.IsOpen = false;
-        RefreshAll();
+        RefreshDynamicState();
 
         try
         {
@@ -535,7 +757,7 @@ public sealed partial class DashboardPage : Page
         finally
         {
             _isActionBusy = false;
-            RefreshAll();
+            RefreshDynamicState();
         }
     }
 
@@ -551,7 +773,7 @@ public sealed partial class DashboardPage : Page
         {
             await _services.ApiClient.ClearEventsAsync(_pageCts?.Token ?? CancellationToken.None);
             _eventListModel.Clear();
-            RefreshAll();
+            RefreshDynamicState();
         }
         catch (OperationCanceledException)
         {

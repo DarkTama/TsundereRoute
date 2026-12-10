@@ -1,3 +1,5 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using TsundereRoute.UI.Core.PingTracer;
 using Xunit;
 
@@ -272,5 +274,87 @@ public sealed class PingTracerLogicTests
             Math.Abs(mantissa - 2.0) < 1e-6 ||
             Math.Abs(mantissa - 5.0) < 1e-6,
             $"Step {step} (mantissa {mantissa}) is not 1/2/5 * 10^n");
+    }
+
+    [Fact]
+    public void StatsTableModel_UnchangedInput_EmitsNoCollectionOrPropertyNotifications()
+    {
+        PingStatsTableModel table = new();
+        PingStatsRowSnapshot row1 = new("1.1.1.1", 0, "Cloudflare", "12.0 ms", "12.0 ms", "10.0 ms", "14.0 ms", "1.0 ms", "0.0%", "Remove Cloudflare");
+        PingStatsRowSnapshot row2 = new("8.8.8.8", 1, "Google", "15.0 ms", "15.0 ms", "14.0 ms", "16.0 ms", "0.5 ms", "0.0%", "Remove Google");
+
+        table.Update([row1, row2]);
+
+        List<NotifyCollectionChangedEventArgs> collectionChanges = [];
+        List<string?> propertyChanges = [];
+        table.Rows.CollectionChanged += (_, args) => collectionChanges.Add(args);
+        foreach (PingStatsRowModel r in table.Rows)
+        {
+            r.PropertyChanged += (_, args) => propertyChanges.Add(args.PropertyName);
+        }
+
+        table.Update(
+        [
+            new("1.1.1.1", 0, "Cloudflare", "12.0 ms", "12.0 ms", "10.0 ms", "14.0 ms", "1.0 ms", "0.0%", "Remove Cloudflare"),
+            new("8.8.8.8", 1, "Google", "15.0 ms", "15.0 ms", "14.0 ms", "16.0 ms", "0.5 ms", "0.0%", "Remove Google")
+        ]);
+
+        Assert.Empty(collectionChanges);
+        Assert.Empty(propertyChanges);
+    }
+
+    [Fact]
+    public void StatsTableModel_ChangedStat_EmitsPropertyChangeOnlyWithNoReset()
+    {
+        PingStatsTableModel table = new();
+        PingStatsRowSnapshot initial = new("1.1.1.1", 0, "Cloudflare", "12.0 ms", "12.0 ms", "10.0 ms", "14.0 ms", "1.0 ms", "0.0%", "Remove Cloudflare");
+        table.Update([initial]);
+
+        PingStatsRowModel existingRow = table.Rows[0];
+        List<NotifyCollectionChangedEventArgs> collectionChanges = [];
+        List<string?> propertyChanges = [];
+        table.Rows.CollectionChanged += (_, args) => collectionChanges.Add(args);
+        ((INotifyPropertyChanged)existingRow).PropertyChanged += (_, args) => propertyChanges.Add(args.PropertyName);
+
+        PingStatsRowSnapshot updated = initial with { CurrentText = "18.5 ms", MaxText = "18.5 ms" };
+        table.Update([updated]);
+
+        Assert.Empty(collectionChanges);
+        Assert.Same(existingRow, table.Rows[0]);
+        Assert.Equal(["CurrentText", "MaxText"], propertyChanges);
+        Assert.Equal("18.5 ms", existingRow.CurrentText);
+        Assert.Equal("18.5 ms", existingRow.MaxText);
+        Assert.Equal("12.0 ms", existingRow.AvgText);
+    }
+
+    [Fact]
+    public void StatsTableModel_AddAndRemoveTarget_UpdatesInPlaceWithoutReset()
+    {
+        PingStatsTableModel table = new();
+        PingStatsRowSnapshot row1 = new("1.1.1.1", 0, "Cloudflare", "12.0 ms", "12.0 ms", "10.0 ms", "14.0 ms", "1.0 ms", "0.0%", "Remove Cloudflare");
+        PingStatsRowSnapshot row2 = new("8.8.8.8", 1, "Google", "15.0 ms", "15.0 ms", "14.0 ms", "16.0 ms", "0.5 ms", "0.0%", "Remove Google");
+        table.Update([row1]);
+
+        PingStatsRowModel firstRow = table.Rows[0];
+        List<NotifyCollectionChangedEventArgs> collectionChanges = [];
+        table.Rows.CollectionChanged += (_, args) => collectionChanges.Add(args);
+
+        // Add second target
+        table.Update([row1, row2]);
+        NotifyCollectionChangedEventArgs addChange = Assert.Single(collectionChanges);
+        Assert.Equal(NotifyCollectionChangedAction.Add, addChange.Action);
+        Assert.Equal(1, addChange.NewStartingIndex);
+        Assert.Same(firstRow, table.Rows[0]);
+
+        collectionChanges.Clear();
+
+        // Remove first target
+        table.Update([row2 with { ColorIndex = 0 }]);
+        NotifyCollectionChangedEventArgs removeChange = Assert.Single(collectionChanges);
+        Assert.Equal(NotifyCollectionChangedAction.Remove, removeChange.Action);
+        Assert.Equal(0, removeChange.OldStartingIndex);
+        Assert.Single(table.Rows);
+        Assert.Equal("8.8.8.8", table.Rows[0].Id);
+        Assert.Equal(0, table.Rows[0].ColorIndex);
     }
 }
