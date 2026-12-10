@@ -12,6 +12,7 @@ type AdapterDetail struct {
 	IfIndex            uint32
 	OperStatus         uint32
 	IPv4               net.IP
+	IPv4s              []net.IP
 	GatewayIPv4        net.IP
 	Metric             int
 	UseAutomaticMetric bool
@@ -27,9 +28,11 @@ func GetAdaptersAddressesNative() ([]AdapterDetail, error) {
 			IfIndex:            1,
 			OperStatus:         1,
 			IPv4:               net.ParseIP("192.168.1.100"),
+			IPv4s:              []net.IP{net.ParseIP("192.168.1.100")},
 			GatewayIPv4:        net.ParseIP("192.168.1.1"),
 			Metric:             10,
 			UseAutomaticMetric: false,
+			IfType:             6,
 		},
 		{
 			Name:               "Wi-Fi",
@@ -37,9 +40,11 @@ func GetAdaptersAddressesNative() ([]AdapterDetail, error) {
 			IfIndex:            2,
 			OperStatus:         1,
 			IPv4:               net.ParseIP("192.168.2.100"),
+			IPv4s:              []net.IP{net.ParseIP("192.168.2.100")},
 			GatewayIPv4:        net.ParseIP("192.168.2.1"),
 			Metric:             50,
 			UseAutomaticMetric: false,
+			IfType:             71,
 		},
 	}, nil
 }
