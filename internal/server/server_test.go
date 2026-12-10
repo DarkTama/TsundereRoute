@@ -106,24 +106,21 @@ func TestServerAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected /api/config to return 200, got %d", recConfig.Code)
 	}
 
-	// 4. Static asset check (GET / and GET /pingtracer)
+	// 4. Web UI routes are removed (GET / and GET /pingtracer return 404)
 	reqRoot := httptest.NewRequest(http.MethodGet, "/", nil)
 	recRoot := httptest.NewRecorder()
 	handler.ServeHTTP(recRoot, reqRoot)
 
-	if recRoot.Code != http.StatusOK {
-		t.Fatalf("expected / to return 200, got %d", recRoot.Code)
+	if recRoot.Code != http.StatusNotFound {
+		t.Fatalf("expected / to return 404, got %d", recRoot.Code)
 	}
 
 	reqTracer := httptest.NewRequest(http.MethodGet, "/pingtracer", nil)
 	recTracer := httptest.NewRecorder()
 	handler.ServeHTTP(recTracer, reqTracer)
 
-	if recTracer.Code != http.StatusOK {
-		t.Fatalf("expected /pingtracer to return 200, got %d", recTracer.Code)
-	}
-	if !strings.Contains(recTracer.Body.String(), "Ping Tracer") {
-		t.Errorf("expected /pingtracer to serve pingtracer.html, got: %s", recTracer.Body.String()[:100])
+	if recTracer.Code != http.StatusNotFound {
+		t.Fatalf("expected /pingtracer to return 404, got %d", recTracer.Code)
 	}
 
 	// 5. PingMon GET /api/pingmon/status
@@ -641,5 +638,58 @@ func TestSummaryStreamInitialEvent(t *testing.T) {
 	}
 	if updated.Mode != engine.ModeForceSecondary {
 		t.Fatalf("expected updated mode force_secondary, got %s", updated.Mode)
+	}
+}
+
+func TestQuitEndpoint(t *testing.T) {
+	const token = "quit-token"
+	cfg := config.DefaultConfig()
+	prober := probe.NewProber(cfg, nil)
+	eng := engine.NewEngine(cfg, nil, nil, prober)
+
+	quitCalled := make(chan struct{}, 1)
+	srv := NewServer(cfg, "", eng, nil, nil,
+		WithToken(token),
+		WithOnQuit(func() {
+			select {
+			case quitCalled <- struct{}{}:
+			default:
+			}
+		}),
+	)
+	handler := srv.Handler()
+
+	// Missing token -> 401
+	recUnauth := httptest.NewRecorder()
+	handler.ServeHTTP(recUnauth, httptest.NewRequest(http.MethodPost, "/api/quit", nil))
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated POST /api/quit: expected 401, got %d", recUnauth.Code)
+	}
+
+	// Wrong method -> 405
+	recMethod := httptest.NewRecorder()
+	handler.ServeHTTP(recMethod, authedReq(http.MethodGet, "/api/quit", token, nil))
+	if recMethod.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /api/quit: expected 405, got %d", recMethod.Code)
+	}
+
+	// Authorized POST -> 200 {"ok": true} and triggers onQuit
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, authedReq(http.MethodPost, "/api/quit", token, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/quit: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode /api/quit response: %v", err)
+	}
+	if body["ok"] != true {
+		t.Fatalf("expected ok=true, got %#v", body)
+	}
+
+	select {
+	case <-quitCalled:
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for onQuit callback")
 	}
 }

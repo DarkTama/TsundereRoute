@@ -101,9 +101,8 @@ func RegisterProtocol(exePath string) error {
 	return nil
 }
 
-// IsProtocolRegistered checks whether 'tsundereroute://' protocol is registered in HKCU
-func IsProtocolRegistered() bool {
-	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Classes\tsundereroute\shell\open\command`, registry.QUERY_VALUE)
+func isProtocolRegisteredIn(root registry.Key) bool {
+	key, err := registry.OpenKey(root, `Software\Classes\tsundereroute\shell\open\command`, registry.QUERY_VALUE)
 	if err != nil {
 		return false
 	}
@@ -111,4 +110,9 @@ func IsProtocolRegistered() bool {
 
 	val, _, err := key.GetStringValue("")
 	return err == nil && val != ""
+}
+
+// IsProtocolRegistered checks whether 'tsundereroute://' protocol is registered in HKLM or HKCU.
+func IsProtocolRegistered() bool {
+	return isProtocolRegisteredIn(registry.LOCAL_MACHINE) || isProtocolRegisteredIn(registry.CURRENT_USER)
 }

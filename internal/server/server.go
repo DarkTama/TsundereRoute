@@ -17,10 +17,9 @@ import (
 	"github.com/DarkTama/TsundereRoute/internal/pingmon"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
-	"github.com/DarkTama/TsundereRoute/web"
 )
 
-// Server is the HTTP server for the TsundereRoute dashboard and API
+// Server is the HTTP server for the TsundereRoute local API.
 type Server struct {
 	cfg        *config.Config
 	configPath string
@@ -31,6 +30,7 @@ type Server struct {
 	token      string
 	version    string
 	adaptersFn func() ([]routing.AdapterDetail, error)
+	onQuit     func()
 }
 
 // Option configures optional Server settings.
@@ -57,7 +57,14 @@ func WithAdaptersProvider(fn func() ([]routing.AdapterDetail, error)) Option {
 	}
 }
 
-// NewServer creates a new dashboard Server
+// WithOnQuit sets the callback invoked when POST /api/quit requests a clean shutdown.
+func WithOnQuit(fn func()) Option {
+	return func(s *Server) {
+		s.onQuit = fn
+	}
+}
+
+// NewServer creates a new local API Server.
 func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMgr *wifi.WifiManager, pmon *pingmon.Monitor, opts ...Option) *Server {
 	s := &Server{
 		cfg:        cfg,
@@ -97,7 +104,7 @@ func (s *Server) Start() error {
 	if !config.IsLoopbackAddr(s.httpServer.Addr) {
 		return fmt.Errorf("refusing to listen on non-loopback address %q", s.httpServer.Addr)
 	}
-	log.Printf("🎀 TsundereRoute Dashboard listening on http://%s", s.cfg.ListenAddr)
+	log.Printf("🎀 TsundereRoute local API listening on http://%s", s.cfg.ListenAddr)
 	return s.httpServer.ListenAndServe()
 }
 
@@ -113,6 +120,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/summary/stream", s.handleSummaryStream)
 	mux.HandleFunc("/api/adapters", s.handleAdapters)
 	mux.HandleFunc("/api/mode", s.handleMode)
+	mux.HandleFunc("/api/quit", s.handleQuit)
 
 	// REST API
 	mux.HandleFunc("/api/status", s.handleStatus)
@@ -134,41 +142,6 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/pingmon/preset/save", s.handlePingMonPresetSave)
 	mux.HandleFunc("/api/pingmon/preset/delete", s.handlePingMonPresetDelete)
 	mux.HandleFunc("/api/pingmon/export.csv", s.handlePingMonExportCSV)
-
-	// Embedded Static Assets
-	webFS, err := web.GetFileSystem()
-	if err != nil {
-		log.Printf("Warning: failed to load embedded web FS: %v", err)
-		return
-	}
-
-	fileServer := http.FileServer(webFS)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// If request is an API request that wasn't matched
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			http.NotFound(w, r)
-			return
-		}
-
-		// Check if requesting existing static asset
-		path := strings.TrimPrefix(r.URL.Path, "/")
-		if path == "" {
-			path = "index.html"
-		} else if path == "pingtracer" || path == "pingtracer/" {
-			path = "pingtracer.html"
-			r.URL.Path = "/pingtracer.html"
-		}
-
-		f, openErr := webFS.Open(path)
-		if openErr != nil {
-			// SPA fallback to index.html
-			r.URL.Path = "/"
-		} else {
-			_ = f.Close()
-		}
-
-		fileServer.ServeHTTP(w, r)
-	})
 }
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
@@ -233,6 +206,20 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"version":  s.version,
 		"is_admin": routing.IsElevated(),
 	})
+}
+
+func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	if s.onQuit != nil {
+		time.AfterFunc(25*time.Millisecond, s.onQuit)
+	}
 }
 
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {

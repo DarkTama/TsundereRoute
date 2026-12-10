@@ -1,6 +1,6 @@
 // Package desktop holds the Windows desktop-integration helpers that make
 // TsundereRoute behave like a normal tray app: config/log locations,
-// self-elevation, single-instance, autostart, and opening the dashboard.
+// self-elevation, single-instance, autostart, and opening the native UI.
 package desktop
 
 import (
@@ -15,32 +15,58 @@ const AppName = "TsundereRoute"
 // UIExeName is the filename of the native WinUI 3 companion executable.
 const UIExeName = "TsundereRoute.UI.exe"
 
-// ResolveConfigPath picks the config file location.
+// ResolveConfigPath picks the config file location in priority order:
 //
-//   - An explicit -config flag always wins (relative paths resolve against the
-//     working directory).
-//   - Otherwise a config in the working directory is used if it already exists
-//     (keeps `go run` and console workflows working).
-//   - Otherwise the config lives next to the executable, so autostart (which
-//     runs with System32 as the working directory) finds the same file.
+//  1. An explicit -config flag (relative paths resolve against the working directory).
+//  2. ./tsundereroute.json in the working directory, if the file exists (dev).
+//  3. <exe dir>\tsundereroute.json, if the file exists (portable).
+//  4. %LOCALAPPDATA%\TsundereRoute\tsundereroute.json (desktop.DataDir()).
 func ResolveConfigPath(flagValue string, explicit bool) string {
+	cwd, _ := os.Getwd()
+	exeDir := ""
+	if exe, err := os.Executable(); err == nil {
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+		exeDir = filepath.Dir(exe)
+	}
+	return resolveConfigPath(
+		flagValue,
+		explicit,
+		cwd,
+		exeDir,
+		DataDir(),
+		func(p string) bool {
+			fi, err := os.Stat(p)
+			return err == nil && !fi.IsDir()
+		},
+	)
+}
+
+func resolveConfigPath(flagValue string, explicit bool, cwd, exeDir, dataDir string, exists func(string) bool) string {
+	if flagValue == "" {
+		flagValue = "tsundereroute.json"
+	}
 	if explicit {
 		if abs, err := filepath.Abs(flagValue); err == nil {
 			return abs
 		}
 		return flagValue
 	}
-	if cwd, err := os.Getwd(); err == nil {
+	if cwd != "" && exists != nil {
 		p := filepath.Join(cwd, flagValue)
-		if _, err := os.Stat(p); err == nil {
+		if exists(p) {
 			return p
 		}
 	}
-	if exe, err := os.Executable(); err == nil {
-		if real, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = real
+	if exeDir != "" && exists != nil {
+		p := filepath.Join(exeDir, flagValue)
+		if exists(p) {
+			return p
 		}
-		return filepath.Join(filepath.Dir(exe), flagValue)
+	}
+	if dataDir != "" {
+		return filepath.Join(dataDir, flagValue)
 	}
 	return flagValue
 }

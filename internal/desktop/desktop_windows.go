@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -417,6 +418,57 @@ func utf16WithBOM(s string) []byte {
 		b[3+2*i] = byte(c >> 8)
 	}
 	return b
+}
+
+// IsProcessAlive reports whether pid refers to a currently running process.
+// When OpenProcess returns ERROR_ACCESS_DENIED (e.g. an elevated process checked
+// by an unelevated caller), it returns true.
+func IsProcessAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return errors.Is(err, windows.ERROR_ACCESS_DENIED)
+	}
+	defer windows.CloseHandle(h)
+
+	var code uint32
+	if err := windows.GetExitCodeProcess(h, &code); err != nil {
+		return true
+	}
+	const stillActive = 259 // STILL_ACTIVE
+	return code == stillActive
+}
+
+// WaitProcessExit waits up to timeout for pid to exit. It returns nil when
+// the process exits (or is already gone, or inaccessible due to elevation),
+// and an error if it is still running after timeout.
+func WaitProcessExit(pid int, timeout time.Duration) error {
+	if pid <= 0 {
+		return nil
+	}
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return nil
+		}
+		return nil
+	}
+	defer windows.CloseHandle(h)
+
+	ms := uint32(0)
+	if timeout > 0 {
+		ms = uint32(timeout.Milliseconds())
+	}
+	ev, err := windows.WaitForSingleObject(h, ms)
+	if err != nil {
+		return err
+	}
+	if ev != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("process %d did not exit within %s", pid, timeout)
+	}
+	return nil
 }
 
 func hide(cmd *exec.Cmd) {
