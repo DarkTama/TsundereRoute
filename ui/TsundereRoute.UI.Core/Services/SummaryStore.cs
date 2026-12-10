@@ -1,0 +1,206 @@
+using System.Text.Json;
+using CommunityToolkit.Mvvm.ComponentModel;
+using TsundereRoute.UI.Core.Localization;
+using TsundereRoute.UI.Core.Models;
+
+namespace TsundereRoute.UI.Core.Services;
+
+public sealed partial class SummaryStore : ObservableObject, IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private readonly IApiClient _apiClient;
+    private readonly IRuntimeInfoProvider _runtimeInfoProvider;
+    private readonly SseClient _sseClient;
+    private readonly IUiDispatcher _dispatcher;
+    private readonly ILocalizer? _localizer;
+
+    private int _languageSynced;
+    private bool _disposed;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsConnected))]
+    [NotifyPropertyChangedFor(nameof(ShowConnectionBanner))]
+    [NotifyPropertyChangedFor(nameof(IsBackendNotRunning))]
+    [NotifyPropertyChangedFor(nameof(IsUnauthorized))]
+    private ConnectionState _connectionState = ConnectionState.Connecting;
+
+    [ObservableProperty]
+    private SummarySnapshot? _summary;
+
+    [ObservableProperty]
+    private string? _lastErrorMessage;
+
+    public SummaryStore(
+        IApiClient apiClient,
+        IRuntimeInfoProvider runtimeInfoProvider,
+        SseClient sseClient,
+        IUiDispatcher dispatcher,
+        ILocalizer? localizer = null)
+    {
+        _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+        _runtimeInfoProvider = runtimeInfoProvider ?? throw new ArgumentNullException(nameof(runtimeInfoProvider));
+        _sseClient = sseClient ?? throw new ArgumentNullException(nameof(sseClient));
+        _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        _localizer = localizer;
+
+        _sseClient.Connected += OnSseConnected;
+        _sseClient.Disconnected += OnSseDisconnected;
+        _sseClient.EventReceived += OnSseEventReceived;
+    }
+
+    public bool IsConnected => ConnectionState == ConnectionState.Connected;
+
+    public bool ShowConnectionBanner =>
+        ConnectionState is ConnectionState.BackendNotRunning or ConnectionState.Unauthorized;
+
+    public bool IsBackendNotRunning => ConnectionState == ConnectionState.BackendNotRunning;
+
+    public bool IsUnauthorized => ConnectionState == ConnectionState.Unauthorized;
+
+    public void Start()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _sseClient.Start();
+    }
+
+    public void RetryNow()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _dispatcher.TryEnqueue(() =>
+        {
+            ConnectionState = ConnectionState.Connecting;
+            LastErrorMessage = null;
+        });
+
+        _runtimeInfoProvider.Refresh();
+        _sseClient.RetryNow();
+    }
+
+    public Task StopAsync() => _sseClient.StopAsync();
+
+    private void OnSseConnected(object? sender, SseConnectedEventArgs e)
+    {
+        _dispatcher.TryEnqueue(() =>
+        {
+            ConnectionState = ConnectionState.Connected;
+            LastErrorMessage = null;
+        });
+
+        if (e.IsReconnect)
+        {
+            _ = RefreshSnapshotAsync();
+        }
+
+        if (_localizer is not null && Interlocked.Exchange(ref _languageSynced, 1) == 0)
+        {
+            _ = SyncLanguageFromBackendAsync();
+        }
+    }
+
+    private void OnSseDisconnected(object? sender, SseDisconnectedEventArgs e)
+    {
+        if (e.Reason == SseDisconnectReason.Cancelled)
+        {
+            return;
+        }
+
+        ConnectionState nextState = e.Reason switch
+        {
+            SseDisconnectReason.BackendNotRunning => ConnectionState.BackendNotRunning,
+            SseDisconnectReason.Unauthorized => ConnectionState.Unauthorized,
+            _ => _runtimeInfoProvider.IsBackendRunning ? ConnectionState.Connecting : ConnectionState.BackendNotRunning
+        };
+
+        _dispatcher.TryEnqueue(() =>
+        {
+            ConnectionState = nextState;
+            LastErrorMessage = e.Exception?.Message;
+        });
+    }
+
+    private void OnSseEventReceived(object? sender, SseEvent sseEvent)
+    {
+        if (!string.Equals(sseEvent.EventName, "summary", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(sseEvent.EventName, "message", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            SummarySnapshot? snapshot = JsonSerializer.Deserialize<SummarySnapshot>(sseEvent.Data, JsonOptions);
+            if (snapshot is not null)
+            {
+                _dispatcher.TryEnqueue(() =>
+                {
+                    Summary = snapshot;
+                    if (ConnectionState != ConnectionState.Connected)
+                    {
+                        ConnectionState = ConnectionState.Connected;
+                    }
+                });
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore malformed SSE event payload; stream remains alive.
+        }
+    }
+
+    private async Task RefreshSnapshotAsync()
+    {
+        try
+        {
+            SummarySnapshot snapshot = await _apiClient.GetSummaryAsync().ConfigureAwait(false);
+            _dispatcher.TryEnqueue(() => Summary = snapshot);
+        }
+        catch (ApiUnauthorizedException)
+        {
+            _dispatcher.TryEnqueue(() => ConnectionState = ConnectionState.Unauthorized);
+        }
+        catch (BackendNotRunningException)
+        {
+            _dispatcher.TryEnqueue(() => ConnectionState = ConnectionState.BackendNotRunning);
+        }
+        catch (Exception)
+        {
+            // Stream will surface connectivity failures if persistent.
+        }
+    }
+
+    private async Task SyncLanguageFromBackendAsync()
+    {
+        try
+        {
+            AppConfig config = await _apiClient.GetConfigAsync().ConfigureAwait(false);
+            _localizer?.SetLanguage(config.Language);
+        }
+        catch (Exception)
+        {
+            // Allow retry on next connect if initial config fetch fails.
+            Interlocked.Exchange(ref _languageSynced, 0);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _sseClient.Connected -= OnSseConnected;
+        _sseClient.Disconnected -= OnSseDisconnected;
+        _sseClient.EventReceived -= OnSseEventReceived;
+        _sseClient.Dispose();
+    }
+}
