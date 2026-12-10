@@ -48,6 +48,7 @@ public sealed class AppServices : IDisposable
                 Dispose();
                 Application.Current.Exit();
             });
+        WidgetHost.AttachServices(this);
     }
 
     public IUiDispatcher UiDispatcher { get; }

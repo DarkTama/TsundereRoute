@@ -60,7 +60,29 @@ public static class StringCatalog
         ["About.Title"] = "About",
         ["About.VersionLabel"] = "Version",
         ["About.RuntimeLabel"] = "Runtime",
-        ["About.RuntimeValue"] = "WinUI 3 (.NET 10)"
+        ["About.RuntimeValue"] = "WinUI 3 (.NET 10)",
+
+        ["Widget.Title"] = "TsundereRoute Widget",
+        ["Widget.LinkKind.Cable"] = "Cable",
+        ["Widget.LinkKind.Wifi"] = "Wi-Fi",
+        ["Widget.LinkKind.None"] = "No active link",
+        ["Widget.Offline"] = "Offline",
+        ["Widget.Connecting"] = "Connecting...",
+        ["Widget.Badge.Failover"] = "Failover",
+        ["Widget.Badge.AwaitingChoice"] = "Awaiting choice",
+        ["Widget.ExpandTooltip"] = "Expand widget",
+        ["Widget.CollapseTooltip"] = "Collapse widget",
+        ["Widget.LossLabel"] = "Loss",
+        ["Widget.JitterLabel"] = "Jitter",
+        ["Widget.Menu.OpenApp"] = "Open TsundereRoute",
+        ["Widget.Menu.Compact"] = "Compact",
+        ["Widget.Menu.Expanded"] = "Expanded",
+        ["Widget.Menu.Opacity"] = "Opacity",
+        ["Widget.Menu.Opacity100"] = "100%",
+        ["Widget.Menu.Opacity85"] = "85%",
+        ["Widget.Menu.Opacity70"] = "70%",
+        ["Widget.Menu.LockPosition"] = "Lock position",
+        ["Widget.Menu.Close"] = "Close widget"
     };
 
     public static readonly IReadOnlyDictionary<string, string> Indonesian = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -121,6 +143,28 @@ public static class StringCatalog
         ["About.Title"] = "Tentang",
         ["About.VersionLabel"] = "Versi",
         ["About.RuntimeLabel"] = "Runtime",
-        ["About.RuntimeValue"] = "WinUI 3 (.NET 10)"
+        ["About.RuntimeValue"] = "WinUI 3 (.NET 10)",
+
+        ["Widget.Title"] = "Widget TsundereRoute",
+        ["Widget.LinkKind.Cable"] = "Kabel",
+        ["Widget.LinkKind.Wifi"] = "Wi-Fi",
+        ["Widget.LinkKind.None"] = "Tidak ada jalur aktif",
+        ["Widget.Offline"] = "Offline",
+        ["Widget.Connecting"] = "Menyambungkan...",
+        ["Widget.Badge.Failover"] = "Cadangan",
+        ["Widget.Badge.AwaitingChoice"] = "Menunggu pilihan",
+        ["Widget.ExpandTooltip"] = "Perluas widget",
+        ["Widget.CollapseTooltip"] = "Ciutkan widget",
+        ["Widget.LossLabel"] = "Hilang",
+        ["Widget.JitterLabel"] = "Jitter",
+        ["Widget.Menu.OpenApp"] = "Buka TsundereRoute",
+        ["Widget.Menu.Compact"] = "Ringkas",
+        ["Widget.Menu.Expanded"] = "Diperluas",
+        ["Widget.Menu.Opacity"] = "Opasitas",
+        ["Widget.Menu.Opacity100"] = "100%",
+        ["Widget.Menu.Opacity85"] = "85%",
+        ["Widget.Menu.Opacity70"] = "70%",
+        ["Widget.Menu.LockPosition"] = "Kunci posisi",
+        ["Widget.Menu.Close"] = "Tutup widget"
     };
 }
