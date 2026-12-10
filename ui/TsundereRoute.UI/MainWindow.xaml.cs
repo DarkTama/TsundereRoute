@@ -1,0 +1,255 @@
+using System.ComponentModel;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using TsundereRoute.UI.Core.Models;
+using TsundereRoute.UI.Core.Services;
+using TsundereRoute.UI.Pages;
+using TsundereRoute.UI.Services;
+using Windows.Graphics;
+
+namespace TsundereRoute.UI;
+
+public sealed partial class MainWindow : Window
+{
+    private const int MinWindowWidth = 760;
+    private const int MinWindowHeight = 520;
+    private const int DefaultWindowWidth = 1040;
+    private const int DefaultWindowHeight = 680;
+
+    private static readonly IReadOnlyDictionary<string, Type> PageRoutes = new Dictionary<string, Type>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["dashboard"] = typeof(DashboardPage),
+        ["pingtracer"] = typeof(PingTracerPage),
+        ["settings"] = typeof(SettingsPage),
+        ["about"] = typeof(AboutPage)
+    };
+
+    private readonly AppServices _services;
+    private string _currentPageKey = "dashboard";
+
+    public MainWindow(AppServices services)
+    {
+        _services = services ?? throw new ArgumentNullException(nameof(services));
+
+        InitializeComponent();
+
+        SystemBackdrop = new MicaBackdrop();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+
+        ConfigureWindowChromeAndBounds();
+        ApplyLocalizedText();
+        UpdateConnectionBanner();
+
+        _services.Localizer.LanguageChanged += OnLanguageChanged;
+        _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
+        Closed += OnWindowClosed;
+
+        NavigateTo("dashboard");
+    }
+
+    public void NavigateTo(string pageKey)
+    {
+        string normalized = CommandLineOptions.NormalizePage(pageKey) ?? "dashboard";
+        if (!PageRoutes.TryGetValue(normalized, out Type? pageType))
+        {
+            normalized = "dashboard";
+            pageType = typeof(DashboardPage);
+        }
+
+        _currentPageKey = normalized;
+
+        if (ContentFrame.CurrentSourcePageType != pageType)
+        {
+            ContentFrame.Navigate(pageType, _services);
+        }
+
+        SyncNavigationSelection(normalized);
+    }
+
+    public void SaveBounds()
+    {
+        if (AppWindow is null)
+        {
+            return;
+        }
+
+        bool isMaximized = AppWindow.Presenter is OverlappedPresenter presenter &&
+                           presenter.State == OverlappedPresenterState.Maximized;
+
+        PointInt32 pos = AppWindow.Position;
+        SizeInt32 size = AppWindow.Size;
+
+        if (size.Width < MinWindowWidth || size.Height < MinWindowHeight)
+        {
+            return;
+        }
+
+        _services.WindowStateStore.Save(new WindowBoundsState
+        {
+            X = pos.X,
+            Y = pos.Y,
+            Width = size.Width,
+            Height = size.Height,
+            IsMaximized = isMaximized
+        });
+    }
+
+    private void ConfigureWindowChromeAndBounds()
+    {
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.PreferredMinimumWidth = MinWindowWidth;
+            presenter.PreferredMinimumHeight = MinWindowHeight;
+        }
+
+        WindowBoundsState? saved = _services.WindowStateStore.Load();
+        if (saved is not null && saved.Width >= MinWindowWidth && saved.Height >= MinWindowHeight)
+        {
+            RectInt32 requested = new(saved.X, saved.Y, saved.Width, saved.Height);
+            RectInt32 clamped = ClampToWorkArea(requested);
+            AppWindow.MoveAndResize(clamped);
+
+            if (saved.IsMaximized && AppWindow.Presenter is OverlappedPresenter overlapped)
+            {
+                overlapped.Maximize();
+            }
+        }
+        else
+        {
+            DisplayArea primary = DisplayArea.Primary;
+            int width = Math.Min(DefaultWindowWidth, primary.WorkArea.Width);
+            int height = Math.Min(DefaultWindowHeight, primary.WorkArea.Height);
+            int x = primary.WorkArea.X + (primary.WorkArea.Width - width) / 2;
+            int y = primary.WorkArea.Y + (primary.WorkArea.Height - height) / 2;
+            AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+        }
+    }
+
+    private static RectInt32 ClampToWorkArea(RectInt32 requested)
+    {
+        DisplayArea display = DisplayArea.GetFromRect(requested, DisplayAreaFallback.Primary);
+        RectInt32 workArea = display.WorkArea;
+
+        int width = Math.Clamp(requested.Width, MinWindowWidth, Math.Max(MinWindowWidth, workArea.Width));
+        int height = Math.Clamp(requested.Height, MinWindowHeight, Math.Max(MinWindowHeight, workArea.Height));
+        int maxX = workArea.X + Math.Max(0, workArea.Width - width);
+        int maxY = workArea.Y + Math.Max(0, workArea.Height - height);
+        int x = Math.Clamp(requested.X, workArea.X, maxX);
+        int y = Math.Clamp(requested.Y, workArea.Y, maxY);
+
+        return new RectInt32(x, y, width, height);
+    }
+
+    private void SyncNavigationSelection(string pageKey)
+    {
+        object? targetItem = pageKey switch
+        {
+            "dashboard" => NavDashboardItem,
+            "pingtracer" => NavPingTracerItem,
+            "about" => NavAboutItem,
+            "settings" => NavView.SettingsItem,
+            _ => NavDashboardItem
+        };
+
+        if (!ReferenceEquals(NavView.SelectedItem, targetItem))
+        {
+            NavView.SelectedItem = targetItem;
+        }
+    }
+
+    private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (args.IsSettingsSelected)
+        {
+            if (_currentPageKey != "settings")
+            {
+                NavigateTo("settings");
+            }
+
+            return;
+        }
+
+        if (args.SelectedItemContainer is NavigationViewItem item && item.Tag is string tag)
+        {
+            if (!string.Equals(_currentPageKey, tag, StringComparison.OrdinalIgnoreCase))
+            {
+                NavigateTo(tag);
+            }
+        }
+    }
+
+    private void RetryButton_Click(object sender, RoutedEventArgs e)
+    {
+        _services.SummaryStore.RetryNow();
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        ApplyLocalizedText();
+        UpdateConnectionBanner();
+    }
+
+    private void OnSummaryStorePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName) ||
+            e.PropertyName == nameof(SummaryStore.ConnectionState) ||
+            e.PropertyName == nameof(SummaryStore.ShowConnectionBanner))
+        {
+            UpdateConnectionBanner();
+        }
+    }
+
+    private void ApplyLocalizedText()
+    {
+        string appName = _services.Localizer["App.Name"];
+        Title = appName;
+        TitleBarText.Text = appName;
+
+        NavDashboardItem.Content = _services.Localizer["Nav.Dashboard"];
+        NavPingTracerItem.Content = _services.Localizer["Nav.PingTracer"];
+        NavAboutItem.Content = _services.Localizer["Nav.About"];
+
+        if (NavView.SettingsItem is NavigationViewItem settingsItem)
+        {
+            settingsItem.Content = _services.Localizer["Nav.Settings"];
+        }
+
+        RetryButton.Content = _services.Localizer["Banner.Retry"];
+    }
+
+    private void UpdateConnectionBanner()
+    {
+        ConnectionState state = _services.SummaryStore.ConnectionState;
+        switch (state)
+        {
+            case ConnectionState.BackendNotRunning:
+                ConnectionInfoBar.Severity = InfoBarSeverity.Warning;
+                ConnectionInfoBar.Title = _services.Localizer["Banner.BackendNotRunning.Title"];
+                ConnectionInfoBar.Message = _services.Localizer["Banner.BackendNotRunning.Message"];
+                ConnectionInfoBar.IsOpen = true;
+                break;
+
+            case ConnectionState.Unauthorized:
+                ConnectionInfoBar.Severity = InfoBarSeverity.Error;
+                ConnectionInfoBar.Title = _services.Localizer["Banner.Unauthorized.Title"];
+                ConnectionInfoBar.Message = _services.Localizer["Banner.Unauthorized.Message"];
+                ConnectionInfoBar.IsOpen = true;
+                break;
+
+            default:
+                ConnectionInfoBar.IsOpen = false;
+                break;
+        }
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        SaveBounds();
+        _services.Localizer.LanguageChanged -= OnLanguageChanged;
+        _services.SummaryStore.PropertyChanged -= OnSummaryStorePropertyChanged;
+        Closed -= OnWindowClosed;
+    }
+}
