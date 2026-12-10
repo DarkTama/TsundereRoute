@@ -154,7 +154,7 @@
                     Grid.Column="0"
                     Orientation="Horizontal"
                     Spacing="3"
-                    Margin="0,0,10,0"
+                    Margin="0,0,8,0"
                     VerticalAlignment="Bottom">
                     <TextBlock
                         x:Name="LatencyValueText"
@@ -176,11 +176,14 @@
                 <Grid
                     x:Name="SparklineHost"
                     Grid.Column="1"
-                    Height="30"
-                    VerticalAlignment="Center"
+                    MinWidth="90"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
                     SizeChanged="SparklineHost_SizeChanged">
                     <Path
                         x:Name="SparklinePath"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
                         Stretch="None"
                         StrokeThickness="1.75"
                         StrokeLineJoin="Round"
