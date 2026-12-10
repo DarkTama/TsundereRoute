@@ -18,7 +18,7 @@
             Orientation="Vertical"
             Spacing="6" />
 
-        <!-- Chart Plot Area + Loss Lane -->
+        <!-- Chart Plot Area -->
         <Grid Grid.Row="1" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="52" />
@@ -32,60 +32,50 @@
                 Height="240"
                 VerticalAlignment="Top" />
 
-            <!-- Plot Canvas & Loss Lane -->
             <Border
                 Grid.Column="1"
                 Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"
                 CornerRadius="6">
-                <StackPanel>
-                    <Grid Height="240">
-                        <Canvas
-                            x:Name="PlotCanvas"
-                            SizeChanged="PlotCanvas_SizeChanged" />
-                        <TextBlock
-                            x:Name="EmptyOverlayText"
-                            Style="{StaticResource BodyTextBlockStyle}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            TextWrapping="Wrap"
-                            Margin="16" />
-                    </Grid>
-
-                    <Border
-                        x:Name="LossLaneContainer"
-                        Visibility="Collapsed"
-                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-                        BorderThickness="0,1,0,0"
-                        Padding="0,4,0,4">
-                        <Canvas
-                            x:Name="LossLaneCanvas"
-                            Height="0" />
-                    </Border>
-                </StackPanel>
+                <Grid Height="240">
+                    <Canvas
+                        x:Name="PlotCanvas"
+                        Background="Transparent"
+                        SizeChanged="PlotCanvas_SizeChanged"
+                        PointerMoved="PlotCanvas_PointerMoved"
+                        PointerExited="PlotCanvas_PointerExited" />
+                    <TextBlock
+                        x:Name="EmptyOverlayText"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        TextWrapping="Wrap"
+                        IsHitTestVisible="False"
+                        Margin="16" />
+                    <!-- Kept outside PlotCanvas so the tooltip survives the per-second redraw. -->
+                    <Canvas IsHitTestVisible="False">
+                        <Border
+                            x:Name="HoverTip"
+                            Visibility="Collapsed"
+                            Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+                            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="8,4">
+                            <TextBlock x:Name="HoverTipText" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Border>
+                    </Canvas>
+                </Grid>
             </Border>
         </Grid>
 
-        <!-- X-Axis Time Labels -->
-        <Grid Grid.Row="2" Margin="60,0,0,0">
-            <TextBlock
-                x:Name="XStartText"
-                Style="{StaticResource CaptionTextBlockStyle}"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                HorizontalAlignment="Left" />
-            <TextBlock
-                x:Name="XMidText"
-                Style="{StaticResource CaptionTextBlockStyle}"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                HorizontalAlignment="Center" />
-            <TextBlock
-                x:Name="XEndText"
-                Style="{StaticResource CaptionTextBlockStyle}"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                HorizontalAlignment="Right"
-                Text="Now" />
-        </Grid>
+        <!-- Wall-clock time labels -->
+        <Canvas
+            x:Name="XAxisCanvas"
+            Grid.Row="2"
+            Margin="61,0,1,0"
+            Height="16" />
     </Grid>
 </UserControl>

@@ -1,0 +1,318 @@
+using System.Globalization;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using TsundereRoute.UI.Core.PingTracer;
+using Windows.Foundation;
+using Windows.UI;
+
+namespace TsundereRoute.UI.Pages.PingTracer;
+
+public sealed record ChartTargetSeries(
+    string Id,
+    string DisplayName,
+    Color Color,
+    IReadOnlyList<PingSamplePoint> Samples);
+
+internal sealed record PingChartScene(
+    IReadOnlyList<ChartTargetSeries> Series,
+    long StartMs,
+    long EndMs,
+    long IntervalMs,
+    double HighPingMs,
+    string LimitLabel,
+    CultureInfo Culture);
+
+internal sealed record PingChartStyle(
+    Brush Grid,
+    Brush Text,
+    Brush Critical,
+    Brush Caution,
+    Brush LabelBackground,
+    double FontSize,
+    bool ScaleText = true);
+
+/// <summary>The dashed bridge of one lost span, for the hover tooltip.</summary>
+internal sealed record PingChartHit(string Host, int Seconds, Point From, Point To);
+
+/// <summary>Draws the latency plot; shared by the live chart and the exported image.</summary>
+internal static class PingChartRenderer
+{
+    private const double VerticalPadding = 8.0;
+    private const double CrossHalfSize = 4.5;
+    private const double AxisLabelWidth = 80.0;
+
+    public static IReadOnlyList<PingChartHit> Draw(
+        Canvas plot,
+        Canvas yAxis,
+        Canvas xAxis,
+        double width,
+        double height,
+        PingChartScene scene,
+        PingChartStyle style)
+    {
+        List<PingChartHit> hits = new();
+        long windowMs = Math.Max(1000L, scene.EndMs - scene.StartMs);
+
+        List<(ChartTargetSeries Target, PingSamplePoint[] Samples)> series = scene.Series
+            .Select(t => (t, t.Samples
+                .Where(s => s.TimestampMs >= scene.StartMs && s.TimestampMs <= scene.EndMs)
+                .ToArray()))
+            .ToList();
+
+        double maxLatency = 0;
+        bool hasSample = false;
+        foreach ((_, PingSamplePoint[] samples) in series)
+        {
+            foreach (PingSamplePoint sample in samples)
+            {
+                hasSample = true;
+                if (sample.IsSuccess)
+                {
+                    maxLatency = Math.Max(maxLatency, sample.LatencyMs);
+                }
+            }
+        }
+
+        // Keeps the limit line inside the plot.
+        IReadOnlyList<double> ticks = PingNiceAxis.ComputeTicks(Math.Max(maxLatency, scene.HighPingMs * 1.2));
+        double yMax = ticks[ticks.Count - 1];
+        double plotHeight = Math.Max(1.0, height - VerticalPadding * 2.0);
+
+        double X(long ms) => Math.Clamp((double)(ms - scene.StartMs) / windowMs, 0.0, 1.0) * width;
+        double Y(double ms) => VerticalPadding + (1.0 - Math.Clamp(ms / yMax, 0.0, 1.0)) * plotHeight;
+
+        double limitY = Y(scene.HighPingMs);
+        Rectangle aboveFill = new()
+        {
+            Width = width,
+            Height = Math.Max(0, limitY - VerticalPadding),
+            Fill = style.Caution,
+            Opacity = 0.09
+        };
+        Canvas.SetTop(aboveFill, VerticalPadding);
+        plot.Children.Add(aboveFill);
+
+        foreach (double tick in ticks)
+        {
+            double y = Y(tick);
+            if (tick > 0 && tick < yMax)
+            {
+                plot.Children.Add(new Line
+                {
+                    X1 = 0,
+                    X2 = width,
+                    Y1 = y,
+                    Y2 = y,
+                    Stroke = style.Grid,
+                    StrokeThickness = 1,
+                    StrokeDashArray = new DoubleCollection { 3, 3 }
+                });
+            }
+
+            TextBlock label = Label($"{tick.ToString("0.##", scene.Culture)} ms", style);
+            label.Width = 50;
+            label.TextAlignment = TextAlignment.Right;
+            Canvas.SetTop(label, Math.Clamp(y - 8.0, 0.0, Math.Max(0.0, height - 16.0)));
+            yAxis.Children.Add(label);
+        }
+
+        plot.Children.Add(new Line
+        {
+            X1 = 0,
+            X2 = width,
+            Y1 = limitY,
+            Y2 = limitY,
+            Stroke = style.Caution,
+            StrokeThickness = 1.5,
+            StrokeDashArray = new DoubleCollection { 4, 3 }
+        });
+
+        DrawTimeAxis(xAxis, width, scene, windowMs, style);
+
+        if (hasSample)
+        {
+            foreach ((_, PingSamplePoint[] samples) in series)
+            {
+                foreach (PingSampleRange range in PingHighLatency.FindRanges(samples, scene.HighPingMs))
+                {
+                    Polyline highlight = new()
+                    {
+                        Stroke = style.Caution,
+                        StrokeThickness = 6,
+                        StrokeLineJoin = PenLineJoin.Round,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        Opacity = 0.45
+                    };
+                    for (int i = range.FirstIndex; i <= range.LastIndex; i++)
+                    {
+                        highlight.Points.Add(new Point(X(samples[i].TimestampMs), Y(samples[i].LatencyMs)));
+                    }
+
+                    // A lone spike still needs a visible mark.
+                    if (highlight.Points.Count == 1)
+                    {
+                        highlight.Points.Add(new Point(highlight.Points[0].X + 0.1, highlight.Points[0].Y));
+                    }
+
+                    plot.Children.Add(highlight);
+                }
+            }
+
+            foreach ((ChartTargetSeries target, PingSamplePoint[] samples) in series)
+            {
+                SolidColorBrush brush = new(target.Color);
+                Polyline? segment = null;
+                foreach (PingSamplePoint sample in samples)
+                {
+                    if (!sample.IsSuccess)
+                    {
+                        segment = null;
+                        continue;
+                    }
+
+                    if (segment is null)
+                    {
+                        segment = new Polyline
+                        {
+                            Stroke = brush,
+                            StrokeThickness = 1.75,
+                            StrokeLineJoin = PenLineJoin.Round
+                        };
+                        plot.Children.Add(segment);
+                    }
+
+                    segment.Points.Add(new Point(X(sample.TimestampMs), Y(sample.LatencyMs)));
+                }
+            }
+
+            foreach ((ChartTargetSeries target, PingSamplePoint[] samples) in series)
+            {
+                foreach (PingTimeoutSpan span in PingRtoAnalysis.FindSpans(samples, scene.IntervalMs, scene.EndMs))
+                {
+                    PingSamplePoint? before = span.FirstIndex > 0 && samples[span.FirstIndex - 1].IsSuccess
+                        ? samples[span.FirstIndex - 1]
+                        : null;
+                    PingSamplePoint? after = span.LastIndex + 1 < samples.Length && samples[span.LastIndex + 1].IsSuccess
+                        ? samples[span.LastIndex + 1]
+                        : null;
+
+                    Point from = new(
+                        X(before?.TimestampMs ?? span.StartMs),
+                        Y(before?.LatencyMs ?? after?.LatencyMs ?? 0));
+                    Point to = new(
+                        X(after?.TimestampMs ?? span.EndMs),
+                        Y(after?.LatencyMs ?? before?.LatencyMs ?? 0));
+
+                    plot.Children.Add(new Line
+                    {
+                        X1 = from.X,
+                        Y1 = from.Y,
+                        X2 = to.X,
+                        Y2 = to.Y,
+                        Stroke = style.Critical,
+                        StrokeThickness = 1.5,
+                        StrokeDashArray = new DoubleCollection { 2, 2 }
+                    });
+                    AddCross(plot, (from.X + to.X) / 2.0, (from.Y + to.Y) / 2.0, CrossHalfSize, style.Critical);
+                    hits.Add(new PingChartHit(target.DisplayName, span.Seconds, from, to));
+                }
+            }
+
+            PingTargetSamples[] targets = series
+                .Select(s => new PingTargetSamples(s.Target.DisplayName, s.Samples))
+                .ToArray();
+            foreach (PingRtoEvent rto in PingRtoAnalysis.FindEvents(targets, scene.IntervalMs, scene.EndMs))
+            {
+                double tickWidth = Math.Max(3.0, X(rto.EndMs) - X(rto.StartMs));
+                Rectangle mark = new()
+                {
+                    Width = tickWidth,
+                    Height = 7,
+                    RadiusX = 1,
+                    RadiusY = 1,
+                    Fill = style.Critical
+                };
+                Canvas.SetLeft(mark, Math.Min(X(rto.StartMs), Math.Max(0, width - tickWidth)));
+                Canvas.SetTop(mark, VerticalPadding + plotHeight);
+                plot.Children.Add(mark);
+            }
+        }
+
+        Border limitLabel = new()
+        {
+            Background = style.LabelBackground,
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(4, 0, 4, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = Label(scene.LimitLabel, style, style.Caution)
+        };
+        Grid limitHost = new() { Width = width };
+        limitHost.Children.Add(limitLabel);
+        Canvas.SetTop(limitHost, Math.Max(0, limitY - style.FontSize - 8));
+        plot.Children.Add(limitHost);
+
+        return hits;
+    }
+
+    public static void AddCross(Canvas canvas, double x, double y, double half, Brush brush)
+    {
+        for (int direction = -1; direction <= 1; direction += 2)
+        {
+            canvas.Children.Add(new Line
+            {
+                X1 = x - half,
+                Y1 = y - half * direction,
+                X2 = x + half,
+                Y2 = y + half * direction,
+                Stroke = brush,
+                StrokeThickness = 2.2,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            });
+        }
+    }
+
+    private static void DrawTimeAxis(
+        Canvas xAxis,
+        double width,
+        PingChartScene scene,
+        long windowMs,
+        PingChartStyle style)
+    {
+        IReadOnlyList<double> fractions = PingTimeAxis.LabelFractions(width);
+        for (int i = 0; i < fractions.Count; i++)
+        {
+            long ms = scene.StartMs + (long)(windowMs * fractions[i]);
+            TextBlock label = Label(PingTimeAxis.FormatClock(ms, scene.Culture), style);
+            label.Width = AxisLabelWidth;
+
+            double left = fractions[i] * width - AxisLabelWidth / 2.0;
+            label.TextAlignment = TextAlignment.Center;
+            if (i == 0)
+            {
+                left = 0;
+                label.TextAlignment = TextAlignment.Left;
+            }
+            else if (i == fractions.Count - 1)
+            {
+                left = width - AxisLabelWidth;
+                label.TextAlignment = TextAlignment.Right;
+            }
+
+            Canvas.SetLeft(label, left);
+            xAxis.Children.Add(label);
+        }
+    }
+
+    private static TextBlock Label(string text, PingChartStyle style, Brush? foreground = null) => new()
+    {
+        Text = text,
+        FontSize = style.FontSize,
+        IsTextScaleFactorEnabled = style.ScaleText,
+        Foreground = foreground ?? style.Text
+    };
+}
