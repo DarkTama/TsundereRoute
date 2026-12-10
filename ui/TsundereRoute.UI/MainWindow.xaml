@@ -33,6 +33,7 @@
             IsSettingsVisible="True"
             PaneDisplayMode="Auto"
             OpenPaneLength="220"
+            DisplayModeChanged="NavView_DisplayModeChanged"
             SelectionChanged="NavView_SelectionChanged">
 
             <NavigationView.MenuItems>
@@ -56,7 +57,7 @@
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 
-            <Grid>
+            <Grid x:Name="NavContentGrid">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -73,7 +74,13 @@
                     </InfoBar.ActionButton>
                 </InfoBar>
 
-                <Frame x:Name="ContentFrame" Grid.Row="1" />
+                <Frame
+                    x:Name="ContentFrame"
+                    Grid.Row="1"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    VerticalContentAlignment="Stretch" />
             </Grid>
         </NavigationView>
     </Grid>

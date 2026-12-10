@@ -1,8 +1,7 @@
-using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
+using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -21,22 +20,45 @@ using WinRT.Interop;
 
 namespace TsundereRoute.UI.Pages;
 
-public sealed class PingStatsRow
+public sealed class PingStatsRow : PingStatsRowModel
 {
-    public string Id { get; init; } = string.Empty;
-    public string DisplayName { get; init; } = string.Empty;
-    public Brush SwatchBrush { get; init; } = null!;
-    public string CurrentText { get; init; } = "--";
-    public string AvgText { get; init; } = "--";
-    public string MinText { get; init; } = "--";
-    public string MaxText { get; init; } = "--";
-    public string JitterText { get; init; } = "--";
-    public string LossText { get; init; } = "0.0%";
-    public string RemoveAutomationName { get; init; } = "Remove target";
+    private readonly Func<int, Brush> _brushResolver;
+    private Brush _swatchBrush;
+
+    public PingStatsRow(PingStatsRowSnapshot snapshot, Func<int, Brush> brushResolver)
+        : base(snapshot)
+    {
+        _brushResolver = brushResolver;
+        _swatchBrush = brushResolver(snapshot.ColorIndex);
+    }
+
+    public Brush SwatchBrush
+    {
+        get => _swatchBrush;
+        private set => SetProperty(ref _swatchBrush, value);
+    }
+
+    public override void Apply(PingStatsRowSnapshot snapshot)
+    {
+        bool colorChanged = ColorIndex != snapshot.ColorIndex;
+        base.Apply(snapshot);
+        if (colorChanged)
+        {
+            SwatchBrush = _brushResolver(snapshot.ColorIndex);
+        }
+    }
+
+    public void RefreshSwatch()
+    {
+        SwatchBrush = _brushResolver(ColorIndex);
+    }
 }
 
 public sealed partial class PingTracerPage : Page
 {
+    private const double HeaderStackThreshold = 620.0;
+    private const double ControlsStackThreshold = 680.0;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -46,7 +68,8 @@ public sealed partial class PingTracerPage : Page
     private static readonly long[] WindowOptionsMs = [60_000L, 300_000L, 900_000L];
 
     private readonly PingSeriesBuffer _seriesBuffer = new();
-    private readonly ObservableCollection<PingStatsRow> _statsRows = [];
+    private readonly PingStatsTableModel<PingStatsRow> _statsTable;
+    private readonly Dictionary<int, SolidColorBrush> _swatchBrushes = [];
     private readonly HashSet<string> _historyLoadedTargets = new(StringComparer.Ordinal);
 
     private AppServices? _services;
@@ -56,11 +79,23 @@ public sealed partial class PingTracerPage : Page
     private CancellationTokenSource? _pageCts;
     private long _selectedWindowMs = 300_000L;
     private bool _suppressSelectionEvents;
+    private bool? _lastRunningState;
+    private bool? _isHeaderStacked;
+    private bool? _isControlsStacked;
 
     public PingTracerPage()
     {
         InitializeComponent();
-        StatsListView.ItemsSource = _statsRows;
+        _statsTable = new PingStatsTableModel<PingStatsRow>(s => new PingStatsRow(s, GetSwatchBrush));
+        StatsListView.ItemsSource = _statsTable.Rows;
+        ActualThemeChanged += (_, _) =>
+        {
+            _swatchBrushes.Clear();
+            foreach (PingStatsRow row in _statsTable.Rows)
+            {
+                row.RefreshSwatch();
+            }
+        };
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -80,6 +115,7 @@ public sealed partial class PingTracerPage : Page
         PopulateStaticDropdowns();
         ApplyLocalizedText();
         UpdateConnectivityState();
+        UpdateResponsiveLayout(ActualWidth);
         StartStreamSse();
 
         if (_services.SummaryStore.IsConnected)
@@ -103,6 +139,77 @@ public sealed partial class PingTracerPage : Page
         _pageCts?.Cancel();
         _pageCts?.Dispose();
         _pageCts = null;
+    }
+
+    private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateResponsiveLayout(e.NewSize.Width);
+    }
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        if (width <= 0)
+        {
+            return;
+        }
+
+        bool stackHeader = width < HeaderStackThreshold;
+        if (_isHeaderStacked != stackHeader)
+        {
+            _isHeaderStacked = stackHeader;
+            if (stackHeader)
+            {
+                HeaderActionsColumn.Width = new GridLength(0);
+                Grid.SetRow(HeaderActionsPanel, 1);
+                Grid.SetColumn(HeaderActionsPanel, 0);
+                HeaderActionsPanel.HorizontalAlignment = HorizontalAlignment.Left;
+            }
+            else
+            {
+                HeaderActionsColumn.Width = GridLength.Auto;
+                Grid.SetRow(HeaderActionsPanel, 0);
+                Grid.SetColumn(HeaderActionsPanel, 1);
+                HeaderActionsPanel.HorizontalAlignment = HorizontalAlignment.Right;
+            }
+        }
+
+        bool stackControls = width < ControlsStackThreshold;
+        if (_isControlsStacked != stackControls)
+        {
+            _isControlsStacked = stackControls;
+            if (stackControls)
+            {
+                PresetActionsColumn.Width = new GridLength(0);
+                Grid.SetRow(PresetSaveGroup, 1);
+                Grid.SetColumn(PresetSaveGroup, 0);
+
+                SamplingControlsColumn.Width = new GridLength(0);
+                Grid.SetRow(SamplingControlsGroup, 1);
+                Grid.SetColumn(SamplingControlsGroup, 0);
+            }
+            else
+            {
+                PresetActionsColumn.Width = new GridLength(1, GridUnitType.Star);
+                Grid.SetRow(PresetSaveGroup, 0);
+                Grid.SetColumn(PresetSaveGroup, 1);
+
+                SamplingControlsColumn.Width = GridLength.Auto;
+                Grid.SetRow(SamplingControlsGroup, 0);
+                Grid.SetColumn(SamplingControlsGroup, 1);
+            }
+        }
+    }
+
+    private Brush GetSwatchBrush(int colorIndex)
+    {
+        if (_swatchBrushes.TryGetValue(colorIndex, out SolidColorBrush? cached))
+        {
+            return cached;
+        }
+
+        SolidColorBrush brush = new(LatencyChart.GetColorForTargetIndex(colorIndex));
+        _swatchBrushes[colorIndex] = brush;
+        return brush;
     }
 
     private void StartStreamSse()
@@ -268,6 +375,7 @@ public sealed partial class PingTracerPage : Page
 
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
+        _lastRunningState = null;
         PopulateStaticDropdowns();
         ApplyLocalizedText();
         SyncStatusControls();
@@ -406,8 +514,14 @@ public sealed partial class PingTracerPage : Page
             return;
         }
 
-        var loc = _services.Localizer;
         bool running = _currentStatus?.Running ?? false;
+        if (_lastRunningState == running)
+        {
+            return;
+        }
+
+        _lastRunningState = running;
+        var loc = _services.Localizer;
         StatusText.Text = running ? loc["PingTracer.Status.Running"] : loc["PingTracer.Status.Stopped"];
         StatusDot.Fill = StatusVisualHelper.GetStateBrush(running ? ProbeStateKind.Healthy : ProbeStateKind.Unknown);
         ToggleRunningButton.Content = running ? loc["PingTracer.Action.Stop"] : loc["PingTracer.Action.Start"];
@@ -428,7 +542,7 @@ public sealed partial class PingTracerPage : Page
 
         IReadOnlyList<PingMonTargetStatus> targets = _currentStatus?.Targets ?? [];
         List<ChartTargetSeries> chartSeries = new(targets.Count);
-        _statsRows.Clear();
+        List<PingStatsRowSnapshot> statsSnapshots = new(targets.Count);
 
         for (int i = 0; i < targets.Count; i++)
         {
@@ -452,20 +566,20 @@ public sealed partial class PingTracerPage : Page
                     target.Stats.MaxMs,
                     target.Stats.JitterMs);
 
-            _statsRows.Add(new PingStatsRow
-            {
-                Id = target.Id,
-                DisplayName = displayName,
-                SwatchBrush = new SolidColorBrush(color),
-                CurrentText = FormatMs(stats.CurrentMs),
-                AvgText = FormatMs(stats.AvgMs),
-                MinText = FormatMs(stats.MinMs),
-                MaxText = FormatMs(stats.MaxMs),
-                JitterText = FormatMs(stats.JitterMs),
-                LossText = $"{stats.LossPct.ToString("0.0", CultureInfo.CurrentCulture)}%",
-                RemoveAutomationName = $"{loc["PingTracer.Action.RemoveTarget"]} {displayName}"
-            });
+            statsSnapshots.Add(new PingStatsRowSnapshot(
+                Id: target.Id,
+                ColorIndex: i,
+                DisplayName: displayName,
+                CurrentText: FormatMs(stats.CurrentMs),
+                AvgText: FormatMs(stats.AvgMs),
+                MinText: FormatMs(stats.MinMs),
+                MaxText: FormatMs(stats.MaxMs),
+                JitterText: FormatMs(stats.JitterMs),
+                LossText: $"{stats.LossPct.ToString("0.0", CultureInfo.CurrentCulture)}%",
+                RemoveAutomationName: $"{loc["PingTracer.Action.RemoveTarget"]} {displayName}"));
         }
+
+        _statsTable.Update(statsSnapshots);
 
         LatencyChart.UpdateData(
             chartSeries,

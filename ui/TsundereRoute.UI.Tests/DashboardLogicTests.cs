@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Globalization;
 using System.Net;
 using TsundereRoute.UI.Core.Dashboard;
@@ -91,6 +92,84 @@ public sealed class DashboardLogicTests
 
         model.Clear();
         Assert.Empty(model.Events);
+    }
+
+    [Fact]
+    public void EventListModel_UnchangedInput_EmitsNoCollectionNotifications()
+    {
+        EventListModel model = new(maxEvents: 5);
+        DateTimeOffset t0 = new(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        EngineEvent[] initial =
+        [
+            new EngineEvent { Id = 1, Timestamp = t0.AddSeconds(1), Title = "a", Message = "one" },
+            new EngineEvent { Id = 2, Timestamp = t0.AddSeconds(2), Title = "b", Message = "two" }
+        ];
+
+        model.Update(initial);
+
+        List<NotifyCollectionChangedEventArgs> changes = [];
+        model.Events.CollectionChanged += (_, args) => changes.Add(args);
+
+        model.Update(
+        [
+            new EngineEvent { Id = 1, Timestamp = t0.AddSeconds(1), Title = "a", Message = "one" },
+            new EngineEvent { Id = 2, Timestamp = t0.AddSeconds(2), Title = "b", Message = "two" }
+        ]);
+
+        Assert.Empty(changes);
+    }
+
+    [Fact]
+    public void EventListModel_NewEvent_EmitsSingleInsertAtZeroWithoutReset()
+    {
+        EventListModel model = new(maxEvents: 5);
+        DateTimeOffset t0 = new(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        EngineEvent ev1 = new() { Id = 1, Timestamp = t0.AddSeconds(1), Title = "a", Message = "one" };
+        EngineEvent ev2 = new() { Id = 2, Timestamp = t0.AddSeconds(2), Title = "b", Message = "two" };
+        model.Update([ev1, ev2]);
+
+        List<NotifyCollectionChangedEventArgs> changes = [];
+        model.Events.CollectionChanged += (_, args) => changes.Add(args);
+
+        EngineEvent ev3 = new() { Id = 3, Timestamp = t0.AddSeconds(3), Title = "c", Message = "three" };
+        model.Update([ev1, ev2, ev3]);
+
+        NotifyCollectionChangedEventArgs change = Assert.Single(changes);
+        Assert.Equal(NotifyCollectionChangedAction.Add, change.Action);
+        Assert.Equal(0, change.NewStartingIndex);
+        Assert.Equal([3L, 2L, 1L], model.Events.Select(e => e.Id).ToArray());
+    }
+
+    [Fact]
+    public void EventListModel_NewEventAtCap_EvictsOldestAndInsertsWithoutReset()
+    {
+        EventListModel model = new(maxEvents: 2);
+        DateTimeOffset t0 = new(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        EngineEvent ev1 = new() { Id = 1, Timestamp = t0.AddSeconds(1), Title = "a" };
+        EngineEvent ev2 = new() { Id = 2, Timestamp = t0.AddSeconds(2), Title = "b" };
+        model.Update([ev1, ev2]);
+
+        List<NotifyCollectionChangedEventArgs> changes = [];
+        model.Events.CollectionChanged += (_, args) => changes.Add(args);
+
+        EngineEvent ev3 = new() { Id = 3, Timestamp = t0.AddSeconds(3), Title = "c" };
+        model.Update([ev1, ev2, ev3]);
+
+        Assert.DoesNotContain(changes, c => c.Action == NotifyCollectionChangedAction.Reset);
+        Assert.Contains(changes, c => c.Action == NotifyCollectionChangedAction.Remove);
+        Assert.Contains(changes, c => c.Action == NotifyCollectionChangedAction.Add && c.NewStartingIndex == 0);
+        Assert.Equal([3L, 2L], model.Events.Select(e => e.Id).ToArray());
+    }
+
+    [Fact]
+    public void EventListModel_ClearWhenEmpty_EmitsNoNotifications()
+    {
+        EventListModel model = new();
+        List<NotifyCollectionChangedEventArgs> changes = [];
+        model.Events.CollectionChanged += (_, args) => changes.Add(args);
+
+        model.Clear();
+        Assert.Empty(changes);
     }
 
     [Fact]
