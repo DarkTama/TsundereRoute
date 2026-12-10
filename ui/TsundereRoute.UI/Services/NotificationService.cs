@@ -15,6 +15,7 @@ public sealed class NotificationService : IDisposable
     private const string ActionKey = "action";
     private const string SsidKey = "ssid";
     private const string OpenAction = "open";
+    private const string UpdateAction = "update-now";
     private const int SmRemoteSession = 0x1000;
 
     private readonly AppServices _services;
@@ -56,7 +57,12 @@ public sealed class NotificationService : IDisposable
 
         _services.UiDispatcher.TryEnqueue(() =>
         {
-            if (command is null)
+            if (action == UpdateAction)
+            {
+                _services.WindowManager.ShowMainWindow("about");
+                _ = _services.Updates.DownloadAndInstallAsync();
+            }
+            else if (command is null)
             {
                 _services.WindowManager.ShowMainWindow();
             }
@@ -65,6 +71,39 @@ public sealed class NotificationService : IDisposable
                 _ = ExecuteAsync(command, ssid);
             }
         });
+    }
+
+    /// <summary>Toast for a newer release, with an "Update now" button.</summary>
+    public void ShowUpdate(string version)
+    {
+        if (_disposed || !IsSessionInUse())
+        {
+            return;
+        }
+
+        string title = _services.Localizer.Format("Update.Toast.Title", version);
+        string body = _services.Localizer["Update.Toast.Body"];
+        if (!_registered)
+        {
+            _services.Tray?.ShowBalloon(title, body);
+            return;
+        }
+
+        try
+        {
+            AppNotificationManager.Default.Show(new AppNotificationBuilder()
+                .AddArgument(ActionKey, OpenAction)
+                .AddText(title)
+                .AddText(body)
+                .AddButton(new AppNotificationButton(_services.Localizer["Update.UpdateNow"])
+                    .AddArgument(ActionKey, UpdateAction))
+                .BuildNotification());
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Update toast failed: {ex.Message}");
+            _services.Tray?.ShowBalloon(title, body);
+        }
     }
 
     private async Task ExecuteAsync(string command, string? ssid)

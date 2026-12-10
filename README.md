@@ -20,6 +20,7 @@ TsundereRoute is a Windows network failover manager. When your wired (Ethernet) 
 - **Runs as a Windows service:** Every Windows user can use the app with their own settings, with no UAC prompt at sign-in.
 - **Tray icon and notifications:** Status, mode switching and toast buttons from the notification area.
 - **Windows installer:** A single x64 setup program that installs the service and Start Menu shortcuts.
+- **In-app updates and diagnostics:** Tells you about new releases and installs them when you ask, and exports a masked diagnostics zip for bug reports.
 
 ## Install
 
@@ -42,6 +43,16 @@ TsundereRoute is a Windows network failover manager. When your wired (Ethernet) 
 - **Service:** Failover is done by the `TsundereRoute` Windows service (LocalSystem, automatic start). Installing it needs administrator rights once; using the app afterwards does not. The service logs to `%ProgramData%\TsundereRoute\logs`.
 - **Tray:** The app stays in the notification area. Closing the window hides it; **Quit** in the tray menu closes the app only, and the service keeps managing your routes.
 - **Start at sign-in:** Turn on **Start TsundereRoute when I sign in** in Settings (or tick it during setup). It is a per-user entry that also appears in Task Manager > Startup apps, and disabling it there is respected.
+
+## Updates
+
+The app asks GitHub for the latest release a few minutes after it starts, at most once every 24 hours. Turn this off with **Check for updates automatically** in Settings, or check by hand on the About page. Prereleases are ignored, and development builds never check.
+
+Nothing is installed on its own. **Update now** downloads the installer and its `.sha256` file to `%TEMP%\TsundereRoute-update`, refuses to continue if they do not match, and runs the installer silently. Windows asks for administrator approval, then the app comes back in the tray. The checksum comes from the same release as the installer, so it protects against a damaged download, not against a compromised release; the installer is not code-signed yet.
+
+## Diagnostics
+
+**Export diagnostics** on the About page saves a zip with the app, backend and Windows versions, the current status, your settings and the last 7 days of logs. Wi-Fi network names, IP and MAC addresses, user and computer names and the API token are replaced with placeholders. Loopback and the public DNS servers 1.1.1.1, 8.8.8.8 and 9.9.9.9 are kept. Host names you typed as ping targets are not masked, so look through the file before you share it.
 
 ## Configuration
 

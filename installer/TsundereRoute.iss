@@ -85,6 +85,8 @@ Root: HKCU; Subkey: "Software\Classes\tsundereroute"; Flags: deletekey
 [Run]
 Filename: "{app}\ui\{#UIExeName}"; Parameters: "--autostart register"; Tasks: autostart; Flags: runasoriginaluser runhidden waituntilterminated
 Filename: "{app}\ui\{#UIExeName}"; Parameters: "--show"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; The in-app updater installs silently; bring the app back (to the tray), not elevated.
+Filename: "{app}\ui\{#UIExeName}"; Parameters: "--tray"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
 [Code]
 function IsProcessRunning(const ImageName: String): Boolean;

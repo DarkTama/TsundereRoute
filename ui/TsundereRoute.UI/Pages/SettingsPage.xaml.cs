@@ -57,6 +57,7 @@ public sealed partial class SettingsPage : Page
         UpdateResponsiveLayout(ActualWidth);
 
         SyncAutostartToggle();
+        AutoUpdateToggleSwitch.IsOn = _services.Updates.AutoCheck;
 
         await _viewModel.LoadAsync();
         SyncAllControlsFromViewModel();
@@ -106,6 +107,14 @@ public sealed partial class SettingsPage : Page
             FeedbackInfoBar.Message = _services.Localizer.Format("Settings.AutostartError", ex.Message);
             FeedbackInfoBar.IsOpen = true;
             SyncAutostartToggle();
+        }
+    }
+
+    private void AutoUpdateToggleSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_services is not null && AutoUpdateToggleSwitch.IsOn != _services.Updates.AutoCheck)
+        {
+            _services.Updates.AutoCheck = AutoUpdateToggleSwitch.IsOn;
         }
     }
 
@@ -270,6 +279,10 @@ public sealed partial class SettingsPage : Page
         TsundereQuotesCard.Description = loc["Settings.TsundereQuotesDescription"];
         AutostartCard.Header = loc["Settings.AutostartLabel"];
         AutostartCard.Description = loc["Settings.AutostartDescription"];
+
+        UpdatesSectionHeader.Text = loc["Settings.UpdatesSection"];
+        AutoUpdateCard.Header = loc["Settings.AutoUpdateLabel"];
+        AutoUpdateCard.Description = loc["Settings.AutoUpdateDescription"];
 
         // Connections
         ConnectionsSectionHeader.Text = loc["Settings.Section.Connections"];
