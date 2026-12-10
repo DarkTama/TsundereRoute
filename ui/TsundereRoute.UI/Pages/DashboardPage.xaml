@@ -153,6 +153,14 @@
                                 </StackPanel>
 
                                 <TextBlock
+                                    x:Name="HeroQuoteText"
+                                    Visibility="Collapsed"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    FontStyle="Italic"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextWrapping="Wrap" />
+
+                                <TextBlock
                                     x:Name="HeroFailoverReasonText"
                                     Visibility="Collapsed"
                                     Style="{StaticResource BodyTextBlockStyle}"

@@ -40,6 +40,10 @@ This is the contract between the Go backend (`TsundereRoute.exe`, the `TsundereR
   - Send a `: ping\n\n` comment every 15 s.
   - The client reconnects with backoff (1 s, 2 s, 4 s … max 15 s) and re-fetches snapshots after it reconnects.
 
+## Config
+
+- `tsundere_quotes` (bool, default `true`, also when missing from the file): tsundere lines in notifications and on the Dashboard. A `POST /api/config` without it keeps the current value.
+
 ## Existing endpoints (keep behaviour; add auth)
 
 These keep their current request/response shapes. Read `internal/server/server.go` for the exact Go structs. The UI derives its C# models from those structs.
@@ -84,9 +88,11 @@ This is a cheap snapshot built from `engine.Summary()`. Add json tags to that st
   "secondary_state": "HEALTHY",
   "latency_ms": 12.4,
   "pending": false,
-  "active_ssid": "MyWifi"
+  "active_ssid": "MyWifi",
+  "quote": "Connection stable. Don't look at me like that, I'm just doing my job!"
 }
 ```
+- `quote` is the Dashboard line for the current state, in the user's language; `""` when `tsundere_quotes` is off or the state is still unknown. It only changes when the state category changes: both links down, forced primary, forced secondary, degraded (the active link is degraded or down) or healthy. Right after the mode changes back to `auto` it is an auto-mode line, until the next category change.
 - `active_ssid` is `""` when the active link is not Wi-Fi or the SSID is unknown.
 - `active_ssid` must come from a cached value, not a fresh netsh call per request.
 
@@ -132,7 +138,8 @@ The service has no desktop, so it publishes notifications and the UI shows them 
 - `title`, `body` and the button labels are already localized for the active user (`config.language`, empty = that user's Windows display language).
 - `action` (optional): `switch-to-secondary` | `switch-to-primary` | `roam-wifi`. The UI turns it into `POST /api/action` with `cmd` `switch_secondary` | `switch_primary` | `roam_wifi` (plus `ssid`); the dismiss button sends `ignore`.
 - `ssid`: only with `roam-wifi`.
-- `quote` (optional, reserved): an extra line the UI shows under the body.
+- `quote` (optional): an extra line the UI shows under the body. Sent with `failover`, `recovered` and `recovered_ask` while `tsundere_quotes` is on.
+- While `tsundere_quotes` is on, `failover_ask`, `recovered` and `recovered_ask` also use the tsundere `title` and `body`.
 - Notifications are not replayed: one published while no UI is connected is lost.
 - `enable_windows_toast`, `toast_cooldown_sec` and `notify_on_recovery` are applied by the backend.
 - In `auto` mode, the recovery notification (primary is back) must not offer a "switch back to cable" button, because auto mode switches back by itself.

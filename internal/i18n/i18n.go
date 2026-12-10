@@ -59,6 +59,12 @@ var en = map[string]string{
 	"notify.roam.title":       "Wi-Fi is not responding",
 	"notify.roam.body":        "Connect to '%s' instead?",
 	"notify.roam.switch":      "Connect",
+
+	// Used instead of the plain texts while tsundere quotes are on.
+	"notify.ask.tsundere.title":       "Cable is sulking!",
+	"notify.ask.tsundere.body":        "Ethernet is 100% RTO! Want to borrow your hotspot data, baka?!",
+	"notify.recovered.tsundere.title": "Ethernet recovered!",
+	"notify.recovered.tsundere.body":  "Ethernet is healed! Let's go back to cable so your phone data lasts!",
 }
 
 var id = map[string]string{
@@ -75,4 +81,9 @@ var id = map[string]string{
 	"notify.roam.title":       "Wi-Fi tidak merespons",
 	"notify.roam.body":        "Sambungkan ke '%s' saja?",
 	"notify.roam.switch":      "Sambungkan",
+
+	"notify.ask.tsundere.title":       "Jalur Kabel Ngambek!",
+	"notify.ask.tsundere.body":        "Ethernet lagi 100% RTO tuh! Mau pinjem kuota hotspot kamu gak, baka?!",
+	"notify.recovered.tsundere.title": "Ethernet Pulih!",
+	"notify.recovered.tsundere.body":  "Ethernet udah sembuh! Balik ke kabel sekarang yuk biar kuota HP kamu hemat!",
 }

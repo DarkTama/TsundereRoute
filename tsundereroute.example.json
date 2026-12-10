@@ -59,5 +59,6 @@
   "failover_policy": "auto",
   "enable_windows_toast": true,
   "toast_cooldown_sec": 60,
-  "notify_on_recovery": true
+  "notify_on_recovery": true,
+  "tsundere_quotes": true
 }

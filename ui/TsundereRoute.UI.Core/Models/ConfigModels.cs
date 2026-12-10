@@ -235,6 +235,9 @@ public sealed class AppConfig
         set => _language = value ?? string.Empty;
     }
 
+    [JsonPropertyName("tsundere_quotes")]
+    public bool TsundereQuotes { get; set; } = true;
+
     [JsonPropertyName("mode")]
     public string Mode
     {
@@ -271,6 +274,7 @@ public sealed class AppConfig
         ToastCooldownSec = ToastCooldownSec,
         NotifyOnRecovery = NotifyOnRecovery,
         Language = Language,
+        TsundereQuotes = TsundereQuotes,
         Mode = Mode,
         ExtensionData = ExtensionData is null ? null : new Dictionary<string, JsonElement>(ExtensionData)
     };

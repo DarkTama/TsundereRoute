@@ -454,6 +454,11 @@ public sealed partial class DashboardPage : Page
         HeroStateText.Text = StatusVisualHelper.GetLocalizedState(loc, activeState);
         HeroStateText.Foreground = stateBrush;
 
+        HeroQuoteText.Text = summary.Quote;
+        HeroQuoteText.Visibility = string.IsNullOrWhiteSpace(summary.Quote)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
         if (!string.IsNullOrWhiteSpace(summary.ActiveSsid))
         {
             HeroSsidText.Text = summary.ActiveSsid;

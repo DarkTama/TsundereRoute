@@ -228,10 +228,6 @@ func TestWifiRoamingTrigger(t *testing.T) {
 	if !st.WifiRoamingActive {
 		t.Errorf("expected WifiRoamingActive to be true")
 	}
-	expectedQuote := "Ugh! This Wi-Fi is acting up! I'm hopping over to your mobile hotspot, don't complain!"
-	if st.TsundereQuote != expectedQuote {
-		t.Errorf("expected tsundere quote %q, got %q", expectedQuote, st.TsundereQuote)
-	}
 }
 
 func TestWifiRoamingCooldown(t *testing.T) {
@@ -572,6 +568,7 @@ func TestEngineAutoRecoveryToastAndI18n(t *testing.T) {
 	cfg.ToastCooldownSec = 0
 	cfg.NotifyOnRecovery = true
 	cfg.Language = "id"
+	cfg.TsundereQuotes = false
 
 	mockNotifier := notify.NewMockNotifier()
 	prober := probe.NewProber(cfg, nil)
@@ -672,5 +669,142 @@ func TestEngineReconfigureAppliesNewMode(t *testing.T) {
 	sum := eng.Summary()
 	if sum.Mode != ModeForceSecondary || sum.ActiveLink != LinkSecondary || sum.Pending || sum.PrimaryName != "Ethernet 2" {
 		t.Fatalf("unexpected summary after Reconfigure: %+v", sum)
+	}
+}
+
+func isQuote(lang string, c i18n.Category, s string) bool {
+	for i := 0; s != "" && i18n.Quote(lang, c, i) != ""; i++ {
+		if i18n.Quote(lang, c, i) == s {
+			return true
+		}
+	}
+	return false
+}
+
+func TestNotificationQuotes(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		cfg := config.DefaultConfig()
+		cfg.Language = "id"
+		cfg.ToastCooldownSec = 0
+		cfg.RecoveryThreshold = 1
+		cfg.TsundereQuotes = enabled
+		mock := notify.NewMockNotifier()
+		eng := NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil), mock)
+		cycle := func(primary probe.ProbeState) {
+			eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+				cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: primary, ConsecutiveSuccesses: 3},
+				cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 3},
+			})
+		}
+
+		cycle(probe.StateDown)
+		got := mock.Last()
+		if enabled != isQuote("id", i18n.QuoteFailover, got.Quote) || (!enabled && got.Quote != "") {
+			t.Errorf("enabled=%v: failover quote %q", enabled, got.Quote)
+		}
+		if got.Title != i18n.T("id", "notify.failover.title", cfg.SecondaryAdapter) {
+			t.Errorf("failover title must stay technical, got %q", got.Title)
+		}
+
+		cycle(probe.StateHealthy)
+		got = mock.Last()
+		if enabled != isQuote("id", i18n.QuoteRecovery, got.Quote) || (!enabled && got.Quote != "") {
+			t.Errorf("enabled=%v: recovery quote %q", enabled, got.Quote)
+		}
+		title := i18n.T("id", "notify.recovered.title", cfg.PrimaryAdapter)
+		if enabled {
+			title = "Ethernet Pulih!"
+		}
+		if got.Title != title {
+			t.Errorf("enabled=%v: recovery title %q", enabled, got.Title)
+		}
+
+		cfg.FailoverPolicy = "ask_first"
+		cycle(probe.StateDown)
+		got = mock.Last()
+		title = i18n.T("id", "notify.ask.title", cfg.PrimaryAdapter)
+		if enabled {
+			title = "Jalur Kabel Ngambek!"
+		}
+		if got.Kind != notify.KindFailoverAsk || got.Title != title || got.Quote != "" {
+			t.Errorf("enabled=%v: ask notification %+v", enabled, got)
+		}
+	}
+}
+
+func TestStateCategory(t *testing.T) {
+	sum := func(m Mode, link ActiveLink, p, s probe.ProbeState) Summary {
+		return Summary{Mode: m, ActiveLink: link, PrimaryState: p, SecondaryState: s}
+	}
+	for _, c := range []struct {
+		in   Summary
+		want i18n.Category
+	}{
+		{sum(ModeAuto, LinkPrimary, probe.StateHealthy, probe.StateDown), i18n.QuoteHealthy},
+		{sum(ModeAuto, LinkPrimary, probe.StateDegraded, probe.StateHealthy), i18n.QuoteDegraded},
+		{sum(ModeAuto, LinkSecondary, probe.StateDown, probe.StateHealthy), i18n.QuoteHealthy},
+		{sum(ModeForcePrimary, LinkPrimary, probe.StateHealthy, probe.StateHealthy), i18n.QuoteForcePrimary},
+		{sum(ModeForceSecondary, LinkSecondary, probe.StateHealthy, probe.StateHealthy), i18n.QuoteForceSecondary},
+		{sum(ModeForcePrimary, LinkPrimary, probe.StateDown, probe.StateDisconnected), i18n.QuoteBothDown},
+		{sum(ModeAuto, LinkPrimary, probe.StateUnknown, probe.StateUnknown), ""},
+	} {
+		if got := stateCategory(c.in); got != c.want {
+			t.Errorf("stateCategory(%+v) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestSummaryQuoteStableWithinCategory(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Language = "en"
+	eng := NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil))
+	if err := eng.SetMode(ModeForcePrimary); err != nil {
+		t.Fatal(err)
+	}
+	first := eng.Summary().Quote
+	if !isQuote("en", i18n.QuoteForcePrimary, first) {
+		t.Fatalf("unexpected quote %q", first)
+	}
+	for i := 0; i < 20; i++ {
+		if got := eng.Summary().Quote; got != first {
+			t.Fatalf("quote changed within a category: %q -> %q", first, got)
+		}
+	}
+	if err := eng.SetMode(ModeForceSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if got := eng.Summary().Quote; !isQuote("en", i18n.QuoteForceSecondary, got) {
+		t.Fatalf("unexpected quote %q", got)
+	}
+
+	cfg.TsundereQuotes = false
+	if got := eng.Summary().Quote; got != "" {
+		t.Fatalf("expected no quote when disabled, got %q", got)
+	}
+}
+
+func TestDashboardAutoModeQuote(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Language = "en"
+	eng := NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil))
+	if err := eng.SetMode(ModeForcePrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SetMode(ModeAuto); err != nil {
+		t.Fatal(err)
+	}
+	// Without probe data the state is unknown, so feed categories directly.
+	first := eng.dashboardQuote(cfg, i18n.QuoteHealthy)
+	if !isQuote("en", i18n.QuoteAutoMode, first) {
+		t.Fatalf("expected an auto-mode line, got %q", first)
+	}
+	if got := eng.dashboardQuote(cfg, i18n.QuoteHealthy); got != first {
+		t.Fatalf("auto-mode line changed within a state: %q", got)
+	}
+	if got := eng.dashboardQuote(cfg, i18n.QuoteDegraded); !isQuote("en", i18n.QuoteDegraded, got) {
+		t.Fatalf("expected a degraded line, got %q", got)
+	}
+	if got := eng.dashboardQuote(cfg, i18n.QuoteHealthy); !isQuote("en", i18n.QuoteHealthy, got) {
+		t.Fatalf("expected a healthy line, got %q", got)
 	}
 }

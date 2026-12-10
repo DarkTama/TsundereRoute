@@ -64,6 +64,12 @@
                                 x:Name="RecoveryNotifyToggleSwitch"
                                 Toggled="RecoveryNotifyToggleSwitch_Toggled" />
                         </local:SettingsRowCard>
+
+                        <local:SettingsRowCard x:Name="TsundereQuotesCard" Glyph="&#xEB51;">
+                            <ToggleSwitch
+                                x:Name="TsundereQuotesToggleSwitch"
+                                Toggled="TsundereQuotesToggleSwitch_Toggled" />
+                        </local:SettingsRowCard>
                     </StackPanel>
                 </StackPanel>
 
