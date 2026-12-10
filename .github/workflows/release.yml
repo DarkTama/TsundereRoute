@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build installer
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: "ui/**/*.csproj"
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if ((Get-Command ISCC.exe -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $iscc)) {
+            Write-Host "Inno Setup already installed."
+            exit 0
+          }
+          choco install innosetup -y --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:TAG -replace '^v', ''
+          pwsh -NoProfile -File scripts/build.ps1 -Version $version
+          if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed with exit code $LASTEXITCODE" }
+
+      - name: Write SHA-256 checksum
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:TAG -replace '^v', ''
+          $name = "TsundereRoute-Setup-$version.exe"
+          $setup = Join-Path "dist" $name
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Installer not found: $setup" }
+          $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText((Join-Path "dist" "$name.sha256"), "$hash  $name`n", [System.Text.Encoding]::ASCII)
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: |
+            dist/TsundereRoute-Setup-*.exe
+            dist/TsundereRoute-Setup-*.exe.sha256
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: installer
+          path: dist
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:TAG -replace '^v', ''
+          $setup = Get-ChildItem -Path dist -Filter "TsundereRoute-Setup-*.exe" -File | Select-Object -First 1
+          $checksum = Get-ChildItem -Path dist -Filter "TsundereRoute-Setup-*.exe.sha256" -File | Select-Object -First 1
+          if (-not $setup -or -not $checksum) { throw "Installer or checksum file missing from artifacts." }
+
+          # Release notes come from the matching CHANGELOG.md section when it exists.
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          $lines = Get-Content -LiteralPath CHANGELOG.md
+          $start = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match "^## \[$([regex]::Escape($version))\]") { $start = $i + 1; break }
+          }
+          $notesArgs = @()
+          if ($start -ge 0) {
+            $end = $lines.Count
+            for ($j = $start; $j -lt $lines.Count; $j++) {
+              if ($lines[$j] -match '^## \[') { $end = $j; break }
+            }
+            $body = if ($end -gt $start) { ($lines[$start..($end - 1)] -join "`n").Trim() } else { "" }
+            if ($body) {
+              [System.IO.File]::WriteAllText($notesPath, "$body`n")
+              $notesArgs = @("--notes-file", $notesPath)
+            }
+          }
+          if ($notesArgs.Count -eq 0) {
+            $notesArgs = @("--generate-notes")
+          }
+
+          $prereleaseArgs = @()
+          if ($version -match '-') { $prereleaseArgs = @("--prerelease") }
+
+          gh release create $env:TAG `
+            $setup.FullName `
+            $checksum.FullName `
+            --title "TsundereRoute $version" `
+            --verify-tag `
+            @notesArgs `
+            @prereleaseArgs
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
