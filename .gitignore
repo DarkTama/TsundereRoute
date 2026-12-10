@@ -35,3 +35,13 @@ $RECYCLE.BIN/
 *.local.json
 *.local.yaml
 *.local.yml
+
+# .NET / WinUI build outputs
+ui/**/bin/
+ui/**/obj/
+ui/.vs/
+ui/**/*.user
+ui/TestResults/
+
+# Personal runtime config (copy tsundereroute.example.json)
+/tsundereroute.json

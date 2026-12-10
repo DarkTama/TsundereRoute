@@ -28,9 +28,10 @@ func TestMetricBackupPersistenceAndRestore(t *testing.T) {
 	backupPath := filepath.Join(tmpDir, "metric-backup.json")
 
 	mgr := &MetricManager{
-		primaryName:    "Ethernet",
-		secondaryName:  "Wi-Fi",
-		backupFilePath: backupPath,
+		primaryName:     "Ethernet",
+		secondaryName:   "Wi-Fi",
+		backupFilePath:  backupPath,
+		restoreOverride: func(*SavedMetric) error { return nil },
 		primarySaved: &SavedMetric{
 			AdapterName:        "Ethernet",
 			IfIndex:            10,
@@ -86,7 +87,8 @@ func TestMetricBackupPersistenceAndRestore(t *testing.T) {
 	_ = os.WriteFile(staleFile, staleContent, 0600)
 
 	mgrStale := &MetricManager{
-		backupFilePath: staleFile,
+		backupFilePath:  staleFile,
+		restoreOverride: func(*SavedMetric) error { return nil },
 	}
 	mgrStale.RestoreStaleBackup()
 

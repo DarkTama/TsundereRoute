@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
+	"github.com/DarkTama/TsundereRoute/internal/i18n"
 	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
@@ -145,7 +146,7 @@ func TestEngineNoFailoverToDeadSecondary(t *testing.T) {
 
 func TestEngineTriggerWifiRateLimit(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.FallbackSSIDs = []string{"Hotspot"}
+	cfg.WifiPrioritySSIDs = []string{"Hotspot"}
 	prober := probe.NewProber(cfg, nil)
 	eng := NewEngine(cfg, nil, nil, prober)
 
@@ -226,10 +227,6 @@ func TestWifiRoamingTrigger(t *testing.T) {
 	st := eng.GetStatus()
 	if !st.WifiRoamingActive {
 		t.Errorf("expected WifiRoamingActive to be true")
-	}
-	expectedQuote := "Ugh! This Wi-Fi is acting up! I'm hopping over to your mobile hotspot, don't complain!"
-	if st.TsundereQuote != expectedQuote {
-		t.Errorf("expected tsundere quote %q, got %q", expectedQuote, st.TsundereQuote)
 	}
 }
 
@@ -398,14 +395,11 @@ func TestEngineAskFirstPolicyAndActions(t *testing.T) {
 		t.Fatalf("expected 1 toast notification, got %d", mockNotifier.Count())
 	}
 	lastToast := mockNotifier.Last()
-	if len(lastToast.Actions) < 2 {
-		t.Fatalf("expected at least 2 action buttons, got %d", len(lastToast.Actions))
+	if lastToast.Kind != notify.KindFailoverAsk || lastToast.Action != notify.ActionSwitchToSecondary {
+		t.Errorf("expected a switch-to-secondary question, got %+v", lastToast)
 	}
-	if lastToast.Actions[0].URL != "tsundereroute://action?cmd=switch_secondary" {
-		t.Errorf("expected button URL 'tsundereroute://action?cmd=switch_secondary', got %s", lastToast.Actions[0].URL)
-	}
-	if lastToast.Actions[1].URL != "tsundereroute://action?cmd=ignore" {
-		t.Errorf("expected button URL 'tsundereroute://action?cmd=ignore', got %s", lastToast.Actions[1].URL)
+	if lastToast.ActionLabel == "" || lastToast.DismissLabel == "" {
+		t.Errorf("expected labels for both buttons, got %+v", lastToast)
 	}
 
 	// 2. Cooldown check: second cycle with down primary should NOT send another toast
@@ -562,5 +556,255 @@ func TestEngineAskFirstWifiRoaming(t *testing.T) {
 
 	if !didConnectAfter {
 		t.Errorf("expected wifi connection after ExecuteAction roam_wifi")
+	}
+}
+
+func TestEngineAutoRecoveryToastAndI18n(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.FailoverPolicy = "auto"
+	cfg.FailoverThreshold = 1
+	cfg.RecoveryThreshold = 1
+	cfg.EnableWindowsToast = true
+	cfg.ToastCooldownSec = 0
+	cfg.NotifyOnRecovery = true
+	cfg.Language = "id"
+	cfg.TsundereQuotes = false
+
+	mockNotifier := notify.NewMockNotifier()
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, nil, prober, mockNotifier)
+
+	// Failover to secondary in Indonesian
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateDown, ConsecutiveFailures: 1},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 1},
+	})
+	if mockNotifier.Count() != 1 {
+		t.Fatalf("expected 1 failover toast, got %d", mockNotifier.Count())
+	}
+	failToast := mockNotifier.Last()
+	if failToast.Title != i18n.T("id", "notify.failover.title", cfg.SecondaryAdapter) {
+		t.Errorf("expected Indonesian failover title, got %q", failToast.Title)
+	}
+
+	// Recover primary in auto mode: must NOT offer a "switch back to cable" action button
+	mockNotifier.Clear()
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 1},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 2},
+	})
+	if mockNotifier.Count() != 1 {
+		t.Fatalf("expected 1 recovery toast, got %d", mockNotifier.Count())
+	}
+	recToast := mockNotifier.Last()
+	if recToast.Action != "" {
+		t.Fatalf("expected NO action buttons on auto-mode recovery toast, got %+v", recToast)
+	}
+	if recToast.Title != i18n.T("id", "notify.recovered.title", cfg.PrimaryAdapter) {
+		t.Errorf("expected Indonesian recovery title, got %q", recToast.Title)
+	}
+	if recToast.Body != i18n.T("id", "notify.recovered.body", cfg.PrimaryAdapter) {
+		t.Errorf("expected Indonesian recovery body, got %q", recToast.Body)
+	}
+
+	// Empty config.Language uses system default via i18n.Resolve
+	i18n.SetSystemDefault("en")
+	cfg.Language = ""
+	eng.activeLink = LinkSecondary
+	mockNotifier.Clear()
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 1},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 3},
+	})
+	if mockNotifier.Last().Title != i18n.T("en", "notify.recovered.title", cfg.PrimaryAdapter) {
+		t.Errorf("expected English system-default title, got %q", mockNotifier.Last().Title)
+	}
+}
+
+func TestEngineSummaryActiveSSID(t *testing.T) {
+	cfg := config.DefaultConfig()
+	wifiMgr := wifi.NewWifiManager()
+	wifiMgr.SetFetchers(
+		func() ([]string, error) { return []string{"Home_WiFi"}, nil },
+		func(iface string) (string, string, error) { return "Home_WiFi", "connected", nil },
+	)
+
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, wifiMgr, prober)
+
+	// Cycle on primary: active_ssid must be ""
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 2},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 2},
+	})
+	if got := eng.Summary().ActiveSSID; got != "" {
+		t.Fatalf("expected empty ActiveSSID on primary link, got %q", got)
+	}
+
+	// Switch to secondary: active_ssid uses cached value
+	if err := eng.SetMode(ModeForceSecondary); err != nil {
+		t.Fatalf("SetMode: %v", err)
+	}
+	if got := eng.Summary().ActiveSSID; got != "Home_WiFi" {
+		t.Fatalf("expected cached ActiveSSID 'Home_WiFi' on secondary link, got %q", got)
+	}
+}
+
+func TestEngineReconfigureAppliesNewMode(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.FailoverPolicy = "ask_first"
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, nil, prober)
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateDown},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy},
+	})
+
+	other := config.DefaultConfig()
+	other.Mode = string(ModeForceSecondary)
+	other.PrimaryAdapter = "Ethernet 2"
+	cfg.ReplaceFrom(other)
+	eng.Reconfigure()
+
+	sum := eng.Summary()
+	if sum.Mode != ModeForceSecondary || sum.ActiveLink != LinkSecondary || sum.Pending || sum.PrimaryName != "Ethernet 2" {
+		t.Fatalf("unexpected summary after Reconfigure: %+v", sum)
+	}
+}
+
+func isQuote(lang string, c i18n.Category, s string) bool {
+	for i := 0; s != "" && i18n.Quote(lang, c, i) != ""; i++ {
+		if i18n.Quote(lang, c, i) == s {
+			return true
+		}
+	}
+	return false
+}
+
+func TestNotificationQuotes(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		cfg := config.DefaultConfig()
+		cfg.Language = "id"
+		cfg.ToastCooldownSec = 0
+		cfg.RecoveryThreshold = 1
+		cfg.TsundereQuotes = enabled
+		mock := notify.NewMockNotifier()
+		eng := NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil), mock)
+		cycle := func(primary probe.ProbeState) {
+			eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+				cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: primary, ConsecutiveSuccesses: 3},
+				cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 3},
+			})
+		}
+
+		cycle(probe.StateDown)
+		got := mock.Last()
+		if enabled != isQuote("id", i18n.QuoteFailover, got.Quote) || (!enabled && got.Quote != "") {
+			t.Errorf("enabled=%v: failover quote %q", enabled, got.Quote)
+		}
+		if got.Title != i18n.T("id", "notify.failover.title", cfg.SecondaryAdapter) {
+			t.Errorf("failover title must stay technical, got %q", got.Title)
+		}
+
+		cycle(probe.StateHealthy)
+		got = mock.Last()
+		if enabled != isQuote("id", i18n.QuoteRecovery, got.Quote) || (!enabled && got.Quote != "") {
+			t.Errorf("enabled=%v: recovery quote %q", enabled, got.Quote)
+		}
+		title := i18n.T("id", "notify.recovered.title", cfg.PrimaryAdapter)
+		if enabled {
+			title = "Ethernet Pulih!"
+		}
+		if got.Title != title {
+			t.Errorf("enabled=%v: recovery title %q", enabled, got.Title)
+		}
+
+		cfg.FailoverPolicy = "ask_first"
+		cycle(probe.StateDown)
+		got = mock.Last()
+		title = i18n.T("id", "notify.ask.title", cfg.PrimaryAdapter)
+		if enabled {
+			title = "Jalur Kabel Ngambek!"
+		}
+		if got.Kind != notify.KindFailoverAsk || got.Title != title || got.Quote != "" {
+			t.Errorf("enabled=%v: ask notification %+v", enabled, got)
+		}
+	}
+}
+
+func TestStateCategory(t *testing.T) {
+	sum := func(m Mode, link ActiveLink, p, s probe.ProbeState) Summary {
+		return Summary{Mode: m, ActiveLink: link, PrimaryState: p, SecondaryState: s}
+	}
+	for _, c := range []struct {
+		in   Summary
+		want i18n.Category
+	}{
+		{sum(ModeAuto, LinkPrimary, probe.StateHealthy, probe.StateDown), i18n.QuoteHealthy},
+		{sum(ModeAuto, LinkPrimary, probe.StateDegraded, probe.StateHealthy), i18n.QuoteDegraded},
+		{sum(ModeAuto, LinkSecondary, probe.StateDown, probe.StateHealthy), i18n.QuoteHealthy},
+		{sum(ModeForcePrimary, LinkPrimary, probe.StateHealthy, probe.StateHealthy), i18n.QuoteForcePrimary},
+		{sum(ModeForceSecondary, LinkSecondary, probe.StateHealthy, probe.StateHealthy), i18n.QuoteForceSecondary},
+		{sum(ModeForcePrimary, LinkPrimary, probe.StateDown, probe.StateDisconnected), i18n.QuoteBothDown},
+		{sum(ModeAuto, LinkPrimary, probe.StateUnknown, probe.StateUnknown), ""},
+	} {
+		if got := stateCategory(c.in); got != c.want {
+			t.Errorf("stateCategory(%+v) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestSummaryQuoteStableWithinCategory(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Language = "en"
+	eng := NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil))
+	if err := eng.SetMode(ModeForcePrimary); err != nil {
+		t.Fatal(err)
+	}
+	first := eng.Summary().Quote
+	if !isQuote("en", i18n.QuoteForcePrimary, first) {
+		t.Fatalf("unexpected quote %q", first)
+	}
+	for i := 0; i < 20; i++ {
+		if got := eng.Summary().Quote; got != first {
+			t.Fatalf("quote changed within a category: %q -> %q", first, got)
+		}
+	}
+	if err := eng.SetMode(ModeForceSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if got := eng.Summary().Quote; !isQuote("en", i18n.QuoteForceSecondary, got) {
+		t.Fatalf("unexpected quote %q", got)
+	}
+
+	cfg.TsundereQuotes = false
+	if got := eng.Summary().Quote; got != "" {
+		t.Fatalf("expected no quote when disabled, got %q", got)
+	}
+}
+
+func TestDashboardAutoModeQuote(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Language = "en"
+	eng := NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil))
+	if err := eng.SetMode(ModeForcePrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SetMode(ModeAuto); err != nil {
+		t.Fatal(err)
+	}
+	// Without probe data the state is unknown, so feed categories directly.
+	first := eng.dashboardQuote(cfg, i18n.QuoteHealthy)
+	if !isQuote("en", i18n.QuoteAutoMode, first) {
+		t.Fatalf("expected an auto-mode line, got %q", first)
+	}
+	if got := eng.dashboardQuote(cfg, i18n.QuoteHealthy); got != first {
+		t.Fatalf("auto-mode line changed within a state: %q", got)
+	}
+	if got := eng.dashboardQuote(cfg, i18n.QuoteDegraded); !isQuote("en", i18n.QuoteDegraded, got) {
+		t.Fatalf("expected a degraded line, got %q", got)
+	}
+	if got := eng.dashboardQuote(cfg, i18n.QuoteHealthy); !isQuote("en", i18n.QuoteHealthy, got) {
+		t.Fatalf("expected a healthy line, got %q", got)
 	}
 }

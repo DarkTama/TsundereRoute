@@ -1,0 +1,360 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using TsundereRoute.UI.Core.PingTracer;
+using Xunit;
+
+namespace TsundereRoute.UI.Tests;
+
+public sealed class PingTracerLogicTests
+{
+    [Fact]
+    public void ComputeStats_EmptySamples_ReturnsSentinelValues()
+    {
+        ComputedPingStats stats = PingStatsCalculator.Compute([]);
+
+        Assert.Equal(0, stats.Sent);
+        Assert.Equal(0, stats.Ok);
+        Assert.Equal(0, stats.Failed);
+        Assert.Equal(0, stats.LossPct);
+        Assert.Equal(-1, stats.CurrentMs);
+        Assert.Equal(-1, stats.AvgMs);
+        Assert.Equal(-1, stats.MinMs);
+        Assert.Equal(-1, stats.MaxMs);
+        Assert.Equal(-1, stats.JitterMs);
+    }
+
+    [Fact]
+    public void ComputeStats_AllTimeouts_ReturnsHundredPercentLossAndSentinelLatencies()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(1000, -1, PingSampleStatus.Timeout),
+            new(2000, -1, PingSampleStatus.Timeout),
+            new(3000, -1, PingSampleStatus.Error)
+        ];
+
+        ComputedPingStats stats = PingStatsCalculator.Compute(samples);
+
+        Assert.Equal(3, stats.Sent);
+        Assert.Equal(0, stats.Ok);
+        Assert.Equal(3, stats.Failed);
+        Assert.Equal(100, stats.LossPct, 3);
+        Assert.Equal(-1, stats.CurrentMs);
+        Assert.Equal(-1, stats.AvgMs);
+        Assert.Equal(-1, stats.MinMs);
+        Assert.Equal(-1, stats.MaxMs);
+        Assert.Equal(-1, stats.JitterMs);
+    }
+
+    [Fact]
+    public void ComputeStats_MixedSamples_ComputesAvgMinMaxJitterAndLoss()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(1000, 10.0, PingSampleStatus.Ok),
+            new(2000, -1, PingSampleStatus.Timeout),
+            new(3000, 16.0, PingSampleStatus.Ok),
+            new(4000, 13.0, PingSampleStatus.Ok)
+        ];
+
+        ComputedPingStats stats = PingStatsCalculator.Compute(samples);
+
+        Assert.Equal(4, stats.Sent);
+        Assert.Equal(3, stats.Ok);
+        Assert.Equal(1, stats.Failed);
+        Assert.Equal(25.0, stats.LossPct, 3);
+        Assert.Equal(13.0, stats.CurrentMs, 3);
+        Assert.Equal(13.0, stats.AvgMs, 3);
+        Assert.Equal(10.0, stats.MinMs, 3);
+        Assert.Equal(16.0, stats.MaxMs, 3);
+        // Consecutive successful diffs: |16-10| = 6, |13-16| = 3 => mean = 4.5
+        Assert.Equal(4.5, stats.JitterMs, 3);
+    }
+
+    [Fact]
+    public void SeriesBuffer_TrimsAndDeduplicatesByTimestamp()
+    {
+        PingSeriesBuffer buffer = new();
+        buffer.ReplaceHistory("1.1.1.1",
+        [
+            [1000, 10, PingSampleStatus.Ok],
+            [2000, 12, PingSampleStatus.Ok],
+            [3000, 14, PingSampleStatus.Ok]
+        ]);
+
+        // Duplicate 3000 should be ignored, 4000 appended
+        buffer.AppendDelta("1.1.1.1",
+        [
+            [3000, 99, PingSampleStatus.Ok],
+            [4000, 16, PingSampleStatus.Ok]
+        ]);
+
+        IReadOnlyList<PingSamplePoint> all = buffer.GetSamples("1.1.1.1");
+        Assert.Equal(4, all.Count);
+        Assert.Equal(14, all[2].LatencyMs);
+
+        // Trim older than 2500 -> keeps 3000 and 4000
+        buffer.TrimOlderThan(2500);
+        IReadOnlyList<PingSamplePoint> trimmed = buffer.GetSamples("1.1.1.1");
+        Assert.Equal(2, trimmed.Count);
+        Assert.Equal(3000, trimmed[0].TimestampMs);
+        Assert.Equal(4000, trimmed[1].TimestampMs);
+
+        // Window query since 3500 -> keeps only 4000
+        IReadOnlyList<PingSamplePoint> window = buffer.GetSamples("1.1.1.1", sinceMs: 3500);
+        Assert.Single(window);
+        Assert.Equal(4000, window[0].TimestampMs);
+    }
+
+    [Fact]
+    public void Palette_HasAtLeastTenDistinctColorsAndReadableContrast()
+    {
+        Assert.True(PingChartPalette.Count >= 10);
+
+        IReadOnlyList<RgbColor> light = PingChartPalette.GetPalette(isDarkTheme: false);
+        IReadOnlyList<RgbColor> dark = PingChartPalette.GetPalette(isDarkTheme: true);
+
+        Assert.Equal(PingChartPalette.Count, light.Count);
+        Assert.Equal(PingChartPalette.Count, dark.Count);
+        Assert.Equal(light.Count, light.Distinct().Count());
+        Assert.Equal(dark.Count, dark.Distinct().Count());
+
+        // Fluent CardBackgroundFillColorSecondaryBrush approximations
+        RgbColor lightCardBg = new(243, 243, 243);
+        RgbColor darkCardBg = new(44, 44, 44);
+
+        foreach (RgbColor c in light)
+        {
+            Assert.True(PingChartPalette.GetContrastRatio(c, lightCardBg) >= 3.0, $"Light color {c} contrast < 3:1");
+        }
+
+        foreach (RgbColor c in dark)
+        {
+            Assert.True(PingChartPalette.GetContrastRatio(c, darkCardBg) >= 3.0, $"Dark color {c} contrast < 3:1");
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Palette_IsDeterministicAndStableByIndex(bool isDarkTheme)
+    {
+        for (int i = 0; i < PingChartPalette.Count * 2; i++)
+        {
+            RgbColor first = PingChartPalette.GetColorForIndex(i, isDarkTheme);
+            RgbColor second = PingChartPalette.GetColorForIndex(i, isDarkTheme);
+            Assert.Equal(first, second);
+            Assert.Equal(
+                PingChartPalette.GetColorForIndex(i % PingChartPalette.Count, isDarkTheme),
+                first);
+        }
+    }
+
+    [Fact]
+    public void LossSegmenter_NoLosses_ReturnsEmptySegments()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(1000, 10, PingSampleStatus.Ok),
+            new(2000, 12, PingSampleStatus.Ok),
+            new(3000, 11, PingSampleStatus.Ok)
+        ];
+
+        PingLossAnalysis result = PingLossSegmenter.Analyze(samples, 1000, 3000);
+
+        Assert.Empty(result.Segments);
+        Assert.False(result.HasLosses);
+        Assert.False(result.IsAllLost);
+        Assert.True(result.HasAnyVisibleSample);
+        Assert.True(result.HasAnyVisibleSuccess);
+    }
+
+    [Fact]
+    public void LossSegmenter_IsolatedLosses_ProduceSeparateSegments()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(1000, 10, PingSampleStatus.Ok),
+            new(2000, -1, PingSampleStatus.Timeout),
+            new(3000, 12, PingSampleStatus.Ok),
+            new(4000, -1, PingSampleStatus.Error),
+            new(5000, 11, PingSampleStatus.Ok)
+        ];
+
+        PingLossAnalysis result = PingLossSegmenter.Analyze(samples, 1000, 5000);
+
+        Assert.Equal(2, result.Segments.Count);
+        Assert.Equal(new PingLossSegment(2000, 2000), result.Segments[0]);
+        Assert.Equal(new PingLossSegment(4000, 4000), result.Segments[1]);
+        Assert.False(result.IsAllLost);
+    }
+
+    [Fact]
+    public void LossSegmenter_ConsecutiveLosses_MergeIntoSingleSegment()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(1000, 10, PingSampleStatus.Ok),
+            new(2000, -1, PingSampleStatus.Timeout),
+            new(3000, -1, PingSampleStatus.Timeout),
+            new(4000, -1, PingSampleStatus.Blocked),
+            new(5000, 15, PingSampleStatus.Ok)
+        ];
+
+        PingLossAnalysis result = PingLossSegmenter.Analyze(samples, 1000, 5000);
+
+        PingLossSegment seg = Assert.Single(result.Segments);
+        Assert.Equal(new PingLossSegment(2000, 4000), seg);
+        Assert.False(result.IsAllLost);
+    }
+
+    [Fact]
+    public void LossSegmenter_AllLost_ReturnsSingleContinuousSegmentAndIsAllLost()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(1000, -1, PingSampleStatus.Timeout),
+            new(2000, -1, PingSampleStatus.Timeout),
+            new(3000, -1, PingSampleStatus.Timeout),
+            new(4000, -1, PingSampleStatus.Timeout)
+        ];
+
+        PingLossAnalysis result = PingLossSegmenter.Analyze(samples, 1000, 4000);
+
+        PingLossSegment seg = Assert.Single(result.Segments);
+        Assert.Equal(new PingLossSegment(1000, 4000), seg);
+        Assert.True(result.IsAllLost);
+    }
+
+    [Fact]
+    public void LossSegmenter_WindowBoundaryInsideSegment_ClipsToWindow()
+    {
+        List<PingSamplePoint> samples =
+        [
+            new(500, -1, PingSampleStatus.Timeout),
+            new(1500, -1, PingSampleStatus.Timeout),
+            new(2500, 12, PingSampleStatus.Ok),
+            new(4500, -1, PingSampleStatus.Timeout),
+            new(5500, -1, PingSampleStatus.Timeout)
+        ];
+
+        PingLossAnalysis result = PingLossSegmenter.Analyze(samples, 1000, 5000);
+
+        Assert.Equal(2, result.Segments.Count);
+        Assert.Equal(new PingLossSegment(1000, 1500), result.Segments[0]);
+        Assert.Equal(new PingLossSegment(4500, 5000), result.Segments[1]);
+    }
+
+    [Theory]
+    [InlineData(7.0)]
+    [InlineData(38.0)]
+    [InlineData(75.0)]
+    [InlineData(480.0)]
+    [InlineData(2300.0)]
+    public void NiceAxis_ProducesThreeToFiveNiceTicksStartingAtZero(double maxObservedMs)
+    {
+        IReadOnlyList<double> ticks = PingNiceAxis.ComputeTicks(maxObservedMs);
+
+        Assert.InRange(ticks.Count, 3, 5);
+        Assert.Equal(0.0, ticks[0]);
+        Assert.True(ticks[^1] >= maxObservedMs);
+
+        double step = ticks[1] - ticks[0];
+        Assert.True(step > 0);
+        for (int i = 2; i < ticks.Count; i++)
+        {
+            Assert.Equal(step, ticks[i] - ticks[i - 1], 6);
+        }
+
+        // Verify step is 1, 2, or 5 * 10^n
+        double exp = Math.Floor(Math.Log10(step));
+        double mantissa = step / Math.Pow(10.0, exp);
+        Assert.True(
+            Math.Abs(mantissa - 1.0) < 1e-6 ||
+            Math.Abs(mantissa - 2.0) < 1e-6 ||
+            Math.Abs(mantissa - 5.0) < 1e-6,
+            $"Step {step} (mantissa {mantissa}) is not 1/2/5 * 10^n");
+    }
+
+    [Fact]
+    public void StatsTableModel_UnchangedInput_EmitsNoCollectionOrPropertyNotifications()
+    {
+        PingStatsTableModel table = new();
+        PingStatsRowSnapshot row1 = new("1.1.1.1", 0, "Cloudflare", "12.0 ms", "12.0 ms", "10.0 ms", "14.0 ms", "1.0 ms", "0.0%", "Remove Cloudflare");
+        PingStatsRowSnapshot row2 = new("8.8.8.8", 1, "Google", "15.0 ms", "15.0 ms", "14.0 ms", "16.0 ms", "0.5 ms", "0.0%", "Remove Google");
+
+        table.Update([row1, row2]);
+
+        List<NotifyCollectionChangedEventArgs> collectionChanges = [];
+        List<string?> propertyChanges = [];
+        table.Rows.CollectionChanged += (_, args) => collectionChanges.Add(args);
+        foreach (PingStatsRowModel r in table.Rows)
+        {
+            r.PropertyChanged += (_, args) => propertyChanges.Add(args.PropertyName);
+        }
+
+        table.Update(
+        [
+            new("1.1.1.1", 0, "Cloudflare", "12.0 ms", "12.0 ms", "10.0 ms", "14.0 ms", "1.0 ms", "0.0%", "Remove Cloudflare"),
+            new("8.8.8.8", 1, "Google", "15.0 ms", "15.0 ms", "14.0 ms", "16.0 ms", "0.5 ms", "0.0%", "Remove Google")
+        ]);
+
+        Assert.Empty(collectionChanges);
+        Assert.Empty(propertyChanges);
+    }
+
+    [Fact]
+    public void StatsTableModel_ChangedStat_EmitsPropertyChangeOnlyWithNoReset()
+    {
+        PingStatsTableModel table = new();
+        PingStatsRowSnapshot initial = new("1.1.1.1", 0, "Cloudflare", "12.0 ms", "12.0 ms", "10.0 ms", "14.0 ms", "1.0 ms", "0.0%", "Remove Cloudflare");
+        table.Update([initial]);
+
+        PingStatsRowModel existingRow = table.Rows[0];
+        List<NotifyCollectionChangedEventArgs> collectionChanges = [];
+        List<string?> propertyChanges = [];
+        table.Rows.CollectionChanged += (_, args) => collectionChanges.Add(args);
+        ((INotifyPropertyChanged)existingRow).PropertyChanged += (_, args) => propertyChanges.Add(args.PropertyName);
+
+        PingStatsRowSnapshot updated = initial with { CurrentText = "18.5 ms", MaxText = "18.5 ms" };
+        table.Update([updated]);
+
+        Assert.Empty(collectionChanges);
+        Assert.Same(existingRow, table.Rows[0]);
+        Assert.Equal(["CurrentText", "MaxText"], propertyChanges);
+        Assert.Equal("18.5 ms", existingRow.CurrentText);
+        Assert.Equal("18.5 ms", existingRow.MaxText);
+        Assert.Equal("12.0 ms", existingRow.AvgText);
+    }
+
+    [Fact]
+    public void StatsTableModel_AddAndRemoveTarget_UpdatesInPlaceWithoutReset()
+    {
+        PingStatsTableModel table = new();
+        PingStatsRowSnapshot row1 = new("1.1.1.1", 0, "Cloudflare", "12.0 ms", "12.0 ms", "10.0 ms", "14.0 ms", "1.0 ms", "0.0%", "Remove Cloudflare");
+        PingStatsRowSnapshot row2 = new("8.8.8.8", 1, "Google", "15.0 ms", "15.0 ms", "14.0 ms", "16.0 ms", "0.5 ms", "0.0%", "Remove Google");
+        table.Update([row1]);
+
+        PingStatsRowModel firstRow = table.Rows[0];
+        List<NotifyCollectionChangedEventArgs> collectionChanges = [];
+        table.Rows.CollectionChanged += (_, args) => collectionChanges.Add(args);
+
+        // Add second target
+        table.Update([row1, row2]);
+        NotifyCollectionChangedEventArgs addChange = Assert.Single(collectionChanges);
+        Assert.Equal(NotifyCollectionChangedAction.Add, addChange.Action);
+        Assert.Equal(1, addChange.NewStartingIndex);
+        Assert.Same(firstRow, table.Rows[0]);
+
+        collectionChanges.Clear();
+
+        // Remove first target
+        table.Update([row2 with { ColorIndex = 0 }]);
+        NotifyCollectionChangedEventArgs removeChange = Assert.Single(collectionChanges);
+        Assert.Equal(NotifyCollectionChangedAction.Remove, removeChange.Action);
+        Assert.Equal(0, removeChange.OldStartingIndex);
+        Assert.Single(table.Rows);
+        Assert.Equal("8.8.8.8", table.Rows[0].Id);
+        Assert.Equal(0, table.Rows[0].ColorIndex);
+    }
+}

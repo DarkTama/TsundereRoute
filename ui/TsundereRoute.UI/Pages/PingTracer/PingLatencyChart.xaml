@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="TsundereRoute.UI.Pages.PingTracer.PingLatencyChart"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TsundereRoute.UI.Controls">
+
+    <Grid RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Legend: items flow left to right and wrap only when the width runs out. -->
+        <controls:FlowPanel
+            x:Name="LegendPanel"
+            Grid.Row="0"
+            HorizontalSpacing="16"
+            VerticalSpacing="6" />
+
+        <!-- Chart Plot Area -->
+        <Grid Grid.Row="1" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="52" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Y-Axis Labels (aligned to PlotCanvas height) -->
+            <Canvas
+                x:Name="YAxisCanvas"
+                Grid.Column="0"
+                Height="240"
+                VerticalAlignment="Top" />
+
+            <Border
+                Grid.Column="1"
+                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="6">
+                <Grid Height="240">
+                    <Canvas
+                        x:Name="PlotCanvas"
+                        Background="Transparent"
+                        SizeChanged="PlotCanvas_SizeChanged"
+                        PointerMoved="PlotCanvas_PointerMoved"
+                        PointerExited="PlotCanvas_PointerExited" />
+                    <TextBlock
+                        x:Name="EmptyOverlayText"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        TextWrapping="Wrap"
+                        IsHitTestVisible="False"
+                        Margin="16" />
+                    <!-- Kept outside PlotCanvas so the tooltip survives the per-second redraw. -->
+                    <Canvas IsHitTestVisible="False">
+                        <Border
+                            x:Name="HoverTip"
+                            Visibility="Collapsed"
+                            Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+                            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="8,4">
+                            <TextBlock x:Name="HoverTipText" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Border>
+                    </Canvas>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Wall-clock time labels -->
+        <Canvas
+            x:Name="XAxisCanvas"
+            Grid.Row="2"
+            Margin="61,0,1,0"
+            Height="16" />
+    </Grid>
+</UserControl>

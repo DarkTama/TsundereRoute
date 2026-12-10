@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -15,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/DarkTama/TsundereRoute/internal/sysexec"
 )
 
 // InterfaceInfo contains details about a network interface
@@ -52,6 +53,9 @@ type MetricManager struct {
 	secondarySaved *SavedMetric
 
 	backupFilePath string
+
+	// restoreOverride replaces the real metric restore. Tests set it so they never touch real adapters.
+	restoreOverride func(*SavedMetric) error
 }
 
 // NewMetricManager creates a new MetricManager
@@ -130,7 +134,7 @@ func GetAllInterfaces() ([]InterfaceInfo, error) {
 }
 
 func getAllInterfacesNetsh() ([]InterfaceInfo, error) {
-	cmd := exec.Command("netsh", "interface", "ipv4", "show", "interfaces")
+	cmd := sysexec.Command("netsh", "interface", "ipv4", "show", "interfaces")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("failed to query interfaces via netsh: %w", err)
@@ -198,7 +202,7 @@ func (m *MetricManager) getInterfaceMetricNetsh(name string) (int, error) {
 		realName = name
 	}
 
-	cmd := exec.Command("netsh", "interface", "ipv4", "show", "interface", realName)
+	cmd := sysexec.Command("netsh", "interface", "ipv4", "show", "interface", realName)
 	out, err := cmd.Output()
 	if err != nil {
 		return 0, fmt.Errorf("failed to get interface %s: %w", realName, err)
@@ -314,6 +318,10 @@ func (m *MetricManager) restoreAdapterMetric(saved *SavedMetric) error {
 		return nil
 	}
 
+	if m.restoreOverride != nil {
+		return m.restoreOverride(saved)
+	}
+
 	if runtime.GOOS != "windows" {
 		return nil
 	}
@@ -335,7 +343,7 @@ func (m *MetricManager) restoreAdapterMetric(saved *SavedMetric) error {
 
 	// Fallback using netsh
 	if saved.UseAutomaticMetric {
-		cmd := exec.Command("netsh", "interface", "ipv4", "set", "interface",
+		cmd := sysexec.Command("netsh", "interface", "ipv4", "set", "interface",
 			fmt.Sprintf("interface=%s", saved.AdapterName),
 			"metric=default",
 			"store=active",
@@ -369,7 +377,7 @@ func (m *MetricManager) setInterfaceMetricNetsh(name string, metric int) error {
 		realName = name
 	}
 
-	cmd := exec.Command("netsh", "interface", "ipv4", "set", "interface",
+	cmd := sysexec.Command("netsh", "interface", "ipv4", "set", "interface",
 		fmt.Sprintf("interface=%s", realName),
 		fmt.Sprintf("metric=%d", metric),
 		"store=active",

@@ -1,0 +1,64 @@
+{
+  "listen_addr": "127.0.0.1:9099",
+  "primary_adapter": "Ethernet",
+  "secondary_adapter": "Wi-Fi",
+  "fallback_ssids": [
+    "My_Phone_Hotspot",
+    "Mobile Hotspot",
+    "Hotspot"
+  ],
+  "probe_targets": [
+    "1.1.1.1:53",
+    "8.8.8.8:53",
+    "9.9.9.9:53"
+  ],
+  "probe_interval_ms": 2000,
+  "probe_timeout_ms": 1500,
+  "failover_threshold": 3,
+  "recovery_threshold": 2,
+  "primary_active_metric": 10,
+  "primary_inactive_metric": 50,
+  "secondary_active_metric": 15,
+  "secondary_inactive_metric": 60,
+  "auto_failover": true,
+  "auto_connect_fallback_wifi": true,
+  "auto_wifi_roaming": true,
+  "wifi_priority_ssids": [
+    "My_Phone_Hotspot"
+  ],
+  "wifi_failover_threshold": 5,
+  "wifi_roam_cooldown_sec": 30,
+  "pingmon": {
+    "autostart": true,
+    "interval_ms": 1000,
+    "timeout_ms": 1000,
+    "source": "auto",
+    "retention_min": 60,
+    "stats_window_sec": 300,
+    "log_mode": "failures",
+    "log_dir": "",
+    "log_retention_days": 14,
+    "log_max_mb": 200,
+    "active_preset": "Default",
+    "presets": [
+      {
+        "name": "Default",
+        "targets": [
+          "gateway",
+          "1.1.1.1",
+          "8.8.8.8",
+          "google.com",
+          "youtube.com",
+          "facebook.com",
+          "instagram.com",
+          "x.com"
+        ]
+      }
+    ]
+  },
+  "failover_policy": "auto",
+  "enable_windows_toast": true,
+  "toast_cooldown_sec": 60,
+  "notify_on_recovery": true,
+  "tsundere_quotes": true
+}

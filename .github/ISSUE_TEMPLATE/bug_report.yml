@@ -1,0 +1,80 @@
+name: Bug report
+description: Report a problem with failover, routing, Ping Tracer, the widget, or the installer.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Before you submit, please check that you are on the latest release.
+  - type: input
+    id: version
+    attributes:
+      label: TsundereRoute version
+      description: Shown in the About page, or in `TsundereRoute.exe -version`.
+      placeholder: "e.g. 0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows version
+      description: Run `winver` and copy the version and build number.
+      placeholder: "e.g. Windows 11 23H2 (22631.4037)"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection-setup
+    attributes:
+      label: Connection setup
+      description: Which links are involved when the problem happens?
+      multiple: true
+      options:
+        - Ethernet (primary)
+        - Wi-Fi (secondary)
+        - Mobile hotspot (fallback)
+        - Other (describe in steps)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Describe exactly what you did, for example "unplugged the cable, waited 30 seconds".
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics and logs
+      description: |
+        The easiest way: open **About > Export diagnostics** in the app and attach the zip. It masks network names, addresses, user names and the API token. Host names used as ping targets are kept, so look through it first.
+
+        If you attach log lines by hand, **mask personal data first:** replace Wi-Fi network names (SSIDs), IP addresses, MAC addresses, and hostnames with placeholders such as `<ssid>` or `192.168.x.x`.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I am running the latest release.
+          required: true
+        - label: I have masked SSIDs, IP addresses, and other personal data in anything I attached.
+          required: true

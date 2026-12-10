@@ -40,7 +40,10 @@ type PingMonConfig struct {
 	// LogMode is off | failures | all.
 	LogMode string `json:"log_mode"`
 	// LogDir overrides the CSV log directory (empty = %ProgramData%\TsundereRoute\logs).
+	// The Windows service ignores it: it must not write to user-chosen folders.
 	LogDir string `json:"log_dir"`
+	// HighPingMs is the latency (ms) above which the widget and Ping Tracer mark a sample as high.
+	HighPingMs int `json:"high_ping_ms"`
 	// LogRetentionDays deletes daily CSV files older than this.
 	LogRetentionDays int `json:"log_retention_days"`
 	// LogMaxMB caps the total size of all log files.
@@ -61,6 +64,7 @@ func DefaultPingMon() PingMonConfig {
 		RetentionMin:     60,
 		StatsWindowSec:   300,
 		LogMode:          LogFailures,
+		HighPingMs:       DefaultHighPingMs,
 		LogRetentionDays: 14,
 		LogMaxMB:         200,
 		ActivePreset:     "Default",
@@ -76,9 +80,22 @@ func (p PingMonConfig) Clone() PingMonConfig {
 	out := p
 	out.Presets = make([]PingPreset, len(p.Presets))
 	for i, ps := range p.Presets {
-		out.Presets[i] = PingPreset{Name: ps.Name, Targets: append([]string(nil), ps.Targets...)}
+		out.Presets[i] = PingPreset{Name: ps.Name, Targets: cloneStrings(ps.Targets)}
 	}
 	return out
+}
+
+// Normalize replaces nil slices with empty slices so JSON serialization never emits null.
+func (p *PingMonConfig) Normalize() {
+	if p.Presets == nil {
+		p.Presets = []PingPreset{}
+		return
+	}
+	for i := range p.Presets {
+		if p.Presets[i].Targets == nil {
+			p.Presets[i].Targets = []string{}
+		}
+	}
 }
 
 // ActiveTargets returns the targets of the active preset (nil if missing).
@@ -96,6 +113,15 @@ const (
 	maxTargetsPerPreset = 30
 )
 
+// DefaultHighPingMs is the default pingmon.high_ping_ms threshold.
+const DefaultHighPingMs = 100
+
+// Bounds for pingmon.high_ping_ms.
+const (
+	MinHighPingMs = 20
+	MaxHighPingMs = 2000
+)
+
 // Validate checks the pingmon section.
 func (p PingMonConfig) Validate() error {
 	if p.IntervalMs < 100 || p.IntervalMs > 60000 {
@@ -106,6 +132,9 @@ func (p PingMonConfig) Validate() error {
 	}
 	if strings.TrimSpace(p.Source) == "" {
 		return fmt.Errorf("pingmon.source cannot be empty (use \"auto\")")
+	}
+	if p.HighPingMs < MinHighPingMs || p.HighPingMs > MaxHighPingMs {
+		return fmt.Errorf("pingmon.high_ping_ms must be %d..%d", MinHighPingMs, MaxHighPingMs)
 	}
 	if p.RetentionMin < 1 || p.RetentionMin > 1440 {
 		return fmt.Errorf("pingmon.retention_min must be 1..1440")
@@ -183,6 +212,7 @@ func (c *Config) PingMonSnapshot() PingMonConfig {
 
 // SetPingMon validates and replaces the pingmon section.
 func (c *Config) SetPingMon(p PingMonConfig) error {
+	p.Normalize()
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -220,7 +250,7 @@ func (p *PingMonConfig) SavePreset(name string, targets []string) error {
 	for i, ps := range p.Presets {
 		if strings.EqualFold(ps.Name, name) {
 			p.Presets[i].Name = name
-			p.Presets[i].Targets = append([]string(nil), targets...)
+			p.Presets[i].Targets = cloneStrings(targets)
 			found = true
 			break
 		}
@@ -231,7 +261,7 @@ func (p *PingMonConfig) SavePreset(name string, targets []string) error {
 		}
 		p.Presets = append(p.Presets, PingPreset{
 			Name:    name,
-			Targets: append([]string(nil), targets...),
+			Targets: cloneStrings(targets),
 		})
 	}
 	p.ActivePreset = name
@@ -261,4 +291,3 @@ func (p *PingMonConfig) DeletePreset(name string) error {
 	}
 	return nil
 }
-

@@ -3,14 +3,13 @@ package engine
 import (
 	"errors"
 	"fmt"
-	"math/rand"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
+	"github.com/DarkTama/TsundereRoute/internal/i18n"
 	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
@@ -42,7 +41,6 @@ type Event struct {
 	Level     string    `json:"level"` // "info", "success", "warn", "error", "tsundere"
 	Title     string    `json:"title"`
 	Message   string    `json:"message"`
-	Quote     string    `json:"quote"`
 }
 
 // Recommendation holds a pending failover recommendation in ask_first mode
@@ -56,92 +54,36 @@ type Recommendation struct {
 
 // Engine coordinates prober, routing manager, and wifi failover logic
 type Engine struct {
-	mu           sync.RWMutex
-	cfg          *config.Config
-	metricMgr    *routing.MetricManager
-	wifiMgr      *wifi.WifiManager
-	prober       *probe.Prober
-	notifier     notify.Notifier
+	mu        sync.RWMutex
+	cfg       *config.Config
+	metricMgr *routing.MetricManager
+	wifiMgr   *wifi.WifiManager
+	prober    *probe.Prober
+	notifier  notify.Notifier
 
 	mode                  Mode
 	activeLink            ActiveLink
 	pendingRecommendation *Recommendation
 	lastToastTime         time.Time
-	currentQuote          string
 	startTime             time.Time
 	eventSeq              int64
 	events                []Event
 	maxEvents             int
 
-	lastWifiTrigger time.Time
-	lastWifiRoam    time.Time
-	roamingActive   bool
-	fallbackSSID    string
+	lastWifiTrigger  time.Time
+	lastWifiRoam     time.Time
+	roamingActive    bool
+	fallbackSSID     string
+	cachedActiveSSID string
 
 	subscribers  map[chan struct{}]struct{}
-}
+	onModeChange func(Mode)
 
-// Tsundere quote catalogs
-var (
-	failoverQuotes = []string{
-		"I-it's not like I wanted to use Wi-Fi, Ethernet just dropped! Don't get the wrong idea, b-baka!",
-		"Ethernet is ghosting me... f-fine, I guess your silly hotspot will have to do! But only because I have no choice!",
-		"Hmph! Secondary connection engaged. It's not because I like your Wi-Fi, it's just keeping your packets alive!",
-		"Cable disconnected?! S-seriously?! Don't blame me if your ping goes up on Wi-Fi!",
-		"Fine! I'll route over wireless for now! But Ethernet better come back soon or I'll be really mad!",
-	}
-
-	recoveryQuotes = []string{
-		"Tch, Ethernet finally came back. Not that I was waiting for it or anything!",
-		"B-baka! Ethernet is back online. Switching back now, don't dare think I enjoyed the Wi-Fi!",
-		"About time! Real cables are so much better anyway... not that Wi-Fi was bad or anything...",
-		"Ethernet restored! You should thank me for keeping your streams from buffering, hmph!",
-		"Back to the primary connection. Everything is as it should be, dummy!",
-	}
-
-	forcePrimaryQuotes = []string{
-		"Fine! Force Ethernet it is! Stop bossing me around, baka!",
-		"Forced primary link active. If the cable is unplugged, that's your own fault!",
-		"You want Ethernet so badly? Here, take it! Don't come crying to me if packets drop!",
-	}
-
-	forceSecondaryQuotes = []string{
-		"You forced Wi-Fi?! D-do you even know what you're doing, dummy?!",
-		"Secondary link forced! I-if that's what you really want, I won't stop you!",
-		"Wi-Fi locked. It's not like I wanted you to pick it anyway...",
-	}
-
-	autoModeQuotes = []string{
-		"Auto failover resumed. Just leave it to me, you clumsy user!",
-		"Back to auto mode! I'll watch the lines, so don't you worry your little head!",
-		"Fine, I'll take care of the routing myself. You'd probably mess it up anyway!",
-	}
-
-	bothDownQuotes = []string{
-		"E-everything is down?! What did you do, idiot?! I can't reach anything!",
-		"No Ethernet AND no Wi-Fi?! Are you trying to make me cry?! Fix your connection right now!",
-		"Total packet blackout! I-it's so quiet... where did all your traffic go?!",
-	}
-
-	healthyQuotes = []string{
-		"Everything is running smoothly... N-not because I tried hard for you or anything!",
-		"Connection stable. Don't look at me like that, I'm just doing my job!",
-		"Packets routed cleanly. You better be grateful, baka!",
-		"0% packet loss! See? I'm completely reliable when you don't mess things up!",
-	}
-
-	degradedQuotes = []string{
-		"Ugh, latency is spiking! The connection is being so stubborn today!",
-		"Packets are dropping! D-don't look at me, it's the ISP's fault!",
-		"Tch, the line is getting messy. Hang on, I'm watching it closely!",
-	}
-)
-
-func randomQuote(list []string) string {
-	if len(list) == 0 {
-		return "H-hmph!"
-	}
-	return list[rand.Intn(len(list))]
+	quoteMu       sync.Mutex    // guards the Dashboard quote below
+	quoteState    i18n.Category // state category the line was picked for
+	quoteCategory i18n.Category // category of the line itself
+	quoteIndex    int
+	autoQuoteNew  bool // an auto-mode line waits for its state category
 }
 
 // NewEngine creates a new failover Engine
@@ -150,22 +92,25 @@ func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wi
 	if len(notifiers) > 0 && notifiers[0] != nil {
 		n = notifiers[0]
 	} else {
-		n = notify.NewNotifier()
+		n = notify.Discard{}
 	}
 
 	e := &Engine{
-		cfg:          cfg,
-		metricMgr:    metricMgr,
-		wifiMgr:      wifiMgr,
-		prober:       prober,
-		notifier:     n,
-		mode:         ModeAuto,
-		activeLink:   LinkPrimary,
-		currentQuote: "TsundereRoute initialized! I-it's not like I'm doing this for your sake or anything!",
-		startTime:    time.Now(),
-		events:       make([]Event, 0, 100),
-		maxEvents:    100,
-		subscribers:  make(map[chan struct{}]struct{}),
+		cfg:         cfg,
+		metricMgr:   metricMgr,
+		wifiMgr:     wifiMgr,
+		prober:      prober,
+		notifier:    n,
+		mode:        modeFromConfig(cfg.GetMode()),
+		activeLink:  LinkPrimary,
+		startTime:   time.Now(),
+		events:      make([]Event, 0, 100),
+		maxEvents:   100,
+		subscribers: make(map[chan struct{}]struct{}),
+	}
+
+	if e.mode == ModeForceSecondary {
+		e.activeLink = LinkSecondary
 	}
 
 	// Connect prober callback
@@ -173,8 +118,31 @@ func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wi
 		e.handleProbeCycle(stats)
 	})
 
-	e.addEvent("info", "System Initialized", "TsundereRoute engine started in Auto mode", e.currentQuote)
+	e.addEvent("info", "System Initialized", fmt.Sprintf("TsundereRoute engine started in %s mode", e.mode))
 	return e
+}
+
+func modeFromConfig(m string) Mode {
+	switch Mode(m) {
+	case ModeForcePrimary, ModeForceSecondary:
+		return Mode(m)
+	}
+	return ModeAuto
+}
+
+// SetOnModeChange registers a callback invoked (outside the engine lock) after
+// the user changes the routing mode, e.g. to persist it to disk.
+func (e *Engine) SetOnModeChange(fn func(Mode)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.onModeChange = fn
+}
+
+// Mode returns the current routing mode.
+func (e *Engine) Mode() Mode {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.mode
 }
 
 // SetNotifier updates the engine's notifier
@@ -182,6 +150,21 @@ func (e *Engine) SetNotifier(n notify.Notifier) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.notifier = n
+}
+
+// notificationQuote returns a line for a notification, "" when quotes are off.
+func notificationQuote(cfg *config.Config, c i18n.Category) string {
+	if !cfg.TsundereQuotes {
+		return ""
+	}
+	return i18n.Quote(i18n.Resolve(cfg.Language), c, i18n.NextQuote(c))
+}
+
+func recoveredTexts(cfg *config.Config, lang, bodyKey, name string) (title, body string) {
+	if cfg.TsundereQuotes {
+		return i18n.T(lang, "notify.recovered.tsundere.title"), i18n.T(lang, "notify.recovered.tsundere.body")
+	}
+	return i18n.T(lang, "notify.recovered.title", name), i18n.T(lang, bodyKey, name)
 }
 
 func (e *Engine) canSendToastLocked(cfg *config.Config) bool {
@@ -205,24 +188,20 @@ func (e *Engine) ExecuteAction(cmd, ssid string) error {
 	case "switch_secondary":
 		e.activeLink = LinkSecondary
 		e.pendingRecommendation = nil
-		quote := "You clicked it yourself! Don't blame me if your hotspot quota disappears!"
-		e.currentQuote = quote
-		e.addEventLocked("warn", "Action Executed", "Switched active metric to Secondary (Wi-Fi) per user request", quote)
+		e.addEventLocked("warn", "Action Executed", "Switched active metric to Secondary (Wi-Fi) per user request")
 		if e.metricMgr != nil && routing.IsElevated() {
 			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric, cfg.SecondaryAdapter, cfg.SecondaryActiveMetric); err != nil {
-				e.addEventLocked("error", "Metric Apply Error", fmt.Sprintf("Failed to apply secondary metric: %v", err), "")
+				e.addEventLocked("error", "Metric Apply Error", fmt.Sprintf("Failed to apply secondary metric: %v", err))
 			}
 		}
 
 	case "switch_primary":
 		e.activeLink = LinkPrimary
 		e.pendingRecommendation = nil
-		quote := "Hmph, back to cable like you should! Saving your precious mobile data now!"
-		e.currentQuote = quote
-		e.addEventLocked("success", "Action Executed", "Restored active metric to Primary (Ethernet) per user request", quote)
+		e.addEventLocked("success", "Action Executed", "Restored active metric to Primary (Ethernet) per user request")
 		if e.metricMgr != nil && routing.IsElevated() {
 			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryActiveMetric, cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric); err != nil {
-				e.addEventLocked("error", "Metric Restore Error", fmt.Sprintf("Failed to restore primary metric: %v", err), "")
+				e.addEventLocked("error", "Metric Restore Error", fmt.Sprintf("Failed to restore primary metric: %v", err))
 			}
 		}
 
@@ -238,9 +217,7 @@ func (e *Engine) ExecuteAction(cmd, ssid string) error {
 		e.fallbackSSID = target
 		e.lastWifiRoam = time.Now()
 		e.pendingRecommendation = nil
-		quote := fmt.Sprintf("Hopping over to Wi-Fi SSID '%s' as you commanded!", target)
-		e.currentQuote = quote
-		e.addEventLocked("warn", "Wi-Fi Roaming Executed", fmt.Sprintf("Connecting to Wi-Fi profile: %s per user action", target), quote)
+		e.addEventLocked("warn", "Wi-Fi Roaming Executed", fmt.Sprintf("Connecting to Wi-Fi profile: %s per user action", target))
 		if e.wifiMgr != nil {
 			go func(t, iface string) {
 				_ = e.wifiMgr.Connect(t, "", iface)
@@ -250,9 +227,7 @@ func (e *Engine) ExecuteAction(cmd, ssid string) error {
 	case "ignore":
 		e.pendingRecommendation = nil
 		e.lastToastTime = time.Now()
-		quote := "Hmph! Ignoring my advice? Fine, enjoy your packet loss, baka!"
-		e.currentQuote = quote
-		e.addEventLocked("info", "Recommendation Ignored", "Dismissed failover recommendation", quote)
+		e.addEventLocked("info", "Recommendation Ignored", "Dismissed failover recommendation")
 
 	default:
 		return fmt.Errorf("unknown action command: %q", cmd)
@@ -270,13 +245,17 @@ func (e *Engine) Start() {
 	if e.metricMgr != nil {
 		e.metricMgr.BackupOriginalMetrics(cfg.PrimaryAdapter, cfg.SecondaryAdapter)
 
-		// Set initial primary priority if admin
+		// Set initial priority if admin (a restored "force Wi-Fi" mode starts on Wi-Fi)
 		if routing.IsElevated() {
+			pm, sm := cfg.PrimaryActiveMetric, cfg.SecondaryInactiveMetric
+			if e.mode == ModeForceSecondary {
+				pm, sm = cfg.PrimaryInactiveMetric, cfg.SecondaryActiveMetric
+			}
 			if err := e.metricMgr.ApplyPair(
-				cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
-				cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
+				cfg.PrimaryAdapter, pm,
+				cfg.SecondaryAdapter, sm,
 			); err != nil {
-				e.addEventLocked("error", "Metric Initialization Error", fmt.Sprintf("Failed to apply initial metrics: %v", err), "")
+				e.addEventLocked("error", "Metric Initialization Error", fmt.Sprintf("Failed to apply initial metrics: %v", err))
 			}
 		}
 	}
@@ -292,42 +271,88 @@ func (e *Engine) Stop() {
 	}
 }
 
+// Reconfigure re-applies the config after it was replaced as a whole, e.g.
+// when another user's settings took effect: original metrics are restored for
+// the old adapters, then the new mode and metrics are applied.
+func (e *Engine) Reconfigure() {
+	cfg := e.cfg.Clone()
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	e.mode = modeFromConfig(cfg.Mode)
+	e.activeLink = LinkPrimary
+	if e.mode == ModeForceSecondary {
+		e.activeLink = LinkSecondary
+	}
+	e.pendingRecommendation = nil
+	e.lastToastTime = time.Time{}
+	e.resetDashboardQuote(false)
+	e.roamingActive = false
+	e.fallbackSSID = ""
+	e.addEventLocked("info", "Settings Loaded", fmt.Sprintf("Applied settings in %s mode", e.mode))
+
+	if e.metricMgr != nil {
+		e.metricMgr.Restore()
+		e.metricMgr.BackupOriginalMetrics(cfg.PrimaryAdapter, cfg.SecondaryAdapter)
+		if routing.IsElevated() {
+			pm, sm := cfg.PrimaryActiveMetric, cfg.SecondaryInactiveMetric
+			if e.mode == ModeForceSecondary {
+				pm, sm = cfg.PrimaryInactiveMetric, cfg.SecondaryActiveMetric
+			}
+			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, pm, cfg.SecondaryAdapter, sm); err != nil {
+				e.addEventLocked("error", "Metric Apply Error", fmt.Sprintf("Failed to apply metrics: %v", err))
+			}
+		}
+	}
+	e.notifySubscribersLocked()
+}
+
 // SetMode updates the engine mode ("auto", "force_primary", "force_secondary")
 func (e *Engine) SetMode(m Mode) error {
+	if err := e.setMode(m); err != nil {
+		return err
+	}
+	e.cfg.SetMode(string(m))
+	e.Summary() // tie a new auto-mode line to the state right after the switch
+	e.mu.RLock()
+	cb := e.onModeChange
+	e.mu.RUnlock()
+	if cb != nil {
+		cb(m)
+	}
+	return nil
+}
+
+func (e *Engine) setMode(m Mode) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	cfg := e.cfg.Clone()
-	var quote string
+	backToAuto := m == ModeAuto && e.mode != ModeAuto
 
 	switch m {
 	case ModeAuto:
 		e.mode = ModeAuto
-		quote = randomQuote(autoModeQuotes)
-		e.currentQuote = quote
-		e.addEventLocked("info", "Mode Changed", "Switched to Auto Failover mode", quote)
+		e.addEventLocked("info", "Mode Changed", "Switched to Auto Failover mode")
 
 	case ModeForcePrimary:
 		e.mode = ModeForcePrimary
 		e.activeLink = LinkPrimary
-		quote = randomQuote(forcePrimaryQuotes)
-		e.currentQuote = quote
-		e.addEventLocked("warn", "Manual Override", "Forced Primary (Ethernet) link active", quote)
+		e.addEventLocked("warn", "Manual Override", "Forced Primary (Ethernet) link active")
 		if e.metricMgr != nil && routing.IsElevated() {
 			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryActiveMetric, cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric); err != nil {
-				e.addEventLocked("error", "Metric Override Error", fmt.Sprintf("Failed to force primary metric: %v", err), "")
+				e.addEventLocked("error", "Metric Override Error", fmt.Sprintf("Failed to force primary metric: %v", err))
 			}
 		}
 
 	case ModeForceSecondary:
 		e.mode = ModeForceSecondary
 		e.activeLink = LinkSecondary
-		quote = randomQuote(forceSecondaryQuotes)
-		e.currentQuote = quote
-		e.addEventLocked("warn", "Manual Override", "Forced Secondary (Wi-Fi) link active", quote)
+		e.addEventLocked("warn", "Manual Override", "Forced Secondary (Wi-Fi) link active")
 		if e.metricMgr != nil && routing.IsElevated() {
 			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric, cfg.SecondaryAdapter, cfg.SecondaryActiveMetric); err != nil {
-				e.addEventLocked("error", "Metric Override Error", fmt.Sprintf("Failed to force secondary metric: %v", err), "")
+				e.addEventLocked("error", "Metric Override Error", fmt.Sprintf("Failed to force secondary metric: %v", err))
 			}
 		}
 
@@ -335,6 +360,7 @@ func (e *Engine) SetMode(m Mode) error {
 		return fmt.Errorf("invalid mode: %s", m)
 	}
 
+	e.resetDashboardQuote(backToAuto && cfg.TsundereQuotes)
 	e.notifySubscribersLocked()
 	return nil
 }
@@ -356,7 +382,7 @@ func (e *Engine) TriggerFallbackWifi() {
 	cfg := e.cfg.Clone()
 	profiles, err := e.wifiMgr.ListProfiles()
 	if err != nil {
-		e.addEvent("warn", "Wi-Fi Profile Scan Error", fmt.Sprintf("Could not list profiles: %v", err), "")
+		e.addEvent("warn", "Wi-Fi Profile Scan Error", fmt.Sprintf("Could not list profiles: %v", err))
 		return
 	}
 
@@ -366,7 +392,7 @@ func (e *Engine) TriggerFallbackWifi() {
 	}
 
 	var targetProfile string
-	for _, ssid := range cfg.FallbackSSIDs {
+	for _, ssid := range cfg.WifiPrioritySSIDs {
 		if profileSet[ssid] {
 			targetProfile = ssid
 			break
@@ -377,11 +403,11 @@ func (e *Engine) TriggerFallbackWifi() {
 		return
 	}
 
-	e.addEvent("info", "Wi-Fi Hotspot Trigger", fmt.Sprintf("Connecting to fallback profile: %s", targetProfile), "I'll try connecting to this hotspot, but don't get used to it!")
+	e.addEvent("info", "Wi-Fi Hotspot Trigger", fmt.Sprintf("Connecting to fallback profile: %s", targetProfile))
 	if err := e.wifiMgr.Connect(targetProfile, "", cfg.SecondaryAdapter); err != nil {
-		e.addEvent("warn", "Wi-Fi Hotspot Failed", fmt.Sprintf("Failed to connect to %s: %v", targetProfile, err), "Tch, couldn't connect to that hotspot!")
+		e.addEvent("warn", "Wi-Fi Hotspot Failed", fmt.Sprintf("Failed to connect to %s: %v", targetProfile, err))
 	} else {
-		e.addEvent("success", "Wi-Fi Hotspot Connected", fmt.Sprintf("Triggered connection command for %s", targetProfile), "Connecting now...")
+		e.addEvent("success", "Wi-Fi Hotspot Connected", fmt.Sprintf("Triggered connection command for %s", targetProfile))
 	}
 }
 
@@ -406,24 +432,8 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 		profileSet[p] = true
 	}
 
-	// Priority list from config: wifi_priority_ssids first, then fallback_ssids
-	var candidates []string
-	candidates = append(candidates, cfg.WifiPrioritySSIDs...)
-	for _, fb := range cfg.FallbackSSIDs {
-		already := false
-		for _, c := range candidates {
-			if c == fb {
-				already = true
-				break
-			}
-		}
-		if !already {
-			candidates = append(candidates, fb)
-		}
-	}
-
 	var targetSSID string
-	for _, ssid := range candidates {
+	for _, ssid := range cfg.WifiPrioritySSIDs {
 		if ssid != currentSSID && (len(profileSet) == 0 || profileSet[ssid]) {
 			targetSSID = ssid
 			break
@@ -443,19 +453,19 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 				Message:   fmt.Sprintf("Current Wi-Fi is unresponsive. Hop to fallback SSID '%s'?", targetSSID),
 				CreatedAt: time.Now(),
 			}
-			quote := "Current Wi-Fi is unresponsive! Want me to hop over to another hotspot?"
-			e.currentQuote = quote
-			e.addEventLocked("warn", "Wi-Fi Roaming Recommended", fmt.Sprintf("Wi-Fi unresponsive. Recommended hopping to SSID: %s", targetSSID), quote)
+			e.addEventLocked("warn", "Wi-Fi Roaming Recommended", fmt.Sprintf("Wi-Fi unresponsive. Recommended hopping to SSID: %s", targetSSID))
 
 			if e.canSendToastLocked(cfg) {
+				lang := i18n.Resolve(cfg.Language)
 				e.lastToastTime = time.Now()
 				_ = e.notifier.Notify(notify.Notification{
-					Title:   "🎀 TsundereRoute - Wi-Fi Ngadat!",
-					Message: fmt.Sprintf("Wi-Fi sekarang lagi lelet/RTO! Mau pindah ke hotspot '%s' gak?", targetSSID),
-					Actions: []notify.ActionButton{
-						{Text: "⚡ Switch Wi-Fi", URL: fmt.Sprintf("tsundereroute://action?cmd=roam_wifi&ssid=%s", url.QueryEscape(targetSSID))},
-						{Text: "🛑 Ignore", URL: "tsundereroute://action?cmd=ignore"},
-					},
+					Kind:         notify.KindWifiRoamAsk,
+					Title:        i18n.T(lang, "notify.roam.title"),
+					Body:         i18n.T(lang, "notify.roam.body", targetSSID),
+					Action:       notify.ActionRoamWifi,
+					ActionLabel:  i18n.T(lang, "notify.roam.switch"),
+					DismissLabel: i18n.T(lang, "notify.ask.ignore"),
+					SSID:         targetSSID,
 				})
 			}
 		}
@@ -466,11 +476,8 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 	e.roamingActive = true
 	e.fallbackSSID = targetSSID
 
-	quote := "Ugh! This Wi-Fi is acting up! I'm hopping over to your mobile hotspot, don't complain!"
-	e.currentQuote = quote
-
 	msg := fmt.Sprintf("Wi-Fi Roaming: Current Wi-Fi is unresponsive! Hopping to fallback SSID: %s!", targetSSID)
-	e.addEventLocked("warn", "Wi-Fi Roaming", msg, quote)
+	e.addEventLocked("warn", "Wi-Fi Roaming", msg)
 
 	go func(target, iface string) {
 		_ = e.wifiMgr.Connect(target, "", iface)
@@ -511,11 +518,9 @@ func (e *Engine) checkWifiFailbackLocked(cfg *config.Config) {
 		e.fallbackSSID = ""
 		e.lastWifiRoam = time.Now()
 
-		quote := "Ethernet is back online, so I'm reconnecting your Wi-Fi back to preferred SSID! Don't waste mobile data!"
-		e.currentQuote = quote
 		msg := fmt.Sprintf("Primary connection restored. Reconnecting secondary Wi-Fi from '%s' back to preferred SSID '%s'",
 			currentSSID, preferredSSID)
-		e.addEventLocked("success", "Wi-Fi Failback", msg, quote)
+		e.addEventLocked("success", "Wi-Fi Failback", msg)
 
 		go func(target, iface string) {
 			_ = e.wifiMgr.Connect(target, "", iface)
@@ -524,10 +529,20 @@ func (e *Engine) checkWifiFailbackLocked(cfg *config.Config) {
 }
 
 func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
+	cfg := e.cfg.Clone()
+
+	var activeSSID string
+	if e.wifiMgr != nil {
+		ssid, status, err := e.wifiMgr.GetCurrentSSID(cfg.SecondaryAdapter)
+		if err == nil && status == "connected" {
+			activeSSID = ssid
+		}
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.cachedActiveSSID = activeSSID
 
-	cfg := e.cfg.Clone()
 	pStat := stats[cfg.PrimaryAdapter]
 	sStat := stats[cfg.SecondaryAdapter]
 
@@ -535,12 +550,8 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 		return
 	}
 
-	// If in manual override mode, do not auto-switch metrics, but update quotes/events if everything is down
+	// In manual override mode, do not auto-switch metrics
 	if e.mode != ModeAuto {
-		if (pStat.State == probe.StateDown || pStat.State == probe.StateDisconnected) &&
-			(sStat.State == probe.StateDown || sStat.State == probe.StateDisconnected) {
-			e.currentQuote = randomQuote(bothDownQuotes)
-		}
 		e.notifySubscribersLocked()
 		return
 	}
@@ -561,9 +572,8 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 		sStat.PacketLoss >= 80.0 ||
 		sStat.ConsecutiveFailures >= wifiFailThresh
 
-	roamed := false
 	if wiFiIsActive && wiFiIsUnresponsive {
-		roamed = e.checkWifiRoamingLocked(cfg, sStat)
+		e.checkWifiRoamingLocked(cfg, sStat)
 	}
 
 	if primaryIsDown {
@@ -578,19 +588,24 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 							Message:   fmt.Sprintf("Primary (%s) is down! Recommend switching priority to Secondary (%s).", pStat.ConfiguredName, sStat.ConfiguredName),
 							CreatedAt: time.Now(),
 						}
-						quote := "Ethernet is completely dead! Should I switch to your hotspot, or are you hoarding your quota?"
-						e.currentQuote = quote
-						e.addEventLocked("warn", "Failover Recommended", fmt.Sprintf("Primary (%s) is down! Recommended: Switch to Secondary (%s)", pStat.ConfiguredName, sStat.ConfiguredName), quote)
+						e.addEventLocked("warn", "Failover Recommended", fmt.Sprintf("Primary (%s) is down! Recommended: Switch to Secondary (%s)", pStat.ConfiguredName, sStat.ConfiguredName))
 
 						if e.canSendToastLocked(cfg) {
+							lang := i18n.Resolve(cfg.Language)
 							e.lastToastTime = time.Now()
+							title := i18n.T(lang, "notify.ask.title", pStat.ConfiguredName)
+							body := i18n.T(lang, "notify.ask.body", sStat.ConfiguredName)
+							if cfg.TsundereQuotes {
+								title = i18n.T(lang, "notify.ask.tsundere.title")
+								body = i18n.T(lang, "notify.ask.tsundere.body")
+							}
 							_ = e.notifier.Notify(notify.Notification{
-								Title:   "🎀 TsundereRoute - Jalur Kabel Ngambek!",
-								Message: "Ethernet lagi 100% RTO tuh! Mau pinjem kuota hotspot kamu gak, baka?!",
-								Actions: []notify.ActionButton{
-									{Text: "⚡ Switch Now", URL: "tsundereroute://action?cmd=switch_secondary"},
-									{Text: "🛑 Ignore", URL: "tsundereroute://action?cmd=ignore"},
-								},
+								Kind:         notify.KindFailoverAsk,
+								Title:        title,
+								Body:         body,
+								Action:       notify.ActionSwitchToSecondary,
+								ActionLabel:  i18n.T(lang, "notify.ask.switch"),
+								DismissLabel: i18n.T(lang, "notify.ask.ignore"),
 							})
 						}
 					}
@@ -598,28 +613,29 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 			} else {
 				// Failover condition: Primary is down, and Secondary is UP (auto mode)
 				if e.activeLink != LinkSecondary {
-					quote := randomQuote(failoverQuotes)
-					e.currentQuote = quote
 					e.activeLink = LinkSecondary
 
 					msg := fmt.Sprintf("Primary (%s) is %s and Secondary (%s) is %s. Switching active metric to Secondary",
 						pStat.ConfiguredName, pStat.State, sStat.ConfiguredName, sStat.State)
-					e.addEventLocked("warn", "Failover Engaged", msg, quote)
+					e.addEventLocked("warn", "Failover Engaged", msg)
 
 					if e.metricMgr != nil && routing.IsElevated() {
 						if err := e.metricMgr.ApplyPair(
 							cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric,
 							cfg.SecondaryAdapter, cfg.SecondaryActiveMetric,
 						); err != nil {
-							e.addEventLocked("error", "Metric Apply Error", fmt.Sprintf("Failed to apply failover metrics: %v", err), "")
+							e.addEventLocked("error", "Metric Apply Error", fmt.Sprintf("Failed to apply failover metrics: %v", err))
 						}
 					}
 
 					if e.canSendToastLocked(cfg) {
+						lang := i18n.Resolve(cfg.Language)
 						e.lastToastTime = time.Now()
 						_ = e.notifier.Notify(notify.Notification{
-							Title:   "🎀 TsundereRoute",
-							Message: fmt.Sprintf("Ethernet dropped! Switched priority to %s.", sStat.ConfiguredName),
+							Kind:  notify.KindFailover,
+							Title: i18n.T(lang, "notify.failover.title", sStat.ConfiguredName),
+							Body:  i18n.T(lang, "notify.failover.body", pStat.ConfiguredName, sStat.ConfiguredName),
+							Quote: notificationQuote(cfg, i18n.QuoteFailover),
 						})
 					}
 				}
@@ -637,13 +653,9 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 						cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
 						cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
 					); err != nil {
-						e.addEventLocked("error", "Metric Revert Error", fmt.Sprintf("Failed to revert metrics: %v", err), "")
+						e.addEventLocked("error", "Metric Revert Error", fmt.Sprintf("Failed to revert metrics: %v", err))
 					}
 				}
-			}
-
-			if !roamed {
-				e.currentQuote = randomQuote(bothDownQuotes)
 			}
 
 			if cfg.AutoConnectFallbackWifi && !cfg.AutoWifiRoaming {
@@ -666,79 +678,68 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 						Message:   fmt.Sprintf("Primary (%s) has recovered! Recommend switching priority back to Primary.", pStat.ConfiguredName),
 						CreatedAt: time.Now(),
 					}
-					quote := "Ethernet is back online! Switch back now so you don't burn through mobile data!"
-					e.currentQuote = quote
-					e.addEventLocked("info", "Recovery Recommended", fmt.Sprintf("Primary (%s) has recovered. Recommended: Switch back to Primary", pStat.ConfiguredName), quote)
+					e.addEventLocked("info", "Recovery Recommended", fmt.Sprintf("Primary (%s) has recovered. Recommended: Switch back to Primary", pStat.ConfiguredName))
 
 					if cfg.NotifyOnRecovery && e.canSendToastLocked(cfg) {
+						lang := i18n.Resolve(cfg.Language)
 						e.lastToastTime = time.Now()
+						title, body := recoveredTexts(cfg, lang, "notify.recover.ask.body", pStat.ConfiguredName)
 						_ = e.notifier.Notify(notify.Notification{
-							Title:   "🟢 TsundereRoute: Ethernet Pulih!",
-							Message: "Ethernet udah sembuh! Balik ke kabel sekarang yuk biar kuota HP kamu hemat!",
-							Actions: []notify.ActionButton{
-								{Text: "🔄 Balik ke Kabel", URL: "tsundereroute://action?cmd=switch_primary"},
-								{Text: "🛑 Ignore", URL: "tsundereroute://action?cmd=ignore"},
-							},
+							Kind:         notify.KindRecoveredAsk,
+							Title:        title,
+							Body:         body,
+							Quote:        notificationQuote(cfg, i18n.QuoteRecovery),
+							Action:       notify.ActionSwitchToPrimary,
+							ActionLabel:  i18n.T(lang, "notify.recover.switch"),
+							DismissLabel: i18n.T(lang, "notify.ask.ignore"),
 						})
 					}
 				}
 			} else {
-				quote := randomQuote(recoveryQuotes)
-				e.currentQuote = quote
 				e.activeLink = LinkPrimary
 
 				msg := fmt.Sprintf("Primary (%s) has recovered (%d consecutive probes ok). Restoring priority to Primary",
 					pStat.ConfiguredName, pStat.ConsecutiveSuccesses)
-				e.addEventLocked("success", "Failback Restored", msg, quote)
+				e.addEventLocked("success", "Failback Restored", msg)
 
 				if e.metricMgr != nil && routing.IsElevated() {
 					if err := e.metricMgr.ApplyPair(
 						cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
 						cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
 					); err != nil {
-						e.addEventLocked("error", "Metric Restore Error", fmt.Sprintf("Failed to restore primary metrics: %v", err), "")
+						e.addEventLocked("error", "Metric Restore Error", fmt.Sprintf("Failed to restore primary metrics: %v", err))
 					}
 				}
 
 				if cfg.NotifyOnRecovery && e.canSendToastLocked(cfg) {
+					lang := i18n.Resolve(cfg.Language)
 					e.lastToastTime = time.Now()
+					title, body := recoveredTexts(cfg, lang, "notify.recovered.body", pStat.ConfiguredName)
 					_ = e.notifier.Notify(notify.Notification{
-						Title:   "🟢 TsundereRoute: Ethernet Pulih!",
-						Message: "Ethernet udah sembuh! Balik ke kabel sekarang yuk biar kuota HP kamu hemat!",
-						Actions: []notify.ActionButton{
-							{Text: "🔄 Balik ke Kabel", URL: "tsundereroute://action?cmd=switch_primary"},
-						},
+						Kind:  notify.KindRecovered,
+						Title: title,
+						Body:  body,
+						Quote: notificationQuote(cfg, i18n.QuoteRecovery),
 					})
 				}
-			}
-		} else {
-			if rand.Intn(15) == 0 {
-				e.currentQuote = randomQuote(healthyQuotes)
 			}
 		}
 
 		// Auto-failback check for Wi-Fi roaming
 		e.checkWifiFailbackLocked(cfg)
-	} else if (pStat.State == probe.StateDown || pStat.State == probe.StateDisconnected) &&
-		(sStat.State == probe.StateDown || sStat.State == probe.StateDisconnected) {
-		if !roamed {
-			e.currentQuote = randomQuote(bothDownQuotes)
-		}
-	} else if e.activeLink == LinkPrimary && pStat.State == probe.StateDegraded {
-		e.currentQuote = randomQuote(degradedQuotes)
 	}
 
 	e.notifySubscribersLocked()
 }
 
-func (e *Engine) addEvent(level, title, message, quote string) {
+func (e *Engine) addEvent(level, title, message string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.addEventLocked(level, title, message, quote)
+	e.addEventLocked(level, title, message)
 	e.notifySubscribersLocked()
 }
 
-func (e *Engine) addEventLocked(level, title, message, quote string) {
+func (e *Engine) addEventLocked(level, title, message string) {
 	id := atomic.AddInt64(&e.eventSeq, 1)
 	ev := Event{
 		ID:        id,
@@ -746,7 +747,6 @@ func (e *Engine) addEventLocked(level, title, message, quote string) {
 		Level:     level,
 		Title:     title,
 		Message:   message,
-		Quote:     quote,
 	}
 
 	e.events = append(e.events, ev)
@@ -793,25 +793,25 @@ func (e *Engine) notifySubscribersLocked() {
 
 // EngineStatus is returned by the status API
 type EngineStatus struct {
-	Mode                  Mode                           `json:"mode"`
-	ActiveLink            ActiveLink                     `json:"active_link"`
-	FailoverPolicy        string                         `json:"failover_policy"`
-	PendingRecommendation *Recommendation                `json:"pending_recommendation,omitempty"`
-	TsundereQuote         string                         `json:"tsundere_quote"`
-	IsAdmin               bool                           `json:"is_admin"`
-	UptimeSeconds         uint64                         `json:"uptime_seconds"`
-	Primary               *probe.InterfaceStats          `json:"primary"`
-	Secondary             *probe.InterfaceStats          `json:"secondary"`
-	WifiCurrentSSID       string                         `json:"wifi_current_ssid"`
-	WifiSSIDStatus        string                         `json:"wifi_ssid_status"` // "connected" | "disconnected" | "unknown"
-	WifiProfiles          []string                       `json:"wifi_profiles"`
-	WifiRoamingActive     bool                           `json:"wifi_roaming_active"`
-	WifiRoamingStatus     string                         `json:"wifi_roaming_status"` // "primary" | "roaming" | "disabled" | "idle"
-	WifiPreferredSSID     string                         `json:"wifi_preferred_ssid"`
-	AutoWifiRoaming       bool                           `json:"auto_wifi_roaming"`
-	WifiPrioritySSIDs     []string                       `json:"wifi_priority_ssids"`
-	RecentEvents          []Event                        `json:"recent_events"`
-	InterfacesSystem      []routing.InterfaceInfo        `json:"interfaces_system"`
+	Mode                  Mode                    `json:"mode"`
+	ActiveLink            ActiveLink              `json:"active_link"`
+	FailoverPolicy        string                  `json:"failover_policy"`
+	PendingRecommendation *Recommendation         `json:"pending_recommendation,omitempty"`
+	TsundereQuote         string                  `json:"tsundere_quote"`
+	IsAdmin               bool                    `json:"is_admin"`
+	UptimeSeconds         uint64                  `json:"uptime_seconds"`
+	Primary               *probe.InterfaceStats   `json:"primary"`
+	Secondary             *probe.InterfaceStats   `json:"secondary"`
+	WifiCurrentSSID       string                  `json:"wifi_current_ssid"`
+	WifiSSIDStatus        string                  `json:"wifi_ssid_status"` // "connected" | "disconnected" | "unknown"
+	WifiProfiles          []string                `json:"wifi_profiles"`
+	WifiRoamingActive     bool                    `json:"wifi_roaming_active"`
+	WifiRoamingStatus     string                  `json:"wifi_roaming_status"` // "primary" | "roaming" | "disabled" | "idle"
+	WifiPreferredSSID     string                  `json:"wifi_preferred_ssid"`
+	AutoWifiRoaming       bool                    `json:"auto_wifi_roaming"`
+	WifiPrioritySSIDs     []string                `json:"wifi_priority_ssids"`
+	RecentEvents          []Event                 `json:"recent_events"`
+	InterfacesSystem      []routing.InterfaceInfo `json:"interfaces_system"`
 }
 
 // GetStatus assembles complete system snapshot
@@ -819,7 +819,6 @@ func (e *Engine) GetStatus() EngineStatus {
 	e.mu.RLock()
 	mode := e.mode
 	activeLink := e.activeLink
-	quote := e.currentQuote
 	uptime := uint64(time.Since(e.startTime).Seconds())
 	events := append([]Event(nil), e.events...)
 	roamingActive := e.roamingActive
@@ -869,20 +868,124 @@ func (e *Engine) GetStatus() EngineStatus {
 		ActiveLink:            activeLink,
 		FailoverPolicy:        cfg.FailoverPolicy,
 		PendingRecommendation: pendingRec,
-		TsundereQuote:         quote,
+		TsundereQuote:         e.Summary().Quote,
 		IsAdmin:               routing.IsElevated(),
-		UptimeSeconds:     uptime,
-		Primary:           pStat,
-		Secondary:         sStat,
-		WifiCurrentSSID:   currentSSID,
-		WifiSSIDStatus:    ssidStatus,
-		WifiProfiles:      profiles,
-		WifiRoamingActive: roamingActive,
-		WifiRoamingStatus: roamingStatus,
-		WifiPreferredSSID: preferredSSID,
-		AutoWifiRoaming:   cfg.AutoWifiRoaming,
-		WifiPrioritySSIDs: cfg.WifiPrioritySSIDs,
-		RecentEvents:      events,
-		InterfacesSystem:  sysIfaces,
+		UptimeSeconds:         uptime,
+		Primary:               pStat,
+		Secondary:             sStat,
+		WifiCurrentSSID:       currentSSID,
+		WifiSSIDStatus:        ssidStatus,
+		WifiProfiles:          profiles,
+		WifiRoamingActive:     roamingActive,
+		WifiRoamingStatus:     roamingStatus,
+		WifiPreferredSSID:     preferredSSID,
+		AutoWifiRoaming:       cfg.AutoWifiRoaming,
+		WifiPrioritySSIDs:     cfg.WifiPrioritySSIDs,
+		RecentEvents:          events,
+		InterfacesSystem:      sysIfaces,
 	}
+}
+
+// Summary is a cheap snapshot for the tray icon and native UI (no Wi-Fi or interface queries).
+type Summary struct {
+	Mode           Mode             `json:"mode"`
+	ActiveLink     ActiveLink       `json:"active_link"`
+	FailoverPolicy string           `json:"failover_policy"`
+	PrimaryName    string           `json:"primary_name"`
+	SecondaryName  string           `json:"secondary_name"`
+	PrimaryState   probe.ProbeState `json:"primary_state"`
+	SecondaryState probe.ProbeState `json:"secondary_state"`
+	// LatencyMs is the latest probe latency of the link currently carrying traffic (0 if unknown).
+	LatencyMs  float64 `json:"latency_ms"`
+	Pending    bool    `json:"pending"`
+	ActiveSSID string  `json:"active_ssid"`
+	// Quote is the Dashboard line for the current state ("" when quotes are off).
+	Quote string `json:"quote"`
+}
+
+// Summary returns a lightweight status snapshot.
+func (e *Engine) Summary() Summary {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	sum := Summary{
+		Mode:       e.mode,
+		ActiveLink: e.activeLink,
+		Pending:    e.pendingRecommendation != nil,
+	}
+	if e.activeLink == LinkSecondary {
+		sum.ActiveSSID = e.cachedActiveSSID
+	}
+
+	cfg := e.cfg.Clone()
+	sum.FailoverPolicy = cfg.FailoverPolicy
+	sum.PrimaryName = cfg.PrimaryAdapter
+	sum.SecondaryName = cfg.SecondaryAdapter
+	if e.prober != nil {
+		if p := e.prober.GetStats(cfg.PrimaryAdapter); p != nil {
+			sum.PrimaryState = p.State
+			if sum.ActiveLink == LinkPrimary {
+				sum.LatencyMs = p.LatencyMs
+			}
+		}
+		if s := e.prober.GetStats(cfg.SecondaryAdapter); s != nil {
+			sum.SecondaryState = s.State
+			if sum.ActiveLink == LinkSecondary {
+				sum.LatencyMs = s.LatencyMs
+			}
+		}
+	}
+	sum.Quote = e.dashboardQuote(cfg, stateCategory(sum))
+	return sum
+}
+
+// stateCategory picks the quote category that describes sum ("" while unknown).
+func stateCategory(sum Summary) i18n.Category {
+	down := func(s probe.ProbeState) bool { return s == probe.StateDown || s == probe.StateDisconnected }
+	if down(sum.PrimaryState) && down(sum.SecondaryState) {
+		return i18n.QuoteBothDown
+	}
+	switch sum.Mode {
+	case ModeForcePrimary:
+		return i18n.QuoteForcePrimary
+	case ModeForceSecondary:
+		return i18n.QuoteForceSecondary
+	}
+	active := sum.PrimaryState
+	if sum.ActiveLink == LinkSecondary {
+		active = sum.SecondaryState
+	}
+	switch {
+	case active == probe.StateHealthy:
+		return i18n.QuoteHealthy
+	case active == probe.StateDegraded || down(active):
+		return i18n.QuoteDegraded
+	}
+	return ""
+}
+
+// resetDashboardQuote drops the current line; with autoMode the next one is an
+// auto-mode line that stays until the state category changes.
+func (e *Engine) resetDashboardQuote(autoMode bool) {
+	e.quoteMu.Lock()
+	defer e.quoteMu.Unlock()
+	e.quoteState, e.quoteCategory, e.autoQuoteNew = "", "", autoMode
+	if autoMode {
+		e.quoteCategory, e.quoteIndex = i18n.QuoteAutoMode, i18n.NextQuote(i18n.QuoteAutoMode)
+	}
+}
+
+// dashboardQuote keeps the same line until the state category changes.
+func (e *Engine) dashboardQuote(cfg *config.Config, c i18n.Category) string {
+	if !cfg.TsundereQuotes || c == "" {
+		return ""
+	}
+	e.quoteMu.Lock()
+	defer e.quoteMu.Unlock()
+	switch {
+	case e.autoQuoteNew:
+		e.autoQuoteNew, e.quoteState = false, c
+	case c != e.quoteState:
+		e.quoteState, e.quoteCategory, e.quoteIndex = c, c, i18n.NextQuote(c)
+	}
+	return i18n.Quote(i18n.Resolve(cfg.Language), e.quoteCategory, e.quoteIndex)
 }

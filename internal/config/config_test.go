@@ -1,8 +1,10 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -20,8 +22,8 @@ func TestDefaultConfig(t *testing.T) {
 	if !cfg.AutoWifiRoaming {
 		t.Errorf("expected AutoWifiRoaming to be true by default")
 	}
-	if len(cfg.WifiPrioritySSIDs) == 0 {
-		t.Errorf("expected default WifiPrioritySSIDs to be non-empty")
+	if cfg.WifiPrioritySSIDs == nil {
+		t.Errorf("expected default WifiPrioritySSIDs to be an empty list, not nil")
 	}
 	if cfg.WifiFailoverThreshold != 3 {
 		t.Errorf("expected default WifiFailoverThreshold to be 3, got %d", cfg.WifiFailoverThreshold)
@@ -90,6 +92,20 @@ func TestConfigValidation(t *testing.T) {
 	}
 
 	cfg = DefaultConfig()
+	cfg.ListenAddr = "0.0.0.0:9099"
+	if err := cfg.Validate(); err == nil {
+		t.Error("expected error on non-loopback ListenAddr")
+	}
+
+	for _, addr := range []string{"127.0.0.1:9099", "localhost:9099", "[::1]:9099"} {
+		cfg = DefaultConfig()
+		cfg.ListenAddr = addr
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("expected loopback ListenAddr %q to be valid, got: %v", addr, err)
+		}
+	}
+
+	cfg = DefaultConfig()
 	cfg.ProbeIntervalMs = 100 // too low (< 500)
 	if err := cfg.Validate(); err == nil {
 		t.Error("expected error on probe interval < 500")
@@ -120,6 +136,8 @@ func TestPingMonDefaultsAndValidation(t *testing.T) {
 		func(p *PingMonConfig) { p.Presets[0].Targets = append(p.Presets[0].Targets, "1.1.1.1") },
 		func(p *PingMonConfig) { p.Presets = append(p.Presets, PingPreset{Name: "Default"}) },
 		func(p *PingMonConfig) { p.LogRetentionDays = 0 },
+		func(p *PingMonConfig) { p.HighPingMs = MinHighPingMs - 1 },
+		func(p *PingMonConfig) { p.HighPingMs = MaxHighPingMs + 1 },
 	}
 	for i, mut := range bad {
 		c := DefaultConfig()
@@ -195,3 +213,128 @@ func TestPingMonPresetSaveDelete(t *testing.T) {
 	}
 }
 
+func TestLoadNormalizesNullListsAndNeverEmitsNull(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "legacy_null_lists.json")
+
+	raw := `{
+  "listen_addr": "127.0.0.1:9099",
+  "primary_adapter": "Ethernet",
+  "secondary_adapter": "Wi-Fi",
+  "fallback_ssids": null,
+  "probe_targets": ["1.1.1.1:53"],
+  "probe_interval_ms": 2000,
+  "probe_timeout_ms": 1500,
+  "failover_threshold": 3,
+  "recovery_threshold": 2,
+  "primary_active_metric": 10,
+  "primary_inactive_metric": 50,
+  "secondary_active_metric": 15,
+  "secondary_inactive_metric": 60,
+  "wifi_priority_ssids": null,
+  "pingmon": {
+    "autostart": true,
+    "interval_ms": 1000,
+    "timeout_ms": 1000,
+    "source": "auto",
+    "retention_min": 60,
+    "stats_window_sec": 300,
+    "log_mode": "failures",
+    "log_retention_days": 14,
+    "log_max_mb": 200,
+    "active_preset": "Default",
+    "presets": [{"name": "Default", "targets": null}]
+  }
+}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o644); err != nil {
+		t.Fatalf("write test config: %v", err)
+	}
+
+	cfg, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if cfg.WifiPrioritySSIDs == nil {
+		t.Fatal("expected WifiPrioritySSIDs to be non-nil empty slice after Load")
+	}
+	if len(cfg.WifiPrioritySSIDs) != 0 {
+		t.Fatalf("expected empty WifiPrioritySSIDs, got %v", cfg.WifiPrioritySSIDs)
+	}
+	if cfg.PingMon.Presets[0].Targets == nil {
+		t.Fatal("expected PingMon preset targets to be non-nil empty slice after Load")
+	}
+
+	cloned := cfg.Clone()
+	if cloned.WifiPrioritySSIDs == nil {
+		t.Fatal("expected Clone().WifiPrioritySSIDs to be non-nil empty slice")
+	}
+	if cloned.PingMon.Presets[0].Targets == nil {
+		t.Fatal("expected Clone().PingMon.Presets[0].Targets to be non-nil empty slice")
+	}
+
+	encoded, err := json.Marshal(cloned)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	jsonStr := string(encoded)
+	for _, field := range []string{`"wifi_priority_ssids":null`, `"probe_targets":null`, `"presets":null`, `"targets":null`} {
+		if strings.Contains(jsonStr, field) {
+			t.Fatalf("marshaled JSON unexpectedly contains %s: %s", field, jsonStr)
+		}
+	}
+	if !strings.Contains(jsonStr, `"wifi_priority_ssids":[]`) {
+		t.Fatalf("expected marshaled JSON to contain empty array for wifi_priority_ssids, got: %s", jsonStr)
+	}
+}
+
+
+func TestTsundereQuotesDefaultsToTrueWhenMissing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DefaultConfigFileName)
+	if err := os.WriteFile(path, []byte(`{"primary_adapter":"Ethernet"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Clone().TsundereQuotes {
+		t.Fatal("tsundere_quotes should default to true")
+	}
+}
+
+func TestPingMonHighPingMsDefaultAndMissingField(t *testing.T) {
+	if got := DefaultConfig().PingMon.HighPingMs; got != 100 {
+		t.Fatalf("default high_ping_ms = %d, want 100", got)
+	}
+
+	// An old config whose pingmon section predates high_ping_ms keeps 100.
+	cfgPath := filepath.Join(t.TempDir(), "tsundereroute.json")
+	raw := `{"pingmon": {"interval_ms": 1000, "timeout_ms": 1000, "source": "auto",
+		"retention_min": 60, "stats_window_sec": 300, "log_mode": "failures",
+		"log_retention_days": 14, "log_max_mb": 200, "active_preset": "Default",
+		"presets": [{"name": "Default", "targets": ["1.1.1.1"]}]}}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o644); err != nil {
+		t.Fatalf("write test config: %v", err)
+	}
+	loaded, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if loaded.PingMon.HighPingMs != 100 {
+		t.Fatalf("missing high_ping_ms loaded as %d, want 100", loaded.PingMon.HighPingMs)
+	}
+
+	// Explicit values in range round-trip.
+	loaded.PingMon.HighPingMs = 250
+	if err := Save(cfgPath, loaded); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	again, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load after save: %v", err)
+	}
+	if again.PingMon.HighPingMs != 250 {
+		t.Fatalf("high_ping_ms after round-trip = %d, want 250", again.PingMon.HighPingMs)
+	}
+}

@@ -1,0 +1,148 @@
+# TsundereRoute local API contract (native UI)
+
+This is the contract between the Go backend (`TsundereRoute.exe`, the `TsundereRoute` Windows service running as LocalSystem) and the WinUI 3 app (`TsundereRoute.UI.exe`, runs as a normal user). Backend and UI are built in parallel against it. If you need a change, ask the coordinator first. Do not change the contract on your own.
+
+## Discovery and auth
+
+- The service listens on `127.0.0.1:9099` (it ignores the per-user `listen_addr`; `-port` overrides it). A foreground (development) backend listens on `config.listen_addr`. Both bind loopback only.
+- At every start the backend generates a random token: 32 bytes from `crypto/rand`, hex-encoded.
+- It then writes `runtime.json` atomically (temp file + rename):
+  ```json
+  {"base_url": "http://127.0.0.1:9099", "token": "<hex>", "pid": 1234, "version": "x.y.z"}
+  ```
+  - Service: `%ProgramData%\TsundereRoute\runtime.json`, with a protected ACL: SYSTEM and Administrators full control, INTERACTIVE (`S-1-5-4`) read.
+  - Foreground backend: `%LOCALAPPDATA%\TsundereRoute\runtime.json`.
+- On clean shutdown the backend deletes `runtime.json`.
+- The UI reads the ProgramData file first, then the LOCALAPPDATA one. If neither names a running pid, the UI shows "backend not running" and retries every 2 s.
+- **Every** `/api/*` request must carry `Authorization: Bearer <token>`. This includes SSE streams.
+  - Missing or wrong token → `401 {"error":"unauthorized"}`.
+  - Compare tokens with `crypto/subtle.ConstantTimeCompare`.
+- Any request that has an `Origin` header → `403 {"error":"forbidden"}`. This blocks browser CSRF now that there is no web UI.
+
+## Per-user settings
+
+- The service uses the settings of the user at the physical console: `%LOCALAPPDATA%\TsundereRoute\tsundereroute.json` of that user, created with defaults if missing. It reads and writes the file with that user's rights.
+- On logon, logoff, console connect and unlock it reloads the file and re-applies mode, adapters and Ping Tracer settings. With nobody logged on it keeps the last settings (defaults after boot) and does not save.
+- All writing endpoints (`/api/config`, `/api/mode`, `/api/pingmon/*`) change the console user's file.
+- The service ignores `pingmon.log_dir`; ping logs always go to `%ProgramData%\TsundereRoute\logs`.
+
+## Conventions
+
+- JSON field names are snake_case.
+- Errors use the shape `{"error": "<message>"}` with a 4xx/5xx status code.
+- Enums:
+  - `mode`: `auto` | `force_primary` | `force_secondary`
+  - `active_link`: `primary` | `secondary` | `none`
+  - `state`: `UNKNOWN` | `HEALTHY` | `DEGRADED` | `DOWN` | `DISCONNECTED`
+- SSE:
+  - `Content-Type: text/event-stream`, `Cache-Control: no-cache`.
+  - Each message is `event: <name>\ndata: <json>\n\n`.
+  - Send a `: ping\n\n` comment every 15 s.
+  - The client reconnects with backoff (1 s, 2 s, 4 s … max 15 s) and re-fetches snapshots after it reconnects.
+
+## Config
+
+- `tsundere_quotes` (bool, default `true`, also when missing from the file): tsundere lines in notifications and on the Dashboard. A `POST /api/config` without it keeps the current value.
+- `pingmon.high_ping_ms` (int, default `100`, valid `20`..`2000`, also when missing from the file): latency in ms above which a sample counts as high ping. The widget shows the big latency number in caution orange and draws the part of the sparkline above it in orange; Ping Tracer uses it the same way. `POST /api/config` and `POST /api/pingmon/config` without it keep the current value.
+
+## Existing endpoints (keep behaviour; add auth)
+
+These keep their current request/response shapes. Read `internal/server/server.go` for the exact Go structs. The UI derives its C# models from those structs.
+
+- `GET /api/status` (heavy full status)
+- `POST /api/switch`
+- `POST /api/action` `{"cmd": "...", "ssid": "..."}`
+- `GET|POST /api/config`
+- `GET /api/wifi/profiles`
+- `POST /api/wifi/connect`
+- `GET /api/events` (SSE, full status payload)
+- `POST /api/events/clear`
+- `/api/pingmon/*`:
+  - `status`
+  - `history`
+  - `stream` (SSE)
+  - `start`
+  - `stop`
+  - `config`
+  - `preset/save`
+  - `preset/delete`
+  - `export.csv`
+
+## New endpoints
+
+### `GET /api/health`
+```json
+{"ok": true, "version": "x.y.z", "is_admin": true, "active_user": "alice"}
+```
+- `active_user` is the account name (no SID) of the user whose settings are in use; `""` before anyone logged on and in foreground mode.
+
+### `GET /api/summary`
+This is a cheap snapshot built from `engine.Summary()`. Add json tags to that struct.
+```json
+{
+  "mode": "auto",
+  "active_link": "primary",
+  "failover_policy": "auto",
+  "primary_name": "Ethernet",
+  "secondary_name": "Wi-Fi",
+  "primary_state": "HEALTHY",
+  "secondary_state": "HEALTHY",
+  "latency_ms": 12.4,
+  "pending": false,
+  "active_ssid": "MyWifi",
+  "quote": "Connection stable. Don't look at me like that, I'm just doing my job!"
+}
+```
+- `quote` is the Dashboard line for the current state, in the user's language; `""` when `tsundere_quotes` is off or the state is still unknown. It only changes when the state category changes: both links down, forced primary, forced secondary, degraded (the active link is degraded or down) or healthy. Right after the mode changes back to `auto` it is an auto-mode line, until the next category change.
+- `active_ssid` is `""` when the active link is not Wi-Fi or the SSID is unknown.
+- `active_ssid` must come from a cached value, not a fresh netsh call per request.
+
+### `GET /api/summary/stream` (SSE)
+- `event: summary`, `data:` the same object as `GET /api/summary`.
+- One message is sent immediately on connect.
+- After that a message is sent only when a field changes, except `latency_ms`, which may update at most once per second.
+- The same stream carries `event: notification` (see Notifications).
+
+### `GET /api/adapters`
+Lists the network adapters that are up or present, so the UI can show a dropdown instead of a typed name.
+```json
+[
+  {"name": "Ethernet", "description": "Realtek PCIe GbE", "type": "ethernet", "status": "up",
+   "ipv4": ["192.168.1.10"], "gateway": "192.168.1.1", "is_primary": true, "is_secondary": false,
+   "virtual": false}
+]
+```
+- `type`: `ethernet` | `wifi` | `other`
+- `status`: `up` | `down`
+- `virtual`: `true` for virtual or tunnel adapters (Wi-Fi Direct, Bluetooth PAN, TAP/TUN, Hyper-V vEthernet, VPN and similar). The Settings adapter dropdowns hide them unless "Show all adapters" is on. Loopback is not listed at all.
+- `gateway`: the real default gateway taken from the routing table (IP Helper `GetIpForwardTable2` / existing routing package). It is not guessed from private IP ranges. If there is none it is `""`.
+
+### `POST /api/mode`
+- Request: `{"mode": "auto"}`
+- Response: `200` with the `/api/summary` body.
+- Calls `engine.SetMode`, which persists the mode to config.
+
+### `POST /api/quit`
+- Request: empty body (`Authorization: Bearer <token>` required, no `Origin` header).
+- Response: `200` `{"ok": true}`.
+- Foreground backend only: triggers a clean shutdown (restores original route metrics, removes `runtime.json`, closes the HTTP server). Used by `TsundereRoute.exe -quit`.
+- The service answers `403`; stop it through the Windows service manager.
+
+## Notifications
+
+The service has no desktop, so it publishes notifications and the UI shows them as Windows toasts.
+
+`event: notification` on `GET /api/summary/stream`:
+```json
+{"kind": "failover_ask", "title": "...", "body": "...",
+ "action": "switch-to-secondary", "action_label": "...", "dismiss_label": "..."}
+```
+- `kind`: `failover` | `failover_ask` | `recovered` | `recovered_ask` | `wifi_roam_ask`
+- `title`, `body` and the button labels are already localized for the active user (`config.language`, empty = that user's Windows display language).
+- `action` (optional): `switch-to-secondary` | `switch-to-primary` | `roam-wifi`. The UI turns it into `POST /api/action` with `cmd` `switch_secondary` | `switch_primary` | `roam_wifi` (plus `ssid`); the dismiss button sends `ignore`.
+- `ssid`: only with `roam-wifi`.
+- `quote` (optional): an extra line the UI shows under the body. Sent with `failover`, `recovered` and `recovered_ask` while `tsundere_quotes` is on.
+- While `tsundere_quotes` is on, `failover_ask`, `recovered` and `recovered_ask` also use the tsundere `title` and `body`.
+- Notifications are not replayed: one published while no UI is connected is lost.
+- `enable_windows_toast`, `toast_cooldown_sec` and `notify_on_recovery` are applied by the backend.
+- In `auto` mode, the recovery notification (primary is back) must not offer a "switch back to cable" button, because auto mode switches back by itself.

@@ -1,11 +1,13 @@
 package server
 
 import (
+	"crypto/subtle"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,12 +15,13 @@ import (
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/engine"
+	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/pingmon"
+	"github.com/DarkTama/TsundereRoute/internal/routing"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
-	"github.com/DarkTama/TsundereRoute/web"
 )
 
-// Server is the HTTP server for the TsundereRoute dashboard and API
+// Server is the HTTP server for the TsundereRoute local API.
 type Server struct {
 	cfg        *config.Config
 	configPath string
@@ -26,24 +29,108 @@ type Server struct {
 	wifiMgr    *wifi.WifiManager
 	pingmon    *pingmon.Monitor
 	httpServer *http.Server
+	token      string
+	version    string
+	adaptersFn func() ([]routing.AdapterDetail, error)
+	onQuit     func()
+	listenAddr string
+	save       func() error
+	activeUser func() string
+	hub        *notify.Hub
 }
 
-// NewServer creates a new dashboard Server
-func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMgr *wifi.WifiManager, pmon *pingmon.Monitor) *Server {
+// Option configures optional Server settings.
+type Option func(*Server)
+
+// WithToken sets the required Bearer token for /api/* endpoints.
+func WithToken(token string) Option {
+	return func(s *Server) {
+		s.token = token
+	}
+}
+
+// WithVersion sets the backend version reported by /api/health.
+func WithVersion(version string) Option {
+	return func(s *Server) {
+		s.version = version
+	}
+}
+
+// WithAdaptersProvider overrides network adapter enumeration (for testing).
+func WithAdaptersProvider(fn func() ([]routing.AdapterDetail, error)) Option {
+	return func(s *Server) {
+		s.adaptersFn = fn
+	}
+}
+
+// WithOnQuit sets the callback invoked when POST /api/quit requests a clean shutdown.
+func WithOnQuit(fn func()) Option {
+	return func(s *Server) {
+		s.onQuit = fn
+	}
+}
+
+// WithListenAddr overrides the config's listen address.
+func WithListenAddr(addr string) Option {
+	return func(s *Server) {
+		s.listenAddr = addr
+	}
+}
+
+// WithSaver sets how config changes are persisted (default: write configPath).
+func WithSaver(fn func() error) Option {
+	return func(s *Server) {
+		s.save = fn
+	}
+}
+
+// WithActiveUser reports whose settings are in use, for /api/health.
+func WithActiveUser(fn func() string) Option {
+	return func(s *Server) {
+		s.activeUser = fn
+	}
+}
+
+// WithNotifications streams the hub's notifications on /api/summary/stream.
+func WithNotifications(hub *notify.Hub) Option {
+	return func(s *Server) {
+		s.hub = hub
+	}
+}
+
+// NewServer creates a new local API Server.
+func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMgr *wifi.WifiManager, pmon *pingmon.Monitor, opts ...Option) *Server {
 	s := &Server{
 		cfg:        cfg,
 		configPath: configPath,
 		engine:     eng,
 		wifiMgr:    wifiMgr,
 		pingmon:    pmon,
+		adaptersFn: routing.GetAdaptersAddressesNative,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	if s.listenAddr == "" {
+		s.listenAddr = cfg.ListenAddr
+	}
+	if s.save == nil {
+		s.save = func() error {
+			if s.configPath == "" || s.cfg == nil {
+				return nil
+			}
+			return config.Save(s.configPath, s.cfg)
+		}
 	}
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 
 	s.httpServer = &http.Server{
-		Addr:         cfg.ListenAddr,
-		Handler:      s.corsMiddleware(mux),
+		Addr:         s.listenAddr,
+		Handler:      s.authMiddleware(mux),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 0, // 0 for SSE streaming
 		IdleTimeout:  60 * time.Second,
@@ -52,10 +139,23 @@ func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMg
 	return s
 }
 
-// Start starts listening on the configured address
-func (s *Server) Start() error {
-	log.Printf("🎀 TsundereRoute Dashboard listening on http://%s", s.cfg.ListenAddr)
-	return s.httpServer.ListenAndServe()
+// Handler returns the root HTTP handler including auth middleware.
+func (s *Server) Handler() http.Handler {
+	return s.httpServer.Handler
+}
+
+// Listen opens the API port. Only loopback addresses are accepted.
+func (s *Server) Listen() (net.Listener, error) {
+	if !config.IsLoopbackAddr(s.listenAddr) {
+		return nil, fmt.Errorf("refusing to listen on non-loopback address %q", s.listenAddr)
+	}
+	return net.Listen("tcp", s.listenAddr)
+}
+
+// Serve handles requests on l until Close.
+func (s *Server) Serve(l net.Listener) error {
+	log.Printf("🎀 TsundereRoute local API listening on http://%s", l.Addr())
+	return s.httpServer.Serve(l)
 }
 
 // Close gracefully stops the server
@@ -64,6 +164,14 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {
+	// Native UI / Local API
+	mux.HandleFunc("/api/health", s.handleHealth)
+	mux.HandleFunc("/api/summary", s.handleSummary)
+	mux.HandleFunc("/api/summary/stream", s.handleSummaryStream)
+	mux.HandleFunc("/api/adapters", s.handleAdapters)
+	mux.HandleFunc("/api/mode", s.handleMode)
+	mux.HandleFunc("/api/quit", s.handleQuit)
+
 	// REST API
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/switch", s.handleSwitch)
@@ -84,76 +192,321 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/pingmon/preset/save", s.handlePingMonPresetSave)
 	mux.HandleFunc("/api/pingmon/preset/delete", s.handlePingMonPresetDelete)
 	mux.HandleFunc("/api/pingmon/export.csv", s.handlePingMonExportCSV)
-
-	// Embedded Static Assets
-	webFS, err := web.GetFileSystem()
-	if err != nil {
-		log.Printf("Warning: failed to load embedded web FS: %v", err)
-		return
-	}
-
-	fileServer := http.FileServer(webFS)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// If request is an API request that wasn't matched
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			http.NotFound(w, r)
-			return
-		}
-
-		// Check if requesting existing static asset
-		path := strings.TrimPrefix(r.URL.Path, "/")
-		if path == "" {
-			path = "index.html"
-		} else if path == "pingtracer" || path == "pingtracer/" {
-			path = "pingtracer.html"
-			r.URL.Path = "/pingtracer.html"
-		}
-
-		f, openErr := webFS.Open(path)
-		if openErr != nil {
-			// SPA fallback to index.html
-			r.URL.Path = "/"
-		} else {
-			_ = f.Close()
-		}
-
-		fileServer.ServeHTTP(w, r)
-	})
 }
 
-func (s *Server) corsMiddleware(next http.Handler) http.Handler {
+func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
-
-		// Allow requests with no Origin (direct browser navigation, same-origin, curl)
-		// or matching localhost / 127.0.0.1
-		isAllowed := origin == "" ||
-			origin == "http://127.0.0.1" || origin == "http://localhost" ||
-			strings.HasPrefix(origin, "http://127.0.0.1:") ||
-			strings.HasPrefix(origin, "http://localhost:")
-
-		// Block cross-origin mutating POST requests (CSRF protection)
-		if r.Method == http.MethodPost && !isAllowed {
-			http.Error(w, "Forbidden: Cross-origin POST not allowed", http.StatusForbidden)
+		if len(r.Header.Values("Origin")) > 0 {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 			return
 		}
 
-		if isAllowed && origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-		} else if origin == "" {
-			w.Header().Set("Access-Control-Allow-Origin", "http://127.0.0.1")
-		}
-
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusOK)
-			return
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+			if !s.isAuthorized(r.Header.Get("Authorization")) {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				return
+			}
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) isAuthorized(header string) bool {
+	if s.token == "" {
+		return false
+	}
+	const prefix = "Bearer "
+	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+		return false
+	}
+	got := header[len(prefix):]
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
+}
+
+type adapterResponse struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Type        string   `json:"type"`
+	Status      string   `json:"status"`
+	IPv4        []string `json:"ipv4"`
+	Gateway     string   `json:"gateway"`
+	IsPrimary   bool     `json:"is_primary"`
+	IsSecondary bool     `json:"is_secondary"`
+	Virtual     bool     `json:"virtual"`
+}
+
+func adapterTypeString(ifType uint32) string {
+	switch ifType {
+	case 6: // IF_TYPE_ETHERNET_CSMACD
+		return "ethernet"
+	case 71: // IF_TYPE_IEEE80211
+		return "wifi"
+	default:
+		return "other"
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	activeUser := ""
+	if s.activeUser != nil {
+		activeUser = s.activeUser()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"version":     s.version,
+		"is_admin":    routing.IsElevated(),
+		"active_user": activeUser,
+	})
+}
+
+func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	if s.onQuit == nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "the Windows service cannot be stopped through the API"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	time.AfterFunc(25*time.Millisecond, s.onQuit)
+}
+
+func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.engine.Summary())
+}
+
+func (s *Server) handleSummaryStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	subCh := s.engine.Subscribe()
+	defer s.engine.Unsubscribe(subCh)
+
+	lastSent := s.engine.Summary()
+	if data, err := json.Marshal(lastSent); err == nil {
+		fmt.Fprintf(w, "event: summary\ndata: %s\n\n", data)
+		flusher.Flush()
+	}
+	lastLatencySent := time.Now()
+
+	var notifications <-chan notify.Notification
+	if s.hub != nil {
+		ch, cancel := s.hub.Subscribe()
+		defer cancel()
+		notifications = ch
+	}
+
+	pingTicker := time.NewTicker(15 * time.Second)
+	defer pingTicker.Stop()
+
+	var latencyTimer *time.Timer
+	var latencyTimerC <-chan time.Time
+	pendingLatency := false
+	defer func() {
+		if latencyTimer != nil {
+			latencyTimer.Stop()
+		}
+	}()
+
+	sendSummary := func(sum engine.Summary) {
+		data, err := json.Marshal(sum)
+		if err != nil {
+			return
+		}
+		fmt.Fprintf(w, "event: summary\ndata: %s\n\n", data)
+		flusher.Flush()
+		lastSent = sum
+		pendingLatency = false
+	}
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case n := <-notifications:
+			if data, err := json.Marshal(n); err == nil {
+				fmt.Fprintf(w, "event: notification\ndata: %s\n\n", data)
+				flusher.Flush()
+			}
+		case <-subCh:
+			cur := s.engine.Summary()
+			nonLatencyChanged := cur.Mode != lastSent.Mode ||
+				cur.ActiveLink != lastSent.ActiveLink ||
+				cur.FailoverPolicy != lastSent.FailoverPolicy ||
+				cur.PrimaryName != lastSent.PrimaryName ||
+				cur.SecondaryName != lastSent.SecondaryName ||
+				cur.PrimaryState != lastSent.PrimaryState ||
+				cur.SecondaryState != lastSent.SecondaryState ||
+				cur.Pending != lastSent.Pending ||
+				cur.ActiveSSID != lastSent.ActiveSSID ||
+				cur.Quote != lastSent.Quote
+			latencyChanged := cur.LatencyMs != lastSent.LatencyMs
+
+			if nonLatencyChanged {
+				if latencyChanged {
+					lastLatencySent = time.Now()
+				}
+				if latencyTimer != nil {
+					latencyTimer.Stop()
+					latencyTimer = nil
+					latencyTimerC = nil
+				}
+				sendSummary(cur)
+			} else if latencyChanged {
+				elapsed := time.Since(lastLatencySent)
+				if elapsed >= time.Second {
+					lastLatencySent = time.Now()
+					if latencyTimer != nil {
+						latencyTimer.Stop()
+						latencyTimer = nil
+						latencyTimerC = nil
+					}
+					sendSummary(cur)
+				} else {
+					pendingLatency = true
+					if latencyTimerC == nil {
+						latencyTimer = time.NewTimer(time.Second - elapsed)
+						latencyTimerC = latencyTimer.C
+					}
+				}
+			}
+		case <-latencyTimerC:
+			latencyTimer = nil
+			latencyTimerC = nil
+			if pendingLatency {
+				cur := s.engine.Summary()
+				if cur != lastSent {
+					lastLatencySent = time.Now()
+					sendSummary(cur)
+				} else {
+					pendingLatency = false
+				}
+			}
+		case <-pingTicker.C:
+			fmt.Fprintf(w, ": ping\n\n")
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) handleAdapters(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+
+	adapters, err := s.adaptersFn()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	cfg := s.cfg.Clone()
+	out := make([]adapterResponse, 0, len(adapters))
+	for _, a := range adapters {
+		if a.IfType == 24 { // IF_TYPE_SOFTWARE_LOOPBACK
+			continue
+		}
+		status := "down"
+		if a.OperStatus == 1 {
+			status = "up"
+		}
+		ipv4s := make([]string, 0, len(a.IPv4s))
+		for _, ip := range a.IPv4s {
+			if ip != nil {
+				ipv4s = append(ipv4s, ip.String())
+			}
+		}
+		if len(ipv4s) == 0 && a.IPv4 != nil {
+			ipv4s = append(ipv4s, a.IPv4.String())
+		}
+		gw := ""
+		if a.GatewayIPv4 != nil {
+			gw = a.GatewayIPv4.String()
+		}
+		out = append(out, adapterResponse{
+			Name:        a.Name,
+			Description: a.Description,
+			Type:        adapterTypeString(a.IfType),
+			Status:      status,
+			IPv4:        ipv4s,
+			Gateway:     gw,
+			IsPrimary:   strings.EqualFold(a.Name, cfg.PrimaryAdapter),
+			IsSecondary: strings.EqualFold(a.Name, cfg.SecondaryAdapter),
+			Virtual:     a.IsVirtualOrTunnel,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleMode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+
+	var req switchReq
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+
+	m := engine.Mode(req.Mode)
+	switch m {
+	case engine.ModeAuto, engine.ModeForcePrimary, engine.ModeForceSecondary:
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid mode: expected 'auto', 'force_primary', or 'force_secondary'"})
+		return
+	}
+
+	if err := s.engine.SetMode(m); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.save(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, s.engine.Summary())
+}
+
+// persist saves best-effort; the change already applies in memory.
+func (s *Server) persist() {
+	if err := s.save(); err != nil {
+		log.Printf("⚠️  Failed to save settings: %v", err)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
@@ -267,7 +620,12 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		var newCfg config.Config
+		// A client that omits tsundere_quotes or pingmon.high_ping_ms keeps the current value.
+		cur := s.cfg.Clone()
+		newCfg := config.Config{
+			TsundereQuotes: cur.TsundereQuotes,
+			PingMon:        config.PingMonConfig{HighPingMs: cur.PingMon.HighPingMs},
+		}
 		if err := json.Unmarshal(body, &newCfg); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid JSON: %v", err)})
 			return
@@ -278,8 +636,15 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if s.configPath != "" {
-			_ = config.Save(s.configPath, s.cfg)
+		if err := s.save(); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+
+		// Without this /api/pingmon/config keeps serving the old section, and the next
+		// save from Ping Tracer would write it back. Sessions only restart if affected.
+		if s.pingmon != nil {
+			s.pingmon.Apply(s.cfg.PingMonSnapshot())
 		}
 
 		writeJSON(w, http.StatusOK, s.cfg.Clone())
@@ -390,7 +755,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "data: %s\n\n", lastPayload)
 	flusher.Flush()
 
-	ticker := time.NewTicker(3 * time.Second)
+	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 
 	for {
@@ -567,13 +932,15 @@ func (s *Server) handlePingMonConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// A client that omits high_ping_ms keeps the current value.
+		current := s.pingmon.Config()
 		// Try unmarshaling as config.PingMonConfig directly
-		var newCfg config.PingMonConfig
+		newCfg := config.PingMonConfig{HighPingMs: current.HighPingMs}
 		if err := json.Unmarshal(body, &newCfg); err != nil {
 			// If wrapped in {"pingmon": ...}
-			var wrapper struct {
+			wrapper := struct {
 				PingMon config.PingMonConfig `json:"pingmon"`
-			}
+			}{PingMon: config.PingMonConfig{HighPingMs: current.HighPingMs}}
 			if err2 := json.Unmarshal(body, &wrapper); err2 != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid JSON: %v", err)})
 				return
@@ -589,9 +956,7 @@ func (s *Server) handlePingMonConfig(w http.ResponseWriter, r *http.Request) {
 		s.pingmon.Apply(newCfg)
 		if s.cfg != nil {
 			_ = s.cfg.SetPingMon(newCfg)
-			if s.configPath != "" {
-				_ = config.Save(s.configPath, s.cfg)
-			}
+			s.persist()
 		}
 
 		writeJSON(w, http.StatusOK, s.pingmon.Config())
@@ -639,9 +1004,7 @@ func (s *Server) handlePingMonPresetSave(w http.ResponseWriter, r *http.Request)
 
 	if s.cfg != nil {
 		_ = s.cfg.SetPingMon(newCfg)
-		if s.configPath != "" {
-			_ = config.Save(s.configPath, s.cfg)
-		}
+		s.persist()
 	}
 
 	writeJSON(w, http.StatusOK, newCfg)
@@ -682,9 +1045,7 @@ func (s *Server) handlePingMonPresetDelete(w http.ResponseWriter, r *http.Reques
 
 	if s.cfg != nil {
 		_ = s.cfg.SetPingMon(newCfg)
-		if s.configPath != "" {
-			_ = config.Save(s.configPath, s.cfg)
-		}
+		s.persist()
 	}
 
 	writeJSON(w, http.StatusOK, newCfg)

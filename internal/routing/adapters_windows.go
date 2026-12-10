@@ -24,6 +24,7 @@ type AdapterDetail struct {
 	IfIndex            uint32
 	OperStatus         uint32
 	IPv4               net.IP
+	IPv4s              []net.IP
 	GatewayIPv4        net.IP
 	Metric             int
 	UseAutomaticMetric bool
@@ -89,6 +90,52 @@ func setIpInterfaceMetricNative(ifIndex uint32, metric int, autoMetric bool) err
 	return nil
 }
 
+// getDefaultGatewaysFromForwardTable returns the lowest-metric IPv4 default
+// gateway (0.0.0.0/0) per interface index from the Windows routing table.
+func getDefaultGatewaysFromForwardTable() (map[uint32]net.IP, error) {
+	var table *windows.MibIpForwardTable2
+	if err := windows.GetIpForwardTable2(windows.AF_INET, &table); err != nil {
+		return nil, fmt.Errorf("GetIpForwardTable2 failed: %w", err)
+	}
+	if table == nil {
+		return map[uint32]net.IP{}, nil
+	}
+	defer windows.FreeMibTable(unsafe.Pointer(table))
+
+	type candidate struct {
+		gw     net.IP
+		metric uint32
+	}
+	best := make(map[uint32]candidate)
+	for _, row := range table.Rows() {
+		if row.DestinationPrefix.PrefixLength != 0 {
+			continue
+		}
+		if row.DestinationPrefix.Prefix.Family != windows.AF_INET || row.NextHop.Family != windows.AF_INET {
+			continue
+		}
+		dst := (*windows.RawSockaddrInet4)(unsafe.Pointer(&row.DestinationPrefix.Prefix))
+		if dst.Addr != [4]byte{0, 0, 0, 0} {
+			continue
+		}
+		nh := (*windows.RawSockaddrInet4)(unsafe.Pointer(&row.NextHop))
+		if nh.Addr == [4]byte{0, 0, 0, 0} {
+			continue
+		}
+		gw := net.IPv4(nh.Addr[0], nh.Addr[1], nh.Addr[2], nh.Addr[3])
+		cur, exists := best[row.InterfaceIndex]
+		if !exists || row.Metric < cur.metric {
+			best[row.InterfaceIndex] = candidate{gw: gw, metric: row.Metric}
+		}
+	}
+
+	out := make(map[uint32]net.IP, len(best))
+	for ifIdx, c := range best {
+		out[ifIdx] = c.gw
+	}
+	return out, nil
+}
+
 // GetAdaptersAddressesNative queries all adapters using native Win32 GetAdaptersAddresses
 func GetAdaptersAddressesNative() ([]AdapterDetail, error) {
 	flags := uint32(windows.GAA_FLAG_INCLUDE_GATEWAYS | windows.GAA_FLAG_INCLUDE_PREFIX)
@@ -118,6 +165,8 @@ func GetAdaptersAddressesNative() ([]AdapterDetail, error) {
 		return nil, fmt.Errorf("GetAdaptersAddresses failed: %w", err)
 	}
 
+	gwByIfIndex, gwTableErr := getDefaultGatewaysFromForwardTable()
+
 	var adapters []AdapterDetail
 	for addr := (*windows.IpAdapterAddresses)(unsafe.Pointer(&b[0])); addr != nil; addr = addr.Next {
 		name := windows.UTF16PtrToString(addr.FriendlyName)
@@ -126,25 +175,32 @@ func GetAdaptersAddressesNative() ([]AdapterDetail, error) {
 		operStatus := addr.OperStatus
 
 		// IPv4 Unicast
-		var ip net.IP
+		var ips []net.IP
 		for u := addr.FirstUnicastAddress; u != nil; u = u.Next {
 			if u.Address.Sockaddr != nil {
 				sa := (*windows.RawSockaddrInet4)(unsafe.Pointer(u.Address.Sockaddr))
 				if sa.Family == windows.AF_INET {
-					ip = net.IPv4(sa.Addr[0], sa.Addr[1], sa.Addr[2], sa.Addr[3])
-					break
+					ips = append(ips, net.IPv4(sa.Addr[0], sa.Addr[1], sa.Addr[2], sa.Addr[3]))
 				}
 			}
 		}
+		var ip net.IP
+		if len(ips) > 0 {
+			ip = ips[0]
+		}
 
-		// Gateway
+		// Gateway from IPv4 routing table (GetIpForwardTable2), falling back to adapter gateway list only if table query failed.
 		var gw net.IP
-		for g := addr.FirstGatewayAddress; g != nil; g = g.Next {
-			if g.Address.Sockaddr != nil {
-				sa := (*windows.RawSockaddrInet4)(unsafe.Pointer(g.Address.Sockaddr))
-				if sa.Family == windows.AF_INET {
-					gw = net.IPv4(sa.Addr[0], sa.Addr[1], sa.Addr[2], sa.Addr[3])
-					break
+		if gwTableErr == nil {
+			gw = gwByIfIndex[ifIndex]
+		} else {
+			for g := addr.FirstGatewayAddress; g != nil; g = g.Next {
+				if g.Address.Sockaddr != nil {
+					sa := (*windows.RawSockaddrInet4)(unsafe.Pointer(g.Address.Sockaddr))
+					if sa.Family == windows.AF_INET && sa.Addr != [4]byte{0, 0, 0, 0} {
+						gw = net.IPv4(sa.Addr[0], sa.Addr[1], sa.Addr[2], sa.Addr[3])
+						break
+					}
 				}
 			}
 		}
@@ -158,6 +214,7 @@ func GetAdaptersAddressesNative() ([]AdapterDetail, error) {
 			IfIndex:            ifIndex,
 			OperStatus:         operStatus,
 			IPv4:               ip,
+			IPv4s:              ips,
 			GatewayIPv4:        gw,
 			Metric:             met,
 			UseAutomaticMetric: autoMet,
