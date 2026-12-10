@@ -1,12 +1,16 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +20,8 @@ import (
 	"github.com/DarkTama/TsundereRoute/internal/icmp"
 	"github.com/DarkTama/TsundereRoute/internal/pingmon"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
+	"github.com/DarkTama/TsundereRoute/internal/routing"
+	"github.com/DarkTama/TsundereRoute/internal/wifi"
 )
 
 func newTestPingMon() *pingmon.Monitor {
@@ -39,20 +45,27 @@ func newTestPingMon() *pingmon.Monitor {
 	return m
 }
 
+func authedReq(method, target, token string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, target, body)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return req
+}
+
 func TestServerAPIEndpoints(t *testing.T) {
+	const testToken = "test-secret-token"
 	cfg := config.DefaultConfig()
 	prober := probe.NewProber(cfg, nil)
 	eng := engine.NewEngine(cfg, nil, nil, prober)
 	pmon := newTestPingMon()
-	srv := NewServer(cfg, "", eng, nil, pmon)
-
-	mux := http.NewServeMux()
-	srv.registerRoutes(mux)
+	srv := NewServer(cfg, "", eng, nil, pmon, WithToken(testToken), WithVersion("1.0.0"))
+	handler := srv.Handler()
 
 	// 1. GET /api/status
-	reqStatus := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	reqStatus := authedReq(http.MethodGet, "/api/status", testToken, nil)
 	recStatus := httptest.NewRecorder()
-	mux.ServeHTTP(recStatus, reqStatus)
+	handler.ServeHTTP(recStatus, reqStatus)
 
 	if recStatus.Code != http.StatusOK {
 		t.Fatalf("expected /api/status to return 200, got %d", recStatus.Code)
@@ -68,9 +81,9 @@ func TestServerAPIEndpoints(t *testing.T) {
 
 	// 2. POST /api/switch (force_secondary)
 	switchBody := []byte(`{"mode": "force_secondary"}`)
-	reqSwitch := httptest.NewRequest(http.MethodPost, "/api/switch", bytes.NewBuffer(switchBody))
+	reqSwitch := authedReq(http.MethodPost, "/api/switch", testToken, bytes.NewBuffer(switchBody))
 	recSwitch := httptest.NewRecorder()
-	mux.ServeHTTP(recSwitch, reqSwitch)
+	handler.ServeHTTP(recSwitch, reqSwitch)
 
 	if recSwitch.Code != http.StatusOK {
 		t.Fatalf("expected /api/switch to return 200, got %d", recSwitch.Code)
@@ -85,9 +98,9 @@ func TestServerAPIEndpoints(t *testing.T) {
 	}
 
 	// 3. GET /api/config
-	reqConfig := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	reqConfig := authedReq(http.MethodGet, "/api/config", testToken, nil)
 	recConfig := httptest.NewRecorder()
-	mux.ServeHTTP(recConfig, reqConfig)
+	handler.ServeHTTP(recConfig, reqConfig)
 
 	if recConfig.Code != http.StatusOK {
 		t.Fatalf("expected /api/config to return 200, got %d", recConfig.Code)
@@ -96,7 +109,7 @@ func TestServerAPIEndpoints(t *testing.T) {
 	// 4. Static asset check (GET / and GET /pingtracer)
 	reqRoot := httptest.NewRequest(http.MethodGet, "/", nil)
 	recRoot := httptest.NewRecorder()
-	mux.ServeHTTP(recRoot, reqRoot)
+	handler.ServeHTTP(recRoot, reqRoot)
 
 	if recRoot.Code != http.StatusOK {
 		t.Fatalf("expected / to return 200, got %d", recRoot.Code)
@@ -104,7 +117,7 @@ func TestServerAPIEndpoints(t *testing.T) {
 
 	reqTracer := httptest.NewRequest(http.MethodGet, "/pingtracer", nil)
 	recTracer := httptest.NewRecorder()
-	mux.ServeHTTP(recTracer, reqTracer)
+	handler.ServeHTTP(recTracer, reqTracer)
 
 	if recTracer.Code != http.StatusOK {
 		t.Fatalf("expected /pingtracer to return 200, got %d", recTracer.Code)
@@ -114,9 +127,9 @@ func TestServerAPIEndpoints(t *testing.T) {
 	}
 
 	// 5. PingMon GET /api/pingmon/status
-	reqPmStatus := httptest.NewRequest(http.MethodGet, "/api/pingmon/status", nil)
+	reqPmStatus := authedReq(http.MethodGet, "/api/pingmon/status", testToken, nil)
 	recPmStatus := httptest.NewRecorder()
-	mux.ServeHTTP(recPmStatus, reqPmStatus)
+	handler.ServeHTTP(recPmStatus, reqPmStatus)
 
 	if recPmStatus.Code != http.StatusOK {
 		t.Fatalf("expected /api/pingmon/status to return 200, got %d", recPmStatus.Code)
@@ -130,26 +143,26 @@ func TestServerAPIEndpoints(t *testing.T) {
 	}
 
 	// 6. PingMon POST /api/pingmon/start and /stop
-	reqPmStart := httptest.NewRequest(http.MethodPost, "/api/pingmon/start", nil)
+	reqPmStart := authedReq(http.MethodPost, "/api/pingmon/start", testToken, nil)
 	recPmStart := httptest.NewRecorder()
-	mux.ServeHTTP(recPmStart, reqPmStart)
+	handler.ServeHTTP(recPmStart, reqPmStart)
 	if recPmStart.Code != http.StatusOK {
 		t.Fatalf("expected start 200, got %d", recPmStart.Code)
 	}
 
 	time.Sleep(150 * time.Millisecond)
 
-	reqPmStop := httptest.NewRequest(http.MethodPost, "/api/pingmon/stop", nil)
+	reqPmStop := authedReq(http.MethodPost, "/api/pingmon/stop", testToken, nil)
 	recPmStop := httptest.NewRecorder()
-	mux.ServeHTTP(recPmStop, reqPmStop)
+	handler.ServeHTTP(recPmStop, reqPmStop)
 	if recPmStop.Code != http.StatusOK {
 		t.Fatalf("expected stop 200, got %d", recPmStop.Code)
 	}
 
 	// 7. PingMon GET /api/pingmon/history
-	reqPmHist := httptest.NewRequest(http.MethodGet, "/api/pingmon/history?target=1.1.1.1", nil)
+	reqPmHist := authedReq(http.MethodGet, "/api/pingmon/history?target=1.1.1.1", testToken, nil)
 	recPmHist := httptest.NewRecorder()
-	mux.ServeHTTP(recPmHist, reqPmHist)
+	handler.ServeHTTP(recPmHist, reqPmHist)
 	if recPmHist.Code != http.StatusOK {
 		t.Fatalf("expected history 200, got %d: %s", recPmHist.Code, recPmHist.Body.String())
 	}
@@ -162,17 +175,17 @@ func TestServerAPIEndpoints(t *testing.T) {
 	}
 
 	// 8. PingMon GET /api/pingmon/config and POST /api/pingmon/config
-	reqPmCfg := httptest.NewRequest(http.MethodGet, "/api/pingmon/config", nil)
+	reqPmCfg := authedReq(http.MethodGet, "/api/pingmon/config", testToken, nil)
 	recPmCfg := httptest.NewRecorder()
-	mux.ServeHTTP(recPmCfg, reqPmCfg)
+	handler.ServeHTTP(recPmCfg, reqPmCfg)
 	if recPmCfg.Code != http.StatusOK {
 		t.Fatalf("expected pingmon config 200, got %d", recPmCfg.Code)
 	}
 
 	postCfgBody := []byte(`{"interval_ms": 2000, "timeout_ms": 1000, "source": "auto", "retention_min": 30, "stats_window_sec": 120, "log_mode": "off", "log_retention_days": 7, "log_max_mb": 50, "active_preset": "Default", "presets": [{"name": "Default", "targets": ["1.1.1.1"]}]}`)
-	reqPmPostCfg := httptest.NewRequest(http.MethodPost, "/api/pingmon/config", bytes.NewBuffer(postCfgBody))
+	reqPmPostCfg := authedReq(http.MethodPost, "/api/pingmon/config", testToken, bytes.NewBuffer(postCfgBody))
 	recPmPostCfg := httptest.NewRecorder()
-	mux.ServeHTTP(recPmPostCfg, reqPmPostCfg)
+	handler.ServeHTTP(recPmPostCfg, reqPmPostCfg)
 	if recPmPostCfg.Code != http.StatusOK {
 		t.Fatalf("expected pingmon post config 200, got %d: %s", recPmPostCfg.Code, recPmPostCfg.Body.String())
 	}
@@ -181,9 +194,9 @@ func TestServerAPIEndpoints(t *testing.T) {
 	}
 
 	// 9. PingMon GET /api/pingmon/export.csv
-	reqPmExport := httptest.NewRequest(http.MethodGet, "/api/pingmon/export.csv", nil)
+	reqPmExport := authedReq(http.MethodGet, "/api/pingmon/export.csv", testToken, nil)
 	recPmExport := httptest.NewRecorder()
-	mux.ServeHTTP(recPmExport, reqPmExport)
+	handler.ServeHTTP(recPmExport, reqPmExport)
 	if recPmExport.Code != http.StatusOK {
 		t.Fatalf("expected export.csv 200, got %d", recPmExport.Code)
 	}
@@ -194,9 +207,9 @@ func TestServerAPIEndpoints(t *testing.T) {
 
 	// 10. PingMon Preset Save and Delete
 	savePresetBody := []byte(`{"name": "Helldivers 2"}`)
-	reqSavePreset := httptest.NewRequest(http.MethodPost, "/api/pingmon/preset/save", bytes.NewBuffer(savePresetBody))
+	reqSavePreset := authedReq(http.MethodPost, "/api/pingmon/preset/save", testToken, bytes.NewBuffer(savePresetBody))
 	recSavePreset := httptest.NewRecorder()
-	mux.ServeHTTP(recSavePreset, reqSavePreset)
+	handler.ServeHTTP(recSavePreset, reqSavePreset)
 	if recSavePreset.Code != http.StatusOK {
 		t.Fatalf("expected /api/pingmon/preset/save 200, got %d: %s", recSavePreset.Code, recSavePreset.Body.String())
 	}
@@ -210,18 +223,18 @@ func TestServerAPIEndpoints(t *testing.T) {
 
 	// Deleting Default should return 400
 	delDefaultBody := []byte(`{"name": "Default"}`)
-	reqDelDefault := httptest.NewRequest(http.MethodPost, "/api/pingmon/preset/delete", bytes.NewBuffer(delDefaultBody))
+	reqDelDefault := authedReq(http.MethodPost, "/api/pingmon/preset/delete", testToken, bytes.NewBuffer(delDefaultBody))
 	recDelDefault := httptest.NewRecorder()
-	mux.ServeHTTP(recDelDefault, reqDelDefault)
+	handler.ServeHTTP(recDelDefault, reqDelDefault)
 	if recDelDefault.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 when deleting Default, got %d", recDelDefault.Code)
 	}
 
 	// Delete custom preset
 	delPresetBody := []byte(`{"name": "Helldivers 2"}`)
-	reqDelPreset := httptest.NewRequest(http.MethodPost, "/api/pingmon/preset/delete", bytes.NewBuffer(delPresetBody))
+	reqDelPreset := authedReq(http.MethodPost, "/api/pingmon/preset/delete", testToken, bytes.NewBuffer(delPresetBody))
 	recDelPreset := httptest.NewRecorder()
-	mux.ServeHTTP(recDelPreset, reqDelPreset)
+	handler.ServeHTTP(recDelPreset, reqDelPreset)
 	if recDelPreset.Code != http.StatusOK {
 		t.Fatalf("expected 200 when deleting preset, got %d: %s", recDelPreset.Code, recDelPreset.Body.String())
 	}
@@ -233,51 +246,400 @@ func TestServerAPIEndpoints(t *testing.T) {
 		t.Fatalf("expected active_preset reset to Default, got %s", delResp.ActivePreset)
 	}
 
-	// 11. CSRF check on corsMiddleware for POST
-	handler := srv.corsMiddleware(mux)
-	csrfReq := httptest.NewRequest(http.MethodPost, "/api/pingmon/start", nil)
+	// 11. Origin header blocked with 403 Forbidden
+	csrfReq := authedReq(http.MethodPost, "/api/pingmon/start", testToken, nil)
 	csrfReq.Header.Set("Origin", "http://malicious-site.com")
 	csrfRec := httptest.NewRecorder()
 	handler.ServeHTTP(csrfRec, csrfReq)
 	if csrfRec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 Forbidden for cross-origin POST, got %d", csrfRec.Code)
-	}
-
-	csrfPresetReq := httptest.NewRequest(http.MethodPost, "/api/pingmon/preset/save", bytes.NewBuffer(savePresetBody))
-	csrfPresetReq.Header.Set("Origin", "http://malicious-site.com")
-	csrfPresetRec := httptest.NewRecorder()
-	handler.ServeHTTP(csrfPresetRec, csrfPresetReq)
-	if csrfPresetRec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 Forbidden for cross-origin preset save, got %d", csrfPresetRec.Code)
+		t.Fatalf("expected 403 Forbidden for request with Origin header, got %d", csrfRec.Code)
 	}
 
 	// 12. /api/action testing
-	actionSwitchReq := httptest.NewRequest(http.MethodPost, "/api/action", bytes.NewBufferString(`{"cmd":"switch_secondary"}`))
+	actionSwitchReq := authedReq(http.MethodPost, "/api/action", testToken, bytes.NewBufferString(`{"cmd":"switch_secondary"}`))
 	actionSwitchRec := httptest.NewRecorder()
-	mux.ServeHTTP(actionSwitchRec, actionSwitchReq)
+	handler.ServeHTTP(actionSwitchRec, actionSwitchReq)
 	if actionSwitchRec.Code != http.StatusOK {
 		t.Fatalf("expected /api/action switch_secondary 200, got %d: %s", actionSwitchRec.Code, actionSwitchRec.Body.String())
 	}
 
-	actionIgnoreReq := httptest.NewRequest(http.MethodPost, "/api/action", bytes.NewBufferString(`{"cmd":"ignore"}`))
+	actionIgnoreReq := authedReq(http.MethodPost, "/api/action", testToken, bytes.NewBufferString(`{"cmd":"ignore"}`))
 	actionIgnoreRec := httptest.NewRecorder()
-	mux.ServeHTTP(actionIgnoreRec, actionIgnoreReq)
+	handler.ServeHTTP(actionIgnoreRec, actionIgnoreReq)
 	if actionIgnoreRec.Code != http.StatusOK {
 		t.Fatalf("expected /api/action ignore 200, got %d: %s", actionIgnoreRec.Code, actionIgnoreRec.Body.String())
 	}
 
-	actionInvalidReq := httptest.NewRequest(http.MethodPost, "/api/action", bytes.NewBufferString(`{"cmd":"unknown_cmd"}`))
+	actionInvalidReq := authedReq(http.MethodPost, "/api/action", testToken, bytes.NewBufferString(`{"cmd":"unknown_cmd"}`))
 	actionInvalidRec := httptest.NewRecorder()
-	mux.ServeHTTP(actionInvalidRec, actionInvalidReq)
+	handler.ServeHTTP(actionInvalidRec, actionInvalidReq)
 	if actionInvalidRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected /api/action unknown_cmd 400, got %d", actionInvalidRec.Code)
 	}
+}
 
-	csrfActionReq := httptest.NewRequest(http.MethodPost, "/api/action", bytes.NewBufferString(`{"cmd":"switch_secondary"}`))
-	csrfActionReq.Header.Set("Origin", "http://malicious-site.com")
-	csrfActionRec := httptest.NewRecorder()
-	handler.ServeHTTP(csrfActionRec, csrfActionReq)
-	if csrfActionRec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 Forbidden for cross-origin action POST, got %d", csrfActionRec.Code)
+func TestAuthMiddleware(t *testing.T) {
+	const token = "deadbeef0123456789"
+	cfg := config.DefaultConfig()
+	prober := probe.NewProber(cfg, nil)
+	eng := engine.NewEngine(cfg, nil, nil, prober)
+	srv := NewServer(cfg, "", eng, nil, nil, WithToken(token), WithVersion("1.2.3"))
+	handler := srv.Handler()
+
+	// Missing token -> 401
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("missing token: expected 401, got %d", rec.Code)
+	}
+
+	// Wrong token -> 401
+	req = authedReq(http.MethodGet, "/api/summary", "wrong-token", nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong token: expected 401, got %d", rec.Code)
+	}
+
+	// Origin header present (even with valid token or localhost Origin) -> 403
+	for _, origin := range []string{"http://localhost:3000", "http://127.0.0.1:9099", "https://evil.example"} {
+		req = authedReq(http.MethodGet, "/api/health", token, nil)
+		req.Header.Set("Origin", origin)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("origin %q: expected 403, got %d", origin, rec.Code)
+		}
+	}
+
+	// Right token without Origin -> 200
+	req = authedReq(http.MethodGet, "/api/health", token, nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid token: expected 200, got %d", rec.Code)
+	}
+}
+
+func TestHealthAndSummaryEndpoints(t *testing.T) {
+	const token = "tok"
+	cfg := config.DefaultConfig()
+	wifiMgr := wifi.NewWifiManager()
+	wifiMgr.SetFetchers(
+		func() ([]string, error) { return []string{"CafeWifi"}, nil },
+		func(iface string) (string, string, error) { return "CafeWifi", "connected", nil },
+	)
+	prober := probe.NewProber(cfg, nil)
+	eng := engine.NewEngine(cfg, nil, wifiMgr, prober)
+	srv := NewServer(cfg, "", eng, wifiMgr, nil, WithToken(token), WithVersion("2.1.0"))
+	handler := srv.Handler()
+
+	// GET /api/health
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, authedReq(http.MethodGet, "/api/health", token, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("health expected 200, got %d", rec.Code)
+	}
+	var health map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
+		t.Fatalf("decode health: %v", err)
+	}
+	if health["ok"] != true || health["version"] != "2.1.0" {
+		t.Fatalf("unexpected health body: %#v", health)
+	}
+	if _, hasAdmin := health["is_admin"]; !hasAdmin {
+		t.Fatalf("expected is_admin field in health response: %#v", health)
+	}
+
+	// GET /api/summary JSON field names
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, authedReq(http.MethodGet, "/api/summary", token, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("summary expected 200, got %d", rec.Code)
+	}
+	var sumMap map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &sumMap); err != nil {
+		t.Fatalf("decode summary: %v", err)
+	}
+	expectedKeys := []string{
+		"mode", "active_link", "failover_policy",
+		"primary_name", "secondary_name",
+		"primary_state", "secondary_state",
+		"latency_ms", "pending", "active_ssid",
+	}
+	for _, k := range expectedKeys {
+		if _, ok := sumMap[k]; !ok {
+			t.Errorf("summary JSON missing expected key %q (body: %s)", k, rec.Body.String())
+		}
+	}
+	if len(sumMap) != len(expectedKeys) {
+		t.Errorf("unexpected extra keys in summary: got %d, want %d (%v)", len(sumMap), len(expectedKeys), sumMap)
+	}
+	if sumMap["active_ssid"] != "" {
+		t.Errorf("expected active_ssid to be empty on primary link, got %v", sumMap["active_ssid"])
+	}
+}
+
+func TestModeEndpoint(t *testing.T) {
+	const token = "tok"
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "config.json")
+	cfg := config.DefaultConfig()
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatalf("save initial config: %v", err)
+	}
+
+	prober := probe.NewProber(cfg, nil)
+	eng := engine.NewEngine(cfg, nil, nil, prober)
+	srv := NewServer(cfg, cfgPath, eng, nil, nil, WithToken(token))
+	handler := srv.Handler()
+
+	// Invalid mode -> 400
+	for _, body := range []string{`{"mode":"bogus"}`, `{"mode":"ethernet"}`, `{"mode":""}`, `not-json`} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, authedReq(http.MethodPost, "/api/mode", token, strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %s: expected 400, got %d (%s)", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Valid mode -> 200 + summary body + persisted to disk
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, authedReq(http.MethodPost, "/api/mode", token, strings.NewReader(`{"mode":"force_secondary"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var sum engine.Summary
+	if err := json.Unmarshal(rec.Body.Bytes(), &sum); err != nil {
+		t.Fatalf("decode mode response: %v", err)
+	}
+	if sum.Mode != engine.ModeForceSecondary || sum.ActiveLink != engine.LinkSecondary {
+		t.Fatalf("unexpected summary after POST /api/mode: %+v", sum)
+	}
+
+	reloaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if reloaded.Mode != "force_secondary" {
+		t.Fatalf("expected persisted mode force_secondary, got %q", reloaded.Mode)
+	}
+}
+
+func TestAdaptersEndpoint(t *testing.T) {
+	const token = "tok"
+	cfg := config.DefaultConfig()
+	prober := probe.NewProber(cfg, nil)
+	eng := engine.NewEngine(cfg, nil, nil, prober)
+
+	mockAdapters := []routing.AdapterDetail{
+		{
+			Name:        "Ethernet",
+			Description: "Realtek PCIe GbE",
+			IfIndex:     10,
+			OperStatus:  1,
+			IPv4:        net.ParseIP("192.168.1.10"),
+			IPv4s:       []net.IP{net.ParseIP("192.168.1.10"), net.ParseIP("192.168.1.11")},
+			GatewayIPv4: net.ParseIP("192.168.1.1"),
+			IfType:      6,
+		},
+		{
+			Name:        "Wi-Fi",
+			Description: "Intel Wi-Fi",
+			IfIndex:     20,
+			OperStatus:  2,
+			IfType:      71,
+		},
+		{
+			Name:       "Loopback Pseudo-Interface 1",
+			IfIndex:    1,
+			OperStatus: 1,
+			IPv4:       net.ParseIP("127.0.0.1"),
+			IfType:     24,
+		},
+	}
+
+	srv := NewServer(cfg, "", eng, nil, nil,
+		WithToken(token),
+		WithAdaptersProvider(func() ([]routing.AdapterDetail, error) {
+			return mockAdapters, nil
+		}),
+	)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, authedReq(http.MethodGet, "/api/adapters", token, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp []adapterResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode adapters: %v", err)
+	}
+	if len(resp) != 2 {
+		t.Fatalf("expected 2 non-loopback adapters, got %d: %+v", len(resp), resp)
+	}
+	if resp[0].Name != "Ethernet" || resp[0].Type != "ethernet" || resp[0].Status != "up" ||
+		len(resp[0].IPv4) != 2 || resp[0].Gateway != "192.168.1.1" || !resp[0].IsPrimary || resp[0].IsSecondary {
+		t.Errorf("unexpected primary adapter entry: %+v", resp[0])
+	}
+	if resp[1].Name != "Wi-Fi" || resp[1].Type != "wifi" || resp[1].Status != "down" ||
+		resp[1].IPv4 == nil || len(resp[1].IPv4) != 0 || resp[1].Gateway != "" || resp[1].IsPrimary || !resp[1].IsSecondary {
+		t.Errorf("unexpected secondary adapter entry: %+v", resp[1])
+	}
+}
+
+func TestRuntimeFileRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	want := RuntimeInfo{
+		BaseURL: "http://127.0.0.1:9099",
+		Token:   "abcdef0123456789",
+		PID:     4242,
+		Version: "1.0.0",
+	}
+
+	if err := WriteRuntimeFile(dir, want); err != nil {
+		t.Fatalf("WriteRuntimeFile: %v", err)
+	}
+
+	rawBytes, err := os.ReadFile(filepath.Join(dir, runtimeFileName))
+	if err != nil {
+		t.Fatalf("read raw runtime.json: %v", err)
+	}
+	var rawMap map[string]any
+	if err := json.Unmarshal(rawBytes, &rawMap); err != nil {
+		t.Fatalf("unmarshal raw runtime.json: %v", err)
+	}
+	for _, k := range []string{"base_url", "token", "pid", "version"} {
+		if _, ok := rawMap[k]; !ok {
+			t.Errorf("runtime.json missing key %q", k)
+		}
+	}
+
+	got, err := ReadRuntimeFile(dir)
+	if err != nil {
+		t.Fatalf("ReadRuntimeFile: %v", err)
+	}
+	if got != want {
+		t.Fatalf("round-trip mismatch: got %+v, want %+v", got, want)
+	}
+
+	// Overwrite atomically
+	want.Token = "updated-token"
+	if err := WriteRuntimeFile(dir, want); err != nil {
+		t.Fatalf("WriteRuntimeFile overwrite: %v", err)
+	}
+	got2, err := ReadRuntimeFile(dir)
+	if err != nil {
+		t.Fatalf("ReadRuntimeFile after overwrite: %v", err)
+	}
+	if got2 != want {
+		t.Fatalf("overwrite mismatch: got %+v, want %+v", got2, want)
+	}
+
+	RemoveRuntimeFile(dir)
+	if _, err := os.Stat(filepath.Join(dir, runtimeFileName)); !os.IsNotExist(err) {
+		t.Fatalf("expected runtime.json to be removed, stat err = %v", err)
+	}
+}
+
+func TestSummaryStreamInitialEvent(t *testing.T) {
+	const token = "stream-token"
+	cfg := config.DefaultConfig()
+	prober := probe.NewProber(cfg, nil)
+	eng := engine.NewEngine(cfg, nil, nil, prober)
+	srv := NewServer(cfg, "", eng, nil, nil, WithToken(token))
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/summary/stream", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("Do stream request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "text/event-stream") {
+		t.Errorf("unexpected Content-Type %q", ct)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("unexpected Cache-Control %q", cc)
+	}
+
+	reader := bufio.NewReader(resp.Body)
+	var eventLine, dataLine string
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read initial SSE event: %v", err)
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			if eventLine != "" && dataLine != "" {
+				break
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "event: ") {
+			eventLine = strings.TrimPrefix(line, "event: ")
+		} else if strings.HasPrefix(line, "data: ") {
+			dataLine = strings.TrimPrefix(line, "data: ")
+		}
+	}
+
+	if eventLine != "summary" {
+		t.Fatalf("expected event name 'summary', got %q", eventLine)
+	}
+	var sum engine.Summary
+	if err := json.Unmarshal([]byte(dataLine), &sum); err != nil {
+		t.Fatalf("invalid summary JSON in SSE data %q: %v", dataLine, err)
+	}
+	if sum.Mode != engine.ModeAuto || sum.PrimaryName != cfg.PrimaryAdapter {
+		t.Fatalf("unexpected initial summary payload: %+v", sum)
+	}
+
+	// Trigger a mode change and confirm a follow-up summary event is pushed
+	if err := eng.SetMode(engine.ModeForceSecondary); err != nil {
+		t.Fatalf("SetMode: %v", err)
+	}
+
+	eventLine, dataLine = "", ""
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read update SSE event: %v", err)
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			if eventLine != "" && dataLine != "" {
+				break
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "event: ") {
+			eventLine = strings.TrimPrefix(line, "event: ")
+		} else if strings.HasPrefix(line, "data: ") {
+			dataLine = strings.TrimPrefix(line, "data: ")
+		}
+	}
+
+	var updated engine.Summary
+	if err := json.Unmarshal([]byte(dataLine), &updated); err != nil {
+		t.Fatalf("decode updated SSE summary: %v", err)
+	}
+	if updated.Mode != engine.ModeForceSecondary {
+		t.Fatalf("expected updated mode force_secondary, got %s", updated.Mode)
 	}
 }

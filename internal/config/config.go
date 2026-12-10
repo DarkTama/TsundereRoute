@@ -215,10 +215,26 @@ func (c *Config) SetMode(mode string) {
 	c.Mode = mode
 }
 
+// IsLoopbackAddr reports whether addr has a host:port whose host is a loopback address.
+func IsLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // Validate checks configuration values for sanity
 func (c *Config) Validate() error {
 	if c.ListenAddr == "" {
 		return errors.New("listen_addr cannot be empty")
+	}
+	if !IsLoopbackAddr(c.ListenAddr) {
+		return errors.New("listen_addr must be a loopback address (e.g. 127.0.0.1:9099)")
 	}
 	if c.PrimaryAdapter == "" {
 		return errors.New("primary_adapter cannot be empty")

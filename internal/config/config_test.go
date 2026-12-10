@@ -90,6 +90,20 @@ func TestConfigValidation(t *testing.T) {
 	}
 
 	cfg = DefaultConfig()
+	cfg.ListenAddr = "0.0.0.0:9099"
+	if err := cfg.Validate(); err == nil {
+		t.Error("expected error on non-loopback ListenAddr")
+	}
+
+	for _, addr := range []string{"127.0.0.1:9099", "localhost:9099", "[::1]:9099"} {
+		cfg = DefaultConfig()
+		cfg.ListenAddr = addr
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("expected loopback ListenAddr %q to be valid, got: %v", addr, err)
+		}
+	}
+
+	cfg = DefaultConfig()
 	cfg.ProbeIntervalMs = 100 // too low (< 500)
 	if err := cfg.Validate(); err == nil {
 		t.Error("expected error on probe interval < 500")

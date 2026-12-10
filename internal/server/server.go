@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/subtle"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/engine"
 	"github.com/DarkTama/TsundereRoute/internal/pingmon"
+	"github.com/DarkTama/TsundereRoute/internal/routing"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
 	"github.com/DarkTama/TsundereRoute/web"
 )
@@ -26,16 +28,49 @@ type Server struct {
 	wifiMgr    *wifi.WifiManager
 	pingmon    *pingmon.Monitor
 	httpServer *http.Server
+	token      string
+	version    string
+	adaptersFn func() ([]routing.AdapterDetail, error)
+}
+
+// Option configures optional Server settings.
+type Option func(*Server)
+
+// WithToken sets the required Bearer token for /api/* endpoints.
+func WithToken(token string) Option {
+	return func(s *Server) {
+		s.token = token
+	}
+}
+
+// WithVersion sets the backend version reported by /api/health.
+func WithVersion(version string) Option {
+	return func(s *Server) {
+		s.version = version
+	}
+}
+
+// WithAdaptersProvider overrides network adapter enumeration (for testing).
+func WithAdaptersProvider(fn func() ([]routing.AdapterDetail, error)) Option {
+	return func(s *Server) {
+		s.adaptersFn = fn
+	}
 }
 
 // NewServer creates a new dashboard Server
-func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMgr *wifi.WifiManager, pmon *pingmon.Monitor) *Server {
+func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMgr *wifi.WifiManager, pmon *pingmon.Monitor, opts ...Option) *Server {
 	s := &Server{
 		cfg:        cfg,
 		configPath: configPath,
 		engine:     eng,
 		wifiMgr:    wifiMgr,
 		pingmon:    pmon,
+		adaptersFn: routing.GetAdaptersAddressesNative,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
 	}
 
 	mux := http.NewServeMux()
@@ -43,7 +78,7 @@ func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMg
 
 	s.httpServer = &http.Server{
 		Addr:         cfg.ListenAddr,
-		Handler:      s.corsMiddleware(mux),
+		Handler:      s.authMiddleware(mux),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 0, // 0 for SSE streaming
 		IdleTimeout:  60 * time.Second,
@@ -52,8 +87,16 @@ func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMg
 	return s
 }
 
+// Handler returns the root HTTP handler including auth middleware.
+func (s *Server) Handler() http.Handler {
+	return s.httpServer.Handler
+}
+
 // Start starts listening on the configured address
 func (s *Server) Start() error {
+	if !config.IsLoopbackAddr(s.httpServer.Addr) {
+		return fmt.Errorf("refusing to listen on non-loopback address %q", s.httpServer.Addr)
+	}
 	log.Printf("🎀 TsundereRoute Dashboard listening on http://%s", s.cfg.ListenAddr)
 	return s.httpServer.ListenAndServe()
 }
@@ -64,6 +107,13 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {
+	// Native UI / Local API
+	mux.HandleFunc("/api/health", s.handleHealth)
+	mux.HandleFunc("/api/summary", s.handleSummary)
+	mux.HandleFunc("/api/summary/stream", s.handleSummaryStream)
+	mux.HandleFunc("/api/adapters", s.handleAdapters)
+	mux.HandleFunc("/api/mode", s.handleMode)
+
 	// REST API
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/switch", s.handleSwitch)
@@ -121,39 +171,278 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	})
 }
 
-func (s *Server) corsMiddleware(next http.Handler) http.Handler {
+func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
-
-		// Allow requests with no Origin (direct browser navigation, same-origin, curl)
-		// or matching localhost / 127.0.0.1
-		isAllowed := origin == "" ||
-			origin == "http://127.0.0.1" || origin == "http://localhost" ||
-			strings.HasPrefix(origin, "http://127.0.0.1:") ||
-			strings.HasPrefix(origin, "http://localhost:")
-
-		// Block cross-origin mutating POST requests (CSRF protection)
-		if r.Method == http.MethodPost && !isAllowed {
-			http.Error(w, "Forbidden: Cross-origin POST not allowed", http.StatusForbidden)
+		if len(r.Header.Values("Origin")) > 0 {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 			return
 		}
 
-		if isAllowed && origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-		} else if origin == "" {
-			w.Header().Set("Access-Control-Allow-Origin", "http://127.0.0.1")
-		}
-
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusOK)
-			return
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+			if !s.isAuthorized(r.Header.Get("Authorization")) {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				return
+			}
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) isAuthorized(header string) bool {
+	if s.token == "" {
+		return false
+	}
+	const prefix = "Bearer "
+	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+		return false
+	}
+	got := header[len(prefix):]
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
+}
+
+type adapterResponse struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Type        string   `json:"type"`
+	Status      string   `json:"status"`
+	IPv4        []string `json:"ipv4"`
+	Gateway     string   `json:"gateway"`
+	IsPrimary   bool     `json:"is_primary"`
+	IsSecondary bool     `json:"is_secondary"`
+}
+
+func adapterTypeString(ifType uint32) string {
+	switch ifType {
+	case 6: // IF_TYPE_ETHERNET_CSMACD
+		return "ethernet"
+	case 71: // IF_TYPE_IEEE80211
+		return "wifi"
+	default:
+		return "other"
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"version":  s.version,
+		"is_admin": routing.IsElevated(),
+	})
+}
+
+func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.engine.Summary())
+}
+
+func (s *Server) handleSummaryStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	subCh := s.engine.Subscribe()
+	defer s.engine.Unsubscribe(subCh)
+
+	lastSent := s.engine.Summary()
+	if data, err := json.Marshal(lastSent); err == nil {
+		fmt.Fprintf(w, "event: summary\ndata: %s\n\n", data)
+		flusher.Flush()
+	}
+	lastLatencySent := time.Now()
+
+	pingTicker := time.NewTicker(15 * time.Second)
+	defer pingTicker.Stop()
+
+	var latencyTimer *time.Timer
+	var latencyTimerC <-chan time.Time
+	pendingLatency := false
+	defer func() {
+		if latencyTimer != nil {
+			latencyTimer.Stop()
+		}
+	}()
+
+	sendSummary := func(sum engine.Summary) {
+		data, err := json.Marshal(sum)
+		if err != nil {
+			return
+		}
+		fmt.Fprintf(w, "event: summary\ndata: %s\n\n", data)
+		flusher.Flush()
+		lastSent = sum
+		pendingLatency = false
+	}
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-subCh:
+			cur := s.engine.Summary()
+			nonLatencyChanged := cur.Mode != lastSent.Mode ||
+				cur.ActiveLink != lastSent.ActiveLink ||
+				cur.FailoverPolicy != lastSent.FailoverPolicy ||
+				cur.PrimaryName != lastSent.PrimaryName ||
+				cur.SecondaryName != lastSent.SecondaryName ||
+				cur.PrimaryState != lastSent.PrimaryState ||
+				cur.SecondaryState != lastSent.SecondaryState ||
+				cur.Pending != lastSent.Pending ||
+				cur.ActiveSSID != lastSent.ActiveSSID
+			latencyChanged := cur.LatencyMs != lastSent.LatencyMs
+
+			if nonLatencyChanged {
+				if latencyChanged {
+					lastLatencySent = time.Now()
+				}
+				if latencyTimer != nil {
+					latencyTimer.Stop()
+					latencyTimer = nil
+					latencyTimerC = nil
+				}
+				sendSummary(cur)
+			} else if latencyChanged {
+				elapsed := time.Since(lastLatencySent)
+				if elapsed >= time.Second {
+					lastLatencySent = time.Now()
+					if latencyTimer != nil {
+						latencyTimer.Stop()
+						latencyTimer = nil
+						latencyTimerC = nil
+					}
+					sendSummary(cur)
+				} else {
+					pendingLatency = true
+					if latencyTimerC == nil {
+						latencyTimer = time.NewTimer(time.Second - elapsed)
+						latencyTimerC = latencyTimer.C
+					}
+				}
+			}
+		case <-latencyTimerC:
+			latencyTimer = nil
+			latencyTimerC = nil
+			if pendingLatency {
+				cur := s.engine.Summary()
+				if cur != lastSent {
+					lastLatencySent = time.Now()
+					sendSummary(cur)
+				} else {
+					pendingLatency = false
+				}
+			}
+		case <-pingTicker.C:
+			fmt.Fprintf(w, ": ping\n\n")
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) handleAdapters(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+
+	adapters, err := s.adaptersFn()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	cfg := s.cfg.Clone()
+	out := make([]adapterResponse, 0, len(adapters))
+	for _, a := range adapters {
+		if a.IfType == 24 { // IF_TYPE_SOFTWARE_LOOPBACK
+			continue
+		}
+		status := "down"
+		if a.OperStatus == 1 {
+			status = "up"
+		}
+		ipv4s := make([]string, 0, len(a.IPv4s))
+		for _, ip := range a.IPv4s {
+			if ip != nil {
+				ipv4s = append(ipv4s, ip.String())
+			}
+		}
+		if len(ipv4s) == 0 && a.IPv4 != nil {
+			ipv4s = append(ipv4s, a.IPv4.String())
+		}
+		gw := ""
+		if a.GatewayIPv4 != nil {
+			gw = a.GatewayIPv4.String()
+		}
+		out = append(out, adapterResponse{
+			Name:        a.Name,
+			Description: a.Description,
+			Type:        adapterTypeString(a.IfType),
+			Status:      status,
+			IPv4:        ipv4s,
+			Gateway:     gw,
+			IsPrimary:   strings.EqualFold(a.Name, cfg.PrimaryAdapter),
+			IsSecondary: strings.EqualFold(a.Name, cfg.SecondaryAdapter),
+		})
+	}
+
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleMode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+
+	var req switchReq
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+
+	m := engine.Mode(req.Mode)
+	switch m {
+	case engine.ModeAuto, engine.ModeForcePrimary, engine.ModeForceSecondary:
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid mode: expected 'auto', 'force_primary', or 'force_secondary'"})
+		return
+	}
+
+	if err := s.engine.SetMode(m); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if s.configPath != "" && s.cfg != nil {
+		if err := config.Save(s.configPath, s.cfg); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+
+	writeJSON(w, http.StatusOK, s.engine.Summary())
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
@@ -390,7 +679,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "data: %s\n\n", lastPayload)
 	flusher.Flush()
 
-	ticker := time.NewTicker(3 * time.Second)
+	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 
 	for {
