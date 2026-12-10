@@ -191,19 +191,9 @@ public sealed partial class PingLatencyChart : UserControl
         PingChartRenderer.AddCross(cross, 5, 5, 4, critical);
         items.Add(LegendItem(cross, loc["PingTracer.Chart.Rto"], secondaryText));
 
-        int itemsPerRow = LegendPanel.ActualWidth > 0 && LegendPanel.ActualWidth < 560 ? 2 : 4;
-        for (int i = 0; i < items.Count; i += itemsPerRow)
+        foreach (UIElement item in items)
         {
-            StackPanel row = new()
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 16
-            };
-            for (int j = i; j < Math.Min(i + itemsPerRow, items.Count); j++)
-            {
-                row.Children.Add(items[j]);
-            }
-            LegendPanel.Children.Add(row);
+            LegendPanel.Children.Add(item);
         }
     }
 

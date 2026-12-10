@@ -2,7 +2,8 @@
 <UserControl
     x:Class="TsundereRoute.UI.Pages.PingTracer.PingLatencyChart"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TsundereRoute.UI.Controls">
 
     <Grid RowSpacing="8">
         <Grid.RowDefinitions>
@@ -11,12 +12,12 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Legend -->
-        <StackPanel
+        <!-- Legend: items flow left to right and wrap only when the width runs out. -->
+        <controls:FlowPanel
             x:Name="LegendPanel"
             Grid.Row="0"
-            Orientation="Vertical"
-            Spacing="6" />
+            HorizontalSpacing="16"
+            VerticalSpacing="6" />
 
         <!-- Chart Plot Area -->
         <Grid Grid.Row="1" ColumnSpacing="8">
