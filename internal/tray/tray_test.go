@@ -1,7 +1,9 @@
 package tray
 
 import (
+	"bytes"
 	"encoding/binary"
+	"image/png"
 	"strings"
 	"testing"
 
@@ -139,15 +141,59 @@ func TestBuildPresentation(t *testing.T) {
 
 func TestIconBytesValidICO(t *testing.T) {
 	for _, s := range []iconState{iconOK, iconFailover, iconDown, iconIdle} {
-		b := iconBytes(s)
-		if len(b) < 22 {
-			t.Fatalf("icon %v too short: %d", s, len(b))
+		for _, light := range []bool{false, true} {
+			for _, size := range []int{16, 20, 24, 32} {
+				b := iconBytes(s, light, size)
+				if typ := binary.LittleEndian.Uint16(b[2:4]); typ != 1 {
+					t.Fatalf("icon %v ICO type = %d, want 1", s, typ)
+				}
+				if count := binary.LittleEndian.Uint16(b[4:6]); count != 2 {
+					t.Fatalf("icon %v image count = %d, want 2", s, count)
+				}
+				for i, want := range []int{size, size * 2} {
+					entry := b[6+16*i:]
+					length := binary.LittleEndian.Uint32(entry[8:12])
+					offset := binary.LittleEndian.Uint32(entry[12:16])
+					img, err := png.Decode(bytes.NewReader(b[offset : offset+length]))
+					if err != nil {
+						t.Fatalf("icon %v entry %d: %v", s, i, err)
+					}
+					if int(entry[0]) != want || img.Bounds().Dx() != want {
+						t.Errorf("icon %v entry %d size = %d, want %d", s, i, img.Bounds().Dx(), want)
+					}
+				}
+			}
 		}
-		if typ := binary.LittleEndian.Uint16(b[2:4]); typ != 1 {
-			t.Fatalf("icon %v ICO type = %d, want 1", s, typ)
+	}
+}
+
+func TestRenderIconThemeAndStatusDot(t *testing.T) {
+	for _, size := range []int{16, 20, 24, 32} {
+		dotAt := size - size*3/16 - 1
+		for state, want := range stateColors {
+			for _, light := range []bool{false, true} {
+				img := renderIcon(state, light, size)
+				if got := img.NRGBAAt(dotAt, dotAt); got != want {
+					t.Errorf("size %d state %v: dot = %v, want %v", size, state, got, want)
+				}
+				mono := monoOnDark
+				if light {
+					mono = monoOnLight
+				}
+				// The top-left input node is solid logo in every size.
+				got := img.NRGBAAt(1, 1)
+				if got.A == 0 || got.R != mono.R || got.G != mono.G || got.B != mono.B {
+					t.Errorf("size %d light=%v: logo pixel = %v, want %v", size, light, got, mono)
+				}
+			}
 		}
-		if count := binary.LittleEndian.Uint16(b[4:6]); count != 4 {
-			t.Fatalf("icon %v image count = %d, want 4", s, count)
+	}
+}
+
+func TestTraySize(t *testing.T) {
+	for dpi, want := range map[int]int{96: 16, 120: 20, 144: 24, 192: 32, 288: 32} {
+		if got := traySize(dpi); got != want {
+			t.Errorf("traySize(%d) = %d, want %d", dpi, got, want)
 		}
 	}
 }

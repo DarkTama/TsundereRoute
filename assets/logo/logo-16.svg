@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-labelledby="title">
+  <title id="title">TsundereRoute 16px</title>
+  <g fill="#F2685A">
+    <circle cx="1.75" cy="1.75" r="1.75"/>
+    <circle cx="1.75" cy="14.25" r="1.75"/>
+    <path fill="none" stroke="#F2685A" stroke-width="1.8" d="M 1.75 1.75 L 5.5 5.5 M 1.75 14.25 L 5.5 10.5"/>
+    <rect x="12" y="7" width="2" height="2"/>
+    <circle cx="14.5" cy="8" r="1.5"/>
+    <path fill-rule="evenodd" d="M 3 8 a 5 5 0 1 0 10 0 a 5 5 0 1 0 -10 0 Z M 6 6 L 8 6 L 8 8 L 7 8 L 7 10 L 5 10 L 5 8 L 6 8 Z M 9 6 L 11 6 L 11 8 L 10 8 L 10 10 L 8 10 L 8 8 L 9 8 Z"/>
+  </g>
+</svg>

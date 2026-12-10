@@ -102,6 +102,7 @@ public sealed partial class WidgetWindow : Window
             _ignoredTargetIds = WidgetTargetSelection.NormalizeIdList(initialState.IgnoredTargetIds);
         }
 
+        AppWindow.SetIcon(AppIcon.Path);
         ConfigureBackdrop();
         ConfigureWindowChrome(initialState);
 
