@@ -222,6 +222,17 @@
                             StrokeLineJoin="Round"
                             StrokeStartLineCap="Round"
                             StrokeEndLineCap="Round" />
+                        <!-- Part of the curve above the high-ping limit, drawn over the base line in caution orange. -->
+                        <Path
+                            x:Name="SparklineHighPath"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            Stretch="None"
+                            Stroke="{ThemeResource StatusHighPingBrush}"
+                            StrokeThickness="2"
+                            StrokeLineJoin="Round"
+                            StrokeStartLineCap="Round"
+                            StrokeEndLineCap="Round" />
                         <!-- Lost samples (timeout/RTO): red marks along the top edge, one per lost ping. -->
                         <Path
                             x:Name="SparklineLossPath"
@@ -307,7 +318,8 @@
                         <DataTemplate x:DataType="widget:WidgetAlertRowViewModel">
                             <Grid
                                 Height="20"
-                                AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
+                                AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}"
+                                ToolTipService.ToolTip="{x:Bind TooltipText, Mode=OneWay}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />

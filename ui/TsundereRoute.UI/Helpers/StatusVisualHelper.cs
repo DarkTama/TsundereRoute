@@ -26,6 +26,18 @@ public static class StatusVisualHelper
         return (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
     }
 
+    /// <summary>Caution orange for high ping (theme-aware, same as Ping Tracer's caution colour).</summary>
+    public static Brush GetHighPingBrush()
+    {
+        if (Application.Current.Resources.TryGetValue("StatusHighPingBrush", out object? brush) &&
+            brush is Brush resolved)
+        {
+            return resolved;
+        }
+
+        return GetStateBrush(ProbeStateKind.Degraded);
+    }
+
     public static string GetLocalizedState(ILocalizer localizer, string? state) =>
         state?.ToUpperInvariant() switch
         {

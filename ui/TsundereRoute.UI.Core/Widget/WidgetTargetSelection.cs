@@ -40,6 +40,27 @@ public static class WidgetTargetSelection
         return !string.IsNullOrEmpty(name) ? name : target.Id;
     }
 
+    /// <summary>
+    /// Host name only (no IP), for compact rows. Falls back to the IP, then the target id.
+    /// If the target itself is an IP address, that IP is the host name.
+    /// </summary>
+    public static string FormatTargetHostName(PingMonTargetStatus target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        if (!string.IsNullOrWhiteSpace(target.Name))
+        {
+            return target.Name.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(target.Ip))
+        {
+            return target.Ip.Trim();
+        }
+
+        return target.Id.Trim();
+    }
+
     public static PingMonTargetStatus? SelectDefaultTarget(IReadOnlyList<PingMonTargetStatus> targets)
     {
         ArgumentNullException.ThrowIfNull(targets);

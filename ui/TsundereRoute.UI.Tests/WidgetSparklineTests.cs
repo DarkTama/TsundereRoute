@@ -148,4 +148,63 @@ public sealed class WidgetSparklineTests
         // Second-to-last sits at slot 58 -> X = 58 / 59 * 118 = 116
         Assert.Equal(116.0, result.Segments[1][0].X, precision: 4);
     }
+
+    [Fact]
+    public void HighPing_MarksOnlySamplesAboveLimitWithLeadingPoint()
+    {
+        double?[] samples = [10, 20, 150, 180, 30, 40, 200, null, 300];
+        SparklineResult mapped = SparklineMapper.Map(samples, 100, 50, verticalPadding: 0, highPingMs: 100);
+
+        Assert.True(mapped.HasHighPing);
+        Assert.Equal(3, mapped.HighPingSegments.Count);
+
+        // First run: the valid point before it (20 ms) plus both high samples.
+        Assert.Equal(3, mapped.HighPingSegments[0].Count);
+        // Second run: the point before (30 ms) plus the single high sample.
+        Assert.Equal(2, mapped.HighPingSegments[1].Count);
+        // Third run starts after the loss, so it has no leading point.
+        Assert.Single(mapped.HighPingSegments[2]);
+    }
+
+    [Fact]
+    public void HighPing_NoLimitOrNoHighSamples_ProducesNoHighSegments()
+    {
+        double?[] samples = [10, 20, 30];
+        Assert.False(SparklineMapper.Map(samples, 100, 50).HasHighPing);
+        Assert.False(SparklineMapper.Map(samples, 100, 50, highPingMs: 100).HasHighPing);
+    }
+
+    [Fact]
+    public void HighPing_BaseSegmentsUnchangedByThreshold()
+    {
+        double?[] samples = [10, 150, null, 20];
+        SparklineResult plain = SparklineMapper.Map(samples, 100, 50);
+        SparklineResult withLimit = SparklineMapper.Map(samples, 100, 50, highPingMs: 100);
+
+        Assert.Equal(plain.Segments.Count, withLimit.Segments.Count);
+        Assert.Equal(plain.LossMarkers, withLimit.LossMarkers);
+    }
+
+    [Fact]
+    public void HighPingThreshold_NormalizeClampsAndDefaults()
+    {
+        Assert.Equal(100, HighPingThreshold.Normalize(0));
+        Assert.Equal(100, HighPingThreshold.Normalize(-5));
+        Assert.Equal(20, HighPingThreshold.Normalize(1));
+        Assert.Equal(20, HighPingThreshold.Normalize(20));
+        Assert.Equal(250, HighPingThreshold.Normalize(250));
+        Assert.Equal(2000, HighPingThreshold.Normalize(2000));
+        Assert.Equal(2000, HighPingThreshold.Normalize(99999));
+    }
+
+    [Fact]
+    public void HighPingThreshold_IsHighIsStrictAndRejectsInvalidSamples()
+    {
+        Assert.False(HighPingThreshold.IsHigh(null, 100));
+        Assert.False(HighPingThreshold.IsHigh(100.0, 100));
+        Assert.True(HighPingThreshold.IsHigh(100.1, 100));
+        Assert.False(HighPingThreshold.IsHigh(-1, 100));
+        Assert.False(HighPingThreshold.IsHigh(double.NaN, 100));
+        Assert.False(HighPingThreshold.IsHigh(double.PositiveInfinity, 100));
+    }
 }
