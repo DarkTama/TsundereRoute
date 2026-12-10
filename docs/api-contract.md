@@ -103,6 +103,11 @@ Lists the network adapters that are up or present, so the UI can show a dropdown
 - Response: `200` with the `/api/summary` body.
 - Calls `engine.SetMode`, which persists the mode to config.
 
+### `POST /api/quit`
+- Request: empty body (`Authorization: Bearer <token>` required, no `Origin` header).
+- Response: `200` `{"ok": true}`.
+- Triggers a clean backend shutdown (restores original route metrics, removes `runtime.json`, closes the HTTP server, and exits the tray loop). Used by `TsundereRoute.exe -quit` during upgrades and uninstalls.
+
 ## Notifications (backend only)
 
 - Toast text comes from `internal/i18n` in the configured language (`config.language`, empty = system language).

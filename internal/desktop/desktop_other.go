@@ -2,7 +2,10 @@
 
 package desktop
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // ErrElevationCancelled is returned when the user dismisses the UAC prompt.
 var ErrElevationCancelled = errors.New("elevation cancelled by user")
@@ -21,5 +24,7 @@ func AttachParentConsole()             {}
 func HasConsole() bool                 { return true }
 func MessageBox(title, text string)    {}
 func SystemLanguage() string           { return "en" }
-func AutostartEnabled() bool           { return false }
-func SetAutostart(enabled bool) error  { return errors.New("not supported") }
+func AutostartEnabled() bool                        { return false }
+func SetAutostart(enabled bool) error               { return errors.New("not supported") }
+func IsProcessAlive(pid int) bool                    { return false }
+func WaitProcessExit(pid int, d time.Duration) error { return nil }

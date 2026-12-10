@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,7 +38,7 @@ import (
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
 )
 
-const version = "1.0.0"
+var version = "1.0.0"
 
 func main() {
 	desktop.AttachParentConsole()
@@ -47,6 +48,9 @@ func main() {
 	primaryFlag := flag.String("primary", "", "Override primary adapter name (e.g. 'Ethernet')")
 	secondaryFlag := flag.String("secondary", "", "Override secondary adapter name (e.g. 'Wi-Fi')")
 	actionFlag := flag.String("action", "", "Execute action command and forward to running daemon (e.g. 'switch_secondary', 'tsundereroute://action?cmd=switch_secondary')")
+	autostartFlag := flag.String("autostart", "", "Configure logon autostart task ('on' or 'off') and exit")
+	quitFlag := flag.Bool("quit", false, "Ask the running TsundereRoute instance to exit cleanly and wait up to 10s")
+	showUIFlag := flag.Bool("show-ui", false, "Open the native UI window on startup")
 	versionFlag := flag.Bool("version", false, "Show version and exit")
 	noElevateFlag := flag.Bool("no-elevate", false, "Skip UAC elevation (for development and testing)")
 	_ = flag.Bool("background", false, "Start in background tray mode")
@@ -67,6 +71,20 @@ func main() {
 
 	if *actionFlag != "" {
 		forwardAction(*actionFlag)
+		os.Exit(0)
+	}
+
+	if *autostartFlag != "" {
+		if err := configureAutostart(*autostartFlag); err != nil {
+			log.Fatalf("❌ Failed to configure autostart: %v", err)
+		}
+		os.Exit(0)
+	}
+
+	if *quitFlag {
+		if err := quitRunningInstance(desktop.DataDir(), 10*time.Second); err != nil {
+			log.Fatalf("❌ Failed to quit TsundereRoute: %v", err)
+		}
 		os.Exit(0)
 	}
 
@@ -150,9 +168,11 @@ func main() {
 		log.Println("⚠️  Running without Administrator privileges (monitoring only; route metric switching disabled).")
 	}
 
-	if exePath, err := os.Executable(); err == nil {
-		if err := notify.RegisterProtocol(exePath); err != nil {
-			log.Printf("⚠️  Could not register 'tsundereroute://' protocol: %v", err)
+	if !*noElevateFlag && !notify.IsProtocolRegistered() {
+		if exePath, err := os.Executable(); err == nil {
+			if err := notify.RegisterProtocol(exePath); err != nil {
+				log.Printf("⚠️  Could not register 'tsundereroute://' protocol: %v", err)
+			}
 		}
 	}
 
@@ -180,7 +200,22 @@ func main() {
 		pmon.Start()
 	}
 
-	srv := server.NewServer(cfg, cfgPath, eng, wifiMgr, pmon, server.WithToken(token), server.WithVersion(version))
+	var shutdown func()
+	srv := server.NewServer(
+		cfg,
+		cfgPath,
+		eng,
+		wifiMgr,
+		pmon,
+		server.WithToken(token),
+		server.WithVersion(version),
+		server.WithOnQuit(func() {
+			if shutdown != nil {
+				shutdown()
+			}
+			tray.Quit()
+		}),
+	)
 
 	dataDir := desktop.DataDir()
 	if err := server.WriteRuntimeFile(dataDir, server.RuntimeInfo{
@@ -196,7 +231,7 @@ func main() {
 	eng.Start()
 
 	var stopOnce sync.Once
-	shutdown := func() {
+	shutdown = func() {
 		stopOnce.Do(func() {
 			log.Println("[TsundereRoute] Shutting down and restoring route metrics...")
 			server.RemoveRuntimeFile(dataDir)
@@ -241,6 +276,14 @@ func main() {
 			return fmt.Errorf("%s not found", desktop.UIExeName)
 		}
 		return desktop.LaunchUnelevated(uiExe, args)
+	}
+
+	if *showUIFlag {
+		go func() {
+			if err := launchUI("--show"); err != nil {
+				log.Printf("⚠️  Failed to launch UI on startup: %v", err)
+			}
+		}()
 	}
 
 	tray.Run(tray.Deps{
@@ -293,4 +336,76 @@ func forwardAction(rawAction string) {
 	}
 
 	fmt.Printf("✅ Action '%s' executed successfully!\n", cmd)
+}
+
+func configureAutostart(value string) error {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "on":
+		return desktop.SetAutostart(true)
+	case "off":
+		return desktop.SetAutostart(false)
+	default:
+		return fmt.Errorf("invalid -autostart value %q: expected 'on' or 'off'", value)
+	}
+}
+
+func quitRunningInstance(dataDir string, timeout time.Duration) error {
+	rt, err := server.ReadRuntimeFile(dataDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("read runtime.json: %w", err)
+	}
+
+	baseURL := strings.TrimRight(rt.BaseURL, "/")
+	if baseURL == "" {
+		baseURL = fmt.Sprintf("http://%s", config.DefaultConfig().ListenAddr)
+	}
+	targetURL := baseURL + "/api/quit"
+
+	req, err := http.NewRequest(http.MethodPost, targetURL, nil)
+	if err != nil {
+		return fmt.Errorf("build quit request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+rt.Token)
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		if rt.PID > 0 && !desktop.IsProcessAlive(rt.PID) {
+			server.RemoveRuntimeFile(dataDir)
+			return nil
+		}
+		return fmt.Errorf("send quit request to %s: %w", targetURL, err)
+	}
+	respBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("daemon returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	deadline := time.Now().Add(timeout)
+	runtimePath := filepath.Join(dataDir, "runtime.json")
+	for {
+		if _, statErr := os.Stat(runtimePath); errors.Is(statErr, os.ErrNotExist) {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out after %s waiting for runtime.json removal", timeout)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if rt.PID > 0 {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			remaining = 100 * time.Millisecond
+		}
+		if err := desktop.WaitProcessExit(rt.PID, remaining); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }

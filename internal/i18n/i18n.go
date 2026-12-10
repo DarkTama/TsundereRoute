@@ -1,5 +1,5 @@
 // Package i18n holds the small set of user-facing strings produced by the Go
-// side (tray menu, Windows notifications). The web UI has its own dictionary.
+// side (tray menu, Windows notifications). The native UI has its own dictionary.
 package i18n
 
 import (

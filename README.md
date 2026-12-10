@@ -2,9 +2,9 @@
 
 > *"I-it's not like I wanted to use your mobile hotspot or anything, b-baka! Ethernet just went down...!"*
 
-**TsundereRoute** is a smart automatic network connection failover controller and interface metric manager for Windows written in Go.
+**TsundereRoute** is a smart automatic network connection failover controller and interface metric manager for Windows, consisting of an elevated Go background service (`TsundereRoute.exe`) and a native WinUI 3 companion app (`TsundereRoute.UI.exe`).
 
-When your primary wired connection (Ethernet) fails or experiences high packet loss, TsundereRoute automatically alters Windows IPv4 route metrics to prioritize your secondary connection (Wi-Fi or Mobile Hotspot), triggers Wi-Fi profile connections, and restores priority the second your cable recovers—all while expressing mild annoyance and tsundere commentary through an embedded real-time web dashboard.
+When your primary wired connection (Ethernet) fails or experiences high packet loss, TsundereRoute automatically alters Windows IPv4 route metrics to prioritize your secondary connection (Wi-Fi or Mobile Hotspot), triggers Wi-Fi profile connections, and restores priority the second your cable recovers—with a system tray controller, native WinUI 3 dashboard, always-on-top PingTracer widget, and interactive Windows toast notifications.
 
 ---
 
@@ -12,19 +12,26 @@ When your primary wired connection (Ethernet) fails or experiences high packet l
 
 - **⚡ Smart Outbound Probing:** Probes multiple upstream DNS/IP targets (e.g. `1.1.1.1:53`, `8.8.8.8:53`) concurrently by binding to individual adapter IPv4 addresses via custom `net.Dialer`.
 - **📊 Real-Time Rolling Statistics:** Calculates rolling packet loss %, average/min/max round-trip latency, and maintains a rolling sample history.
-- **📈 Ping Tracer Multi-Host Latency Monitor:** PingTracer-style per-target ICMP latency and packet loss visualization with sub-millisecond precision, in-memory ring buffer, configurable presets, CSV daily logging with size/age rotation, and dedicated `/pingtracer` canvas viewer. Runs non-admin via native Win32 `IcmpSendEcho2Ex`.
-- **🛡️ Seamless Windows Metric Switching:** Adjusts Windows interface metrics (`netsh interface ipv4 set interface`) on the fly (lower metric = higher routing priority).
-- **🔄 Graceful Route Metric Restore:** Automatically restores your machine's original interface metrics upon exit (`Ctrl+C` or termination signals).
-- **📶 Mobile Hotspot / Wi-Fi Automation:** Detects when primary Ethernet drops and can automatically trigger connection to saved fallback Wi-Fi profiles/hotspots (`netsh wlan connect`).
-- **🎀 Tsundere Mood Engine:** Real-time dynamic tsundere dialogue reacting to failover events, degraded connections, manual overrides, and recovery.
-- **💻 Embedded Modern Web Dashboard:**
-  - Served locally at `http://127.0.0.1:9099`.
-  - Dark-mode aesthetic with live SVG latency sparkline charts.
-  - Manual override controls (**Auto Failover**, **Force Ethernet**, **Force Wi-Fi**).
-  - Quick Wi-Fi Hotspot profile selector.
-  - Live timeline event log.
-  - Server-Sent Events (SSE) stream for zero-polling live synchronization.
-  - **Zero external CDN dependencies**—works 100% offline during complete internet dropouts.
+- **📈 Ping Tracer Multi-Host Latency Monitor:** Per-target ICMP latency and packet loss visualization with sub-millisecond precision, in-memory ring buffer, configurable presets, and daily CSV logging (`IcmpSendEcho2Ex`).
+- **🛡️ Seamless Windows Metric Switching:** Adjusts Windows interface metrics (`netsh interface ipv4 set interface`) on the fly (lower metric = higher routing priority) and restores original metrics on exit.
+- **📶 Mobile Hotspot / Wi-Fi Automation:** Detects when primary Ethernet drops and can automatically connect to prioritized Wi-Fi profiles/hotspots (`netsh wlan connect`).
+- **🖥️ Native WinUI 3 App, Tray & Floating Widget:**
+  - **System Tray (`TsundereRoute.exe`):** Runs elevated in the notification area with color-coded link status icon, quick mode switching, autostart toggle, and one-click UI/widget launch (un-elevated).
+  - **Native Desktop App (`ui/TsundereRoute.UI.exe`):** Fluent WinUI 3 interface with Dashboard, Ping Tracer, Settings (adapter pickers, sensitivity presets), and About pages, localized in English and Indonesian.
+  - **Floating Widget (`--widget`):** Always-on-top compact PingTracer sparkline & link status widget.
+- **🔔 Interactive Windows Toasts:** Supports `ask_first` and recovery toast buttons wired through the `tsundereroute://` protocol.
+
+---
+
+## 📦 Installing
+
+Download and run **`TsundereRoute-Setup-<version>.exe`** (x64, requires Administrator privileges):
+
+- Installs to `C:\Program Files\TsundereRoute\` (`TsundereRoute.exe` + `ui\TsundereRoute.UI.exe`).
+- Registers the `tsundereroute://` URL protocol handler under `HKLM\Software\Classes\tsundereroute`.
+- Optionally creates a Windows Task Scheduler logon task ("Start TsundereRoute when I sign in", checked by default) so the elevated tray backend starts without UAC prompts at sign-in.
+- Adds a Start Menu shortcut (and an optional Desktop shortcut).
+- Configuration (`tsundereroute.json`), `runtime.json`, and logs (`tsundereroute.log`) are stored in `%LOCALAPPDATA%\TsundereRoute\` and are preserved on uninstall.
 
 ---
 
@@ -34,207 +41,133 @@ When your primary wired connection (Ethernet) fails or experiences high packet l
 TsundereRoute/
 ├── cmd/
 │   └── tsundereroute/
-│       └── main.go               # Entry point, CLI flags, graceful shutdown signal hooks
+│       └── main.go               # Backend entry point, CLI flags, UAC elevation, shutdown hooks
 ├── internal/
-│   ├── config/
-│   │   ├── config.go             # JSON config persistence, validation & defaults
-│   │   └── config_test.go
-│   ├── engine/
-│   │   ├── engine.go             # Failover state machine, Tsundere quotes & event ring buffer
-│   │   └── engine_test.go
-│   ├── probe/
-│   │   ├── prober.go             # Socket binding, parallel target health probing & rolling stats
-│   │   └── prober_test.go
-│   ├── routing/
-│   │   ├── metric.go             # Windows netsh IPv4 metric management & backup/restore
-│   │   └── metric_test.go
-│   ├── server/
-│   │   ├── server.go             # Embedded HTTP server, REST API & SSE event stream
-│   │   └── server_test.go
-│   └── wifi/
-│       └── wifi.go               # Windows WLAN profile inspection & connection manager
-├── web/
-│   ├── web.go                    # Go 1.16+ embed.FS declaration
-│   ├── index.html                # Responsive dark-mode dashboard
-│   ├── style.css                 # Sleek dark theme with neon and tsundere accents
-│   └── app.js                    # Reactive frontend, SVG sparklines, SSE client
-├── tsundereroute.json            # Default configuration file
+│   ├── config/                   # JSON config persistence, validation & defaults
+│   ├── desktop/                  # Windows tray helpers, config/data paths, Task Scheduler autostart
+│   ├── engine/                   # Failover state machine, mood dialogue & event ring buffer
+│   ├── i18n/                     # Backend localization (en / id)
+│   ├── icmp/                     # Native Win32 IcmpSendEcho2Ex wrapper
+│   ├── notify/                   # Windows toast notifications & tsundereroute:// action parser
+│   ├── pingmon/                  # Multi-host ICMP monitor & daily CSV log writer
+│   ├── probe/                    # Socket-bound TCP/DNS probing & rolling stats
+│   ├── routing/                  # Windows IPv4 metric management & adapter enumeration
+│   ├── server/                   # Loopback-only authenticated REST/SSE API & runtime.json
+│   ├── tray/                     # Notification-area icon & menu
+│   └── wifi/                     # Windows WLAN profile inspection & connection manager
+├── ui/
+│   ├── TsundereRoute.UI/         # WinUI 3 native desktop app & floating widget (.NET 10 / WinAppSDK)
+│   ├── TsundereRoute.UI.Core/    # Models, API/SSE clients, localization, view logic
+│   └── TsundereRoute.UI.Tests/   # xUnit tests for UI Core
+├── installer/
+│   ├── TsundereRoute.iss         # Inno Setup 6 installer script
+│   └── Indonesian.isl            # Indonesian translation for Inno Setup
+├── scripts/
+│   └── build.ps1                 # One-command build & installer packaging script (pwsh 7)
+├── docs/
+│   ├── api-contract.md           # Local API & runtime.json contract
+│   └── ui-dev-notes.md           # WinUI 3 developer notes
 └── README.md
 ```
 
 ---
 
-## 📋 Prerequisites
+## 🛠️ Building from Source
 
-- **Windows 10 / 11 / Windows Server** (amd64 or arm64)
-- **Administrator Privileges:** Modifying Windows network interface routing metrics requires running Command Prompt / PowerShell as **Administrator**.
-  > *Note: If run without Administrator rights, health probing, the dashboard, and Wi-Fi profile scanning will still work, but TsundereRoute will display a warning and metric modification commands will be blocked by the OS.*
-- **Go 1.23+** (if building from source)
+### Prerequisites
+- **Windows 10 / 11** (x64)
+- **PowerShell 7+** (`pwsh`)
+- **Go 1.27+**
+- **.NET SDK 10.0+** (with Windows App SDK build tools)
+- **Inno Setup 6** (`ISCC.exe` on `PATH`, `%LOCALAPPDATA%\Programs\Inno Setup 6`, or `Program Files`)
+
+### One-Command Release Build
+```powershell
+pwsh scripts/build.ps1
+# Or specify an explicit version:
+pwsh scripts/build.ps1 -Version 1.2.0
+```
+
+This produces:
+- `dist/app/TsundereRoute.exe` (Go GUI tray backend)
+- `dist/app/ui/` (self-contained WinUI 3 `TsundereRoute.UI.exe` + WinAppSDK runtime)
+- `dist/TsundereRoute-Setup-<version>.exe` (Inno Setup installer)
+
+### Running Tests
+```powershell
+go build ./...
+go vet ./...
+go test -count=1 ./...
+
+dotnet build ui/TsundereRoute.UI.sln -c Release -p:Platform=x64
+dotnet test ui/TsundereRoute.UI.Tests
+```
 
 ---
 
-## 🚀 Setup & Build
+## 💻 Development Run (`-no-elevate`)
 
-### 1. Clone & Build
+You can run both the Go backend and WinUI 3 frontend without triggering UAC elevation (monitoring, Ping Tracer, and UI/API testing work in read-only metric mode; route metric modification requires Administrator rights):
+
 ```powershell
-git clone https://github.com/DarkTama/TsundereRoute.git
-cd TsundereRoute
+# Terminal 1: start the backend without UAC elevation
+go run ./cmd/tsundereroute -no-elevate
 
-# Run all unit tests
-go test -v ./...
-
-# Build executable
-go build -v ./cmd/tsundereroute
+# Terminal 2: launch the WinUI 3 app
+dotnet run --project ui/TsundereRoute.UI -p:Platform=x64
 ```
 
-This outputs `tsundereroute.exe`.
-
-### 2. Run
-Launch an **Elevated (Run as Administrator)** PowerShell or CMD:
+Or run the packaged `dist/app/` layout directly:
 ```powershell
-./tsundereroute.exe
+./dist/app/TsundereRoute.exe -no-elevate
+./dist/app/ui/TsundereRoute.UI.exe
 ```
 
-CLI options:
-```powershell
-./tsundereroute.exe -h
-  -config string
-        Path to configuration file (default "tsundereroute.json")
-  -port int
-        Override HTTP web dashboard port (e.g. 9099)
-  -primary string
-        Override primary adapter name (e.g. 'Ethernet' or 'Ethernet 2')
-  -secondary string
-        Override secondary adapter name (e.g. 'Wi-Fi')
-  -version
-        Show version and exit
+### Configuration Path Resolution Order
+1. Explicit `-config <path>` flag
+2. `./tsundereroute.json` in the current working directory (if it exists — dev workflow)
+3. `<exe dir>\tsundereroute.json` next to `TsundereRoute.exe` (if it exists — portable mode)
+4. `%LOCALAPPDATA%\TsundereRoute\tsundereroute.json` (created with defaults on first run — installed mode)
+
+### Backend CLI Flags
+```text
+-config string     Path to configuration file (default "tsundereroute.json")
+-port int          Override HTTP API server port (e.g. 9099)
+-primary string    Override primary adapter name (e.g. 'Ethernet')
+-secondary string  Override secondary adapter name (e.g. 'Wi-Fi')
+-action string     Forward a toast/protocol action ('switch_secondary' or 'tsundereroute://action?cmd=...') and exit
+-autostart string  Configure Windows logon autostart task ('on' or 'off') and exit (requires admin)
+-quit              Ask the running TsundereRoute instance to exit cleanly and wait up to 10s
+-show-ui           Open the native UI window on startup
+-no-elevate        Skip UAC elevation (for development and testing)
+-background        Start in background tray mode
+-version           Show version and exit
+```
+
+### UI CLI Flags
+```text
+--show             Show and focus the main window
+--widget           Toggle the floating PingTracer widget
+--page <name>      Navigate directly to dashboard, pingtracer, settings, or about
 ```
 
 ---
 
 ## ⚙️ Configuration (`tsundereroute.json`)
 
-If `tsundereroute.json` does not exist when launched, TsundereRoute will automatically create one with sensible defaults:
-
-```json
-{
-  "listen_addr": "127.0.0.1:9099",
-  "primary_adapter": "Ethernet",
-  "secondary_adapter": "Wi-Fi",
-  "fallback_ssids": [
-    "My_Phone_Hotspot",
-    "Mobile Hotspot",
-    "Hotspot"
-  ],
-  "probe_targets": [
-    "1.1.1.1:53",
-    "8.8.8.8:53",
-    "9.9.9.9:53"
-  ],
-  "probe_interval_ms": 2000,
-  "probe_timeout_ms": 1500,
-  "failover_threshold": 3,
-  "recovery_threshold": 2,
-  "primary_active_metric": 10,
-  "primary_inactive_metric": 50,
-  "secondary_active_metric": 15,
-  "secondary_inactive_metric": 60,
-  "auto_failover": true,
-  "auto_connect_fallback_wifi": true
-}
-```
-
-- **`primary_adapter` / `secondary_adapter`**: Target adapter names. TsundereRoute automatically resolves fuzzy names (e.g. `Ethernet` will match `Ethernet 2`).
-- **`probe_targets`**: Host:Port targets queried over TCP via the adapter's local IP. DNS port 53 is ideal as it responds rapidly and is rarely firewalled.
-- **`failover_threshold`**: Consecutive probe failures before switching metrics to secondary.
-- **`recovery_threshold`**: Consecutive probe successes before restoring metrics to primary.
-- **`fallback_ssids`**: SSIDs/profiles TsundereRoute will attempt connecting to when Ethernet drops.
+If no config file is found in the working directory or executable directory, TsundereRoute creates `%LOCALAPPDATA%\TsundereRoute\tsundereroute.json` with sensible defaults on first run. See `tsundereroute.json` in the repository root for a full example, including failover thresholds, interface metrics, Wi-Fi priority SSIDs, toast notifications, language (`""`, `"en"`, `"id"`), and `pingmon` presets.
 
 ---
 
-## 🌐 Web Dashboard
+## 🔌 Local API
 
-Once started, open your browser at:
-👉 **[http://127.0.0.1:9099](http://127.0.0.1:9099)**
-
-### Dashboard Features:
-1. **Live Status Badges:** Admin privilege status, current active link, and system uptime.
-2. **Tsundere Dialogue Bubble:** Real-time personality feedback and clickable "Pout" interactions.
-3. **Primary & Secondary Link Cards:** Real-time IP address, Windows metric, live latency, packet loss %, and SVG sparkline history.
-4. **Routing Controls:**
-   - **Auto Failover:** Default mode with automatic switching.
-   - **Force Ethernet:** Locks metric priority to primary.
-   - **Force Wi-Fi:** Locks metric priority to secondary.
-5. **Wi-Fi Hotspot Switcher:** Dropdown of available saved Wi-Fi profiles with one-click connection.
-6. **Live Event Log:** Chronological timeline of route adjustments, probe failures, and recoveries.
-7. **Settings Modal:** Edit and save configuration directly from the browser.
-
----
-
-## 🔌 REST API Endpoints
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/status` | Returns complete JSON state (metrics, latency, Wi-Fi status, quote) |
-| `POST` | `/api/switch` | Sets mode (`{"mode": "auto" \| "force_primary" \| "force_secondary"}`) |
-| `GET` | `/api/config` | Retrieves current configuration |
-| `POST` | `/api/config` | Updates configuration on the fly and saves to disk |
-| `GET` | `/api/wifi/profiles` | Lists system Wi-Fi profiles |
-| `POST` | `/api/wifi/connect` | Triggers connection to a Wi-Fi profile (`{"profile": "MyHotspot"}`) |
-| `POST` | `/api/events/clear` | Clears recent event logs |
-| `GET` | `/api/events` | Server-Sent Events (SSE) real-time stream |
-| `GET` | `/api/pingmon/status` | Returns Ping Tracer status, target summaries, and rolling stats |
-| `GET` | `/api/pingmon/history?target=<id>&since=<ms>` | Returns historical sample triples `[t, rtt, status]` |
-| `GET` | `/api/pingmon/stream` | Batched Server-Sent Events (SSE) stream (~1s) |
-| `POST` | `/api/pingmon/start` | Starts the latency monitor |
-| `POST` | `/api/pingmon/stop` | Halts ping sessions (keeps history for display) |
-| `GET` | `/api/pingmon/config` | Retrieves Ping Tracer configuration |
-| `POST` | `/api/pingmon/config` | Updates Ping Tracer configuration and presets |
-| `GET` | `/api/pingmon/export.csv` | Exports current in-memory samples across all targets as CSV |
-
----
-
-## 📈 Ping Tracer (`/pingtracer`)
-
-TsundereRoute features a multi-host latency monitor inspired by [bp2008/pingtracer](https://github.com/bp2008/pingtracer). It operates independently of failover decisions and provides real-time visibility into connection quality across multiple destinations.
-
-### Features
-- **Non-Admin ICMP:** Uses `iphlpapi.dll`'s `IcmpSendEcho2Ex`, operating completely without Administrator rights.
-- **Dynamic Gateway Target:** Use `"gateway"` as a target to automatically resolve to the primary adapter's default gateway.
-- **High-Resolution Canvas:** Dedicated `/pingtracer` page with per-target canvas strip, RTT bars (green), timeout indicators (red), blocked sends (amber), overlay stats `loss% [last,avg,max] name [ip]`, and time axis.
-- **Scales & Navigation:** Linear, logarithmic, and fixed scales (100ms, 200ms, 500ms). Keyboard navigation via <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>PgUp</kbd>, <kbd>PgDn</kbd>, and <kbd>Space</kbd>.
-- **Daily CSV Logging:** Asynchronous non-blocking writer with daily file rotation (`pingtracer-YYYY-MM-DD.csv`), configurable retention days, and total disk size cap.
-
-### Configuration (`pingmon` section)
-```json
-{
-  "pingmon": {
-    "autostart": true,
-    "interval_ms": 1000,
-    "timeout_ms": 1000,
-    "source": "auto",
-    "retention_min": 60,
-    "stats_window_sec": 300,
-    "log_mode": "failures",
-    "log_dir": "",
-    "log_retention_days": 14,
-    "log_max_mb": 200,
-    "active_preset": "Default",
-    "presets": [
-      {
-        "name": "Default",
-        "targets": ["gateway", "1.1.1.1", "8.8.8.8", "google.com", "youtube.com"]
-      }
-    ]
-  }
-}
-```
+The backend binds loopback only (default `127.0.0.1:9099`), generates a per-run random Bearer token written to `%LOCALAPPDATA%\TsundereRoute\runtime.json`, and rejects requests containing an `Origin` header (`403 Forbidden`). See [docs/api-contract.md](docs/api-contract.md) for the full endpoint specification.
 
 ---
 
 ## 🔒 Graceful Shutdown & Metric Restore
 
-When TsundereRoute exits via `Ctrl+C` or termination signal, it intercepts the signal and restores the original Windows interface metrics that were saved upon launch. Your network configuration is returned to its initial state automatically.
+When TsundereRoute exits via the tray **Quit** menu, `TsundereRoute.exe -quit` (`POST /api/quit`), `Ctrl+C`, or Windows logoff/shutdown, it restores the original Windows interface metrics saved at launch and deletes `runtime.json`.
 
 ---
 
