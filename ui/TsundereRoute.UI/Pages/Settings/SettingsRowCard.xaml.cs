@@ -7,6 +7,8 @@ namespace TsundereRoute.UI.Pages.Settings;
 [ContentProperty(Name = nameof(ActionContent))]
 public sealed partial class SettingsRowCard : UserControl
 {
+    private const double WrapWidthThreshold = 560.0;
+
     public static readonly DependencyProperty HeaderProperty =
         DependencyProperty.Register(nameof(Header), typeof(string), typeof(SettingsRowCard), new PropertyMetadata(string.Empty, OnTextChanged));
 
@@ -90,20 +92,41 @@ public sealed partial class SettingsRowCard : UserControl
     {
         if (d is SettingsRowCard card)
         {
-            if (card.IsVertical)
-            {
-                Grid.SetRow(card.ActionPresenter, 1);
-                Grid.SetColumn(card.ActionPresenter, 0);
-                Grid.SetColumnSpan(card.ActionPresenter, 3);
-                card.ActionPresenter.HorizontalAlignment = HorizontalAlignment.Stretch;
-            }
-            else
-            {
-                Grid.SetRow(card.ActionPresenter, 0);
-                Grid.SetColumn(card.ActionPresenter, 2);
-                Grid.SetColumnSpan(card.ActionPresenter, 1);
-                card.ActionPresenter.HorizontalAlignment = HorizontalAlignment.Right;
-            }
+            card.UpdateActionLayout(card.ActualWidth);
         }
+    }
+
+    private void OnSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateActionLayout(e.NewSize.Width);
+    }
+
+    private void UpdateActionLayout(double width)
+    {
+        if (IsVertical)
+        {
+            ActionColumn.Width = new GridLength(0);
+            Grid.SetRow(ActionPresenter, 1);
+            Grid.SetColumn(ActionPresenter, 0);
+            Grid.SetColumnSpan(ActionPresenter, 3);
+            ActionPresenter.HorizontalAlignment = HorizontalAlignment.Stretch;
+            return;
+        }
+
+        if (width > 0 && width < WrapWidthThreshold)
+        {
+            ActionColumn.Width = new GridLength(0);
+            Grid.SetRow(ActionPresenter, 1);
+            Grid.SetColumn(ActionPresenter, 1);
+            Grid.SetColumnSpan(ActionPresenter, 2);
+            ActionPresenter.HorizontalAlignment = HorizontalAlignment.Left;
+            return;
+        }
+
+        ActionColumn.Width = GridLength.Auto;
+        Grid.SetRow(ActionPresenter, 0);
+        Grid.SetColumn(ActionPresenter, 2);
+        Grid.SetColumnSpan(ActionPresenter, 1);
+        ActionPresenter.HorizontalAlignment = HorizontalAlignment.Right;
     }
 }

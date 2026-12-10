@@ -15,9 +15,12 @@ namespace TsundereRoute.UI.Pages;
 
 public sealed partial class SettingsPage : Page
 {
+    private const double UnsavedBarStackThreshold = 520.0;
+
     private AppServices? _services;
     private SettingsViewModel? _viewModel;
     private bool _isSyncingUi;
+    private bool _isUnsavedBarStacked;
 
     public SettingsPage()
     {
@@ -47,9 +50,43 @@ public sealed partial class SettingsPage : Page
 
         ApplyLocalizedText();
         SyncAllControlsFromViewModel();
+        UpdateResponsiveLayout(ActualWidth);
 
         await _viewModel.LoadAsync();
         SyncAllControlsFromViewModel();
+    }
+
+    private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateResponsiveLayout(e.NewSize.Width);
+    }
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        if (width <= 0)
+        {
+            return;
+        }
+
+        bool stackUnsavedBar = width < UnsavedBarStackThreshold;
+        if (_isUnsavedBarStacked != stackUnsavedBar)
+        {
+            _isUnsavedBarStacked = stackUnsavedBar;
+            if (stackUnsavedBar)
+            {
+                UnsavedActionsColumn.Width = new GridLength(0);
+                Grid.SetRow(UnsavedActionsPanel, 1);
+                Grid.SetColumn(UnsavedActionsPanel, 0);
+                UnsavedActionsPanel.HorizontalAlignment = HorizontalAlignment.Left;
+            }
+            else
+            {
+                UnsavedActionsColumn.Width = GridLength.Auto;
+                Grid.SetRow(UnsavedActionsPanel, 0);
+                Grid.SetColumn(UnsavedActionsPanel, 1);
+                UnsavedActionsPanel.HorizontalAlignment = HorizontalAlignment.Right;
+            }
+        }
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
