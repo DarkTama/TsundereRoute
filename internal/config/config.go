@@ -134,7 +134,7 @@ func (c *Config) Clone() *Config {
 		ListenAddr:              c.ListenAddr,
 		PrimaryAdapter:          c.PrimaryAdapter,
 		SecondaryAdapter:        c.SecondaryAdapter,
-		ProbeTargets:            append([]string(nil), c.ProbeTargets...),
+		ProbeTargets:            cloneStrings(c.ProbeTargets),
 		ProbeIntervalMs:         c.ProbeIntervalMs,
 		ProbeTimeoutMs:          c.ProbeTimeoutMs,
 		FailoverThreshold:       c.FailoverThreshold,
@@ -145,7 +145,7 @@ func (c *Config) Clone() *Config {
 		SecondaryInactiveMetric: c.SecondaryInactiveMetric,
 		AutoConnectFallbackWifi: c.AutoConnectFallbackWifi,
 		AutoWifiRoaming:         c.AutoWifiRoaming,
-		WifiPrioritySSIDs:       append([]string(nil), c.WifiPrioritySSIDs...),
+		WifiPrioritySSIDs:       cloneStrings(c.WifiPrioritySSIDs),
 		WifiFailoverThreshold:   c.WifiFailoverThreshold,
 		WifiRoamCooldownSec:     c.WifiRoamCooldownSec,
 		PingMon:                 c.PingMon.Clone(),
@@ -177,7 +177,7 @@ func (c *Config) UpdateFrom(newCfg *Config) error {
 	c.PrimaryAdapter = newCfg.PrimaryAdapter
 	c.SecondaryAdapter = newCfg.SecondaryAdapter
 	c.FallbackSSIDs = nil
-	c.ProbeTargets = append([]string(nil), newCfg.ProbeTargets...)
+	c.ProbeTargets = cloneStrings(newCfg.ProbeTargets)
 	c.ProbeIntervalMs = newCfg.ProbeIntervalMs
 	c.ProbeTimeoutMs = newCfg.ProbeTimeoutMs
 	c.FailoverThreshold = newCfg.FailoverThreshold
@@ -188,7 +188,7 @@ func (c *Config) UpdateFrom(newCfg *Config) error {
 	c.SecondaryInactiveMetric = newCfg.SecondaryInactiveMetric
 	c.AutoConnectFallbackWifi = newCfg.AutoConnectFallbackWifi
 	c.AutoWifiRoaming = newCfg.AutoWifiRoaming
-	c.WifiPrioritySSIDs = append([]string(nil), newCfg.WifiPrioritySSIDs...)
+	c.WifiPrioritySSIDs = cloneStrings(newCfg.WifiPrioritySSIDs)
 	c.WifiFailoverThreshold = newCfg.WifiFailoverThreshold
 	c.WifiRoamCooldownSec = newCfg.WifiRoamCooldownSec
 	c.PingMon = newCfg.PingMon.Clone()
@@ -247,6 +247,10 @@ func (c *Config) Validate() error {
 		return errors.New("at least one probe_target is required")
 	}
 	c.migrateFallbackSSIDs()
+	if c.WifiPrioritySSIDs == nil {
+		c.WifiPrioritySSIDs = []string{}
+	}
+	c.PingMon.Normalize()
 	if c.ProbeIntervalMs < 500 {
 		return errors.New("probe_interval_ms must be at least 500ms")
 	}
@@ -311,6 +315,13 @@ func normalizeProbeTargets(in []string) []string {
 		seen[t] = true
 		out = append(out, t)
 	}
+	return out
+}
+
+// cloneStrings returns a non-nil copy of s so JSON marshaling never emits null for empty slices.
+func cloneStrings(s []string) []string {
+	out := make([]string, len(s))
+	copy(out, s)
 	return out
 }
 

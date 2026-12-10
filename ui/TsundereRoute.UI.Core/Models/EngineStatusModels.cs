@@ -67,8 +67,14 @@ public sealed record InterfaceStats
     [JsonPropertyName("vpn_detected")]
     public string VpnDetected { get; init; } = string.Empty;
 
+    private readonly IReadOnlyList<ProbeSample> _history = [];
+
     [JsonPropertyName("history")]
-    public IReadOnlyList<ProbeSample> History { get; init; } = [];
+    public IReadOnlyList<ProbeSample> History
+    {
+        get => _history;
+        init => _history = value ?? [];
+    }
 }
 
 public sealed record Recommendation

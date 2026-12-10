@@ -76,9 +76,22 @@ func (p PingMonConfig) Clone() PingMonConfig {
 	out := p
 	out.Presets = make([]PingPreset, len(p.Presets))
 	for i, ps := range p.Presets {
-		out.Presets[i] = PingPreset{Name: ps.Name, Targets: append([]string(nil), ps.Targets...)}
+		out.Presets[i] = PingPreset{Name: ps.Name, Targets: cloneStrings(ps.Targets)}
 	}
 	return out
+}
+
+// Normalize replaces nil slices with empty slices so JSON serialization never emits null.
+func (p *PingMonConfig) Normalize() {
+	if p.Presets == nil {
+		p.Presets = []PingPreset{}
+		return
+	}
+	for i := range p.Presets {
+		if p.Presets[i].Targets == nil {
+			p.Presets[i].Targets = []string{}
+		}
+	}
 }
 
 // ActiveTargets returns the targets of the active preset (nil if missing).
@@ -183,6 +196,7 @@ func (c *Config) PingMonSnapshot() PingMonConfig {
 
 // SetPingMon validates and replaces the pingmon section.
 func (c *Config) SetPingMon(p PingMonConfig) error {
+	p.Normalize()
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -220,7 +234,7 @@ func (p *PingMonConfig) SavePreset(name string, targets []string) error {
 	for i, ps := range p.Presets {
 		if strings.EqualFold(ps.Name, name) {
 			p.Presets[i].Name = name
-			p.Presets[i].Targets = append([]string(nil), targets...)
+			p.Presets[i].Targets = cloneStrings(targets)
 			found = true
 			break
 		}
@@ -231,7 +245,7 @@ func (p *PingMonConfig) SavePreset(name string, targets []string) error {
 		}
 		p.Presets = append(p.Presets, PingPreset{
 			Name:    name,
-			Targets: append([]string(nil), targets...),
+			Targets: cloneStrings(targets),
 		})
 	}
 	p.ActivePreset = name

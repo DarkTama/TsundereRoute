@@ -49,23 +49,54 @@ public sealed record SummarySnapshot
 
 public sealed record AdapterInfo
 {
+    private readonly string _name = string.Empty;
+    private readonly string _description = string.Empty;
+    private readonly string _type = "other";
+    private readonly string _status = "down";
+    private readonly IReadOnlyList<string> _ipv4 = [];
+    private readonly string _gateway = string.Empty;
+
     [JsonPropertyName("name")]
-    public string Name { get; init; } = string.Empty;
+    public string Name
+    {
+        get => _name;
+        init => _name = value ?? string.Empty;
+    }
 
     [JsonPropertyName("description")]
-    public string Description { get; init; } = string.Empty;
+    public string Description
+    {
+        get => _description;
+        init => _description = value ?? string.Empty;
+    }
 
     [JsonPropertyName("type")]
-    public string Type { get; init; } = "other";
+    public string Type
+    {
+        get => _type;
+        init => _type = value ?? "other";
+    }
 
     [JsonPropertyName("status")]
-    public string Status { get; init; } = "down";
+    public string Status
+    {
+        get => _status;
+        init => _status = value ?? "down";
+    }
 
     [JsonPropertyName("ipv4")]
-    public IReadOnlyList<string> Ipv4 { get; init; } = [];
+    public IReadOnlyList<string> Ipv4
+    {
+        get => _ipv4;
+        init => _ipv4 = value ?? [];
+    }
 
     [JsonPropertyName("gateway")]
-    public string Gateway { get; init; } = string.Empty;
+    public string Gateway
+    {
+        get => _gateway;
+        init => _gateway = value ?? string.Empty;
+    }
 
     [JsonPropertyName("is_primary")]
     public bool IsPrimary { get; init; }

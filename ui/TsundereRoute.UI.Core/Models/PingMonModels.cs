@@ -118,17 +118,34 @@ public sealed record PingMonStatus
     [JsonPropertyName("fail_total")]
     public ulong FailTotal { get; init; }
 
+    private readonly IReadOnlyList<PingMonTargetStatus> _targets = [];
+
     [JsonPropertyName("targets")]
-    public IReadOnlyList<PingMonTargetStatus> Targets { get; init; } = [];
+    public IReadOnlyList<PingMonTargetStatus> Targets
+    {
+        get => _targets;
+        init => _targets = value ?? [];
+    }
 }
 
 public sealed record PingMonStreamPayload
 {
+    private readonly Dictionary<string, List<double[]>> _delta = [];
+    private readonly PingMonStatus _status = new();
+
     [JsonPropertyName("delta")]
-    public Dictionary<string, List<double[]>> Delta { get; init; } = [];
+    public Dictionary<string, List<double[]>> Delta
+    {
+        get => _delta;
+        init => _delta = value ?? [];
+    }
 
     [JsonPropertyName("status")]
-    public PingMonStatus Status { get; init; } = new();
+    public PingMonStatus Status
+    {
+        get => _status;
+        init => _status = value ?? new();
+    }
 }
 
 public sealed record PingMonPresetSaveRequest

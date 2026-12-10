@@ -233,7 +233,31 @@ public sealed partial class SettingsPage : Page
         DiscardButton.Content = loc["Settings.Discard"];
         SaveButton.Content = loc["Settings.Save"];
 
+        bool prevSync = _isSyncingUi;
+        _isSyncingUi = true;
+        try
+        {
+            RefreshComboBoxSelectionText(LanguageComboBox);
+            RefreshComboBoxSelectionText(ModeComboBox);
+            RefreshComboBoxSelectionText(FailoverPolicyComboBox);
+            RefreshComboBoxSelectionText(SensitivityComboBox);
+        }
+        finally
+        {
+            _isSyncingUi = prevSync;
+        }
+
         RebuildAdapterComboBoxes();
+    }
+
+    private static void RefreshComboBoxSelectionText(ComboBox comboBox)
+    {
+        object? selected = comboBox.SelectedItem;
+        if (selected is not null)
+        {
+            comboBox.SelectedItem = null;
+            comboBox.SelectedItem = selected;
+        }
     }
 
     private void SyncAllControlsFromViewModel()
@@ -246,7 +270,7 @@ public sealed partial class SettingsPage : Page
         _isSyncingUi = true;
         try
         {
-            LanguageComboBox.SelectedItem = _services.Localizer.ConfiguredLanguage switch
+            LanguageComboBox.SelectedItem = _viewModel.Language switch
             {
                 "en" => LangEnItem,
                 "id" => LangIdItem,
@@ -467,6 +491,8 @@ public sealed partial class SettingsPage : Page
         }
 
         SetInlineError(AdaptersErrorText, _viewModel.AdaptersErrorKey);
+        SetRawInlineError(AdaptersLoadErrorText, _viewModel.AdaptersLoadError);
+        SetRawInlineError(WifiProfilesLoadErrorText, _viewModel.WifiProfilesLoadError);
         SetInlineError(ProbeIntervalErrorText, _viewModel.ProbeIntervalErrorKey);
         SetInlineError(ProbeTimeoutErrorText, _viewModel.ProbeTimeoutErrorKey);
         SetInlineError(FailoverThresholdErrorText, _viewModel.FailoverThresholdErrorKey);
@@ -515,6 +541,24 @@ public sealed partial class SettingsPage : Page
             FeedbackInfoBar.Message = loc["Settings.SaveSuccessMessage"];
             FeedbackInfoBar.IsOpen = true;
         }
+        else
+        {
+            FeedbackInfoBar.IsOpen = false;
+        }
+    }
+
+    private static void SetRawInlineError(TextBlock target, string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            target.Visibility = Visibility.Collapsed;
+            target.Text = string.Empty;
+        }
+        else
+        {
+            target.Text = message;
+            target.Visibility = Visibility.Visible;
+        }
     }
 
     private void SetInlineError(TextBlock target, string? errorKey)
@@ -538,8 +582,11 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        if (LanguageComboBox.SelectedItem is ComboBoxItem item && item.Tag is string code)
+        if (LanguageComboBox.SelectedItem is ComboBoxItem item)
         {
+            string code = ReferenceEquals(item, LangAutoItem)
+                ? string.Empty
+                : (item.Tag as string ?? string.Empty);
             _viewModel.Language = code;
         }
     }
