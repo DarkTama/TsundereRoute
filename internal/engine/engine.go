@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,12 +56,12 @@ type Recommendation struct {
 
 // Engine coordinates prober, routing manager, and wifi failover logic
 type Engine struct {
-	mu           sync.RWMutex
-	cfg          *config.Config
-	metricMgr    *routing.MetricManager
-	wifiMgr      *wifi.WifiManager
-	prober       *probe.Prober
-	notifier     notify.Notifier
+	mu        sync.RWMutex
+	cfg       *config.Config
+	metricMgr *routing.MetricManager
+	wifiMgr   *wifi.WifiManager
+	prober    *probe.Prober
+	notifier  notify.Notifier
 
 	mode                  Mode
 	activeLink            ActiveLink
@@ -153,7 +152,7 @@ func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wi
 	if len(notifiers) > 0 && notifiers[0] != nil {
 		n = notifiers[0]
 	} else {
-		n = notify.NewNotifier()
+		n = notify.Discard{}
 	}
 
 	e := &Engine{
@@ -326,6 +325,42 @@ func (e *Engine) Stop() {
 	}
 }
 
+// Reconfigure re-applies the config after it was replaced as a whole, e.g.
+// when another user's settings took effect: original metrics are restored for
+// the old adapters, then the new mode and metrics are applied.
+func (e *Engine) Reconfigure() {
+	cfg := e.cfg.Clone()
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	e.mode = modeFromConfig(cfg.Mode)
+	e.activeLink = LinkPrimary
+	if e.mode == ModeForceSecondary {
+		e.activeLink = LinkSecondary
+	}
+	e.pendingRecommendation = nil
+	e.lastToastTime = time.Time{}
+	e.roamingActive = false
+	e.fallbackSSID = ""
+	e.addEventLocked("info", "Settings Loaded", fmt.Sprintf("Applied settings in %s mode", e.mode), "")
+
+	if e.metricMgr != nil {
+		e.metricMgr.Restore()
+		e.metricMgr.BackupOriginalMetrics(cfg.PrimaryAdapter, cfg.SecondaryAdapter)
+		if routing.IsElevated() {
+			pm, sm := cfg.PrimaryActiveMetric, cfg.SecondaryInactiveMetric
+			if e.mode == ModeForceSecondary {
+				pm, sm = cfg.PrimaryInactiveMetric, cfg.SecondaryActiveMetric
+			}
+			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, pm, cfg.SecondaryAdapter, sm); err != nil {
+				e.addEventLocked("error", "Metric Apply Error", fmt.Sprintf("Failed to apply metrics: %v", err), "")
+			}
+		}
+	}
+	e.notifySubscribersLocked()
+}
+
 // SetMode updates the engine mode ("auto", "force_primary", "force_secondary")
 func (e *Engine) SetMode(m Mode) error {
 	if err := e.setMode(m); err != nil {
@@ -483,12 +518,13 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 				lang := i18n.Resolve(cfg.Language)
 				e.lastToastTime = time.Now()
 				_ = e.notifier.Notify(notify.Notification{
-					Title:   i18n.T(lang, "notify.roam.title"),
-					Message: i18n.T(lang, "notify.roam.body", targetSSID),
-					Actions: []notify.ActionButton{
-						{Text: i18n.T(lang, "notify.roam.switch"), URL: fmt.Sprintf("tsundereroute://action?cmd=roam_wifi&ssid=%s", url.QueryEscape(targetSSID))},
-						{Text: i18n.T(lang, "notify.ask.ignore"), URL: "tsundereroute://action?cmd=ignore"},
-					},
+					Kind:         notify.KindWifiRoamAsk,
+					Title:        i18n.T(lang, "notify.roam.title"),
+					Body:         i18n.T(lang, "notify.roam.body", targetSSID),
+					Action:       notify.ActionRoamWifi,
+					ActionLabel:  i18n.T(lang, "notify.roam.switch"),
+					DismissLabel: i18n.T(lang, "notify.ask.ignore"),
+					SSID:         targetSSID,
 				})
 			}
 		}
@@ -629,12 +665,12 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 							lang := i18n.Resolve(cfg.Language)
 							e.lastToastTime = time.Now()
 							_ = e.notifier.Notify(notify.Notification{
-								Title:   i18n.T(lang, "notify.ask.title", pStat.ConfiguredName),
-								Message: i18n.T(lang, "notify.ask.body", sStat.ConfiguredName),
-								Actions: []notify.ActionButton{
-									{Text: i18n.T(lang, "notify.ask.switch"), URL: "tsundereroute://action?cmd=switch_secondary"},
-									{Text: i18n.T(lang, "notify.ask.ignore"), URL: "tsundereroute://action?cmd=ignore"},
-								},
+								Kind:         notify.KindFailoverAsk,
+								Title:        i18n.T(lang, "notify.ask.title", pStat.ConfiguredName),
+								Body:         i18n.T(lang, "notify.ask.body", sStat.ConfiguredName),
+								Action:       notify.ActionSwitchToSecondary,
+								ActionLabel:  i18n.T(lang, "notify.ask.switch"),
+								DismissLabel: i18n.T(lang, "notify.ask.ignore"),
 							})
 						}
 					}
@@ -663,8 +699,9 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 						lang := i18n.Resolve(cfg.Language)
 						e.lastToastTime = time.Now()
 						_ = e.notifier.Notify(notify.Notification{
-							Title:   i18n.T(lang, "notify.failover.title", sStat.ConfiguredName),
-							Message: i18n.T(lang, "notify.failover.body", pStat.ConfiguredName, sStat.ConfiguredName),
+							Kind:  notify.KindFailover,
+							Title: i18n.T(lang, "notify.failover.title", sStat.ConfiguredName),
+							Body:  i18n.T(lang, "notify.failover.body", pStat.ConfiguredName, sStat.ConfiguredName),
 						})
 					}
 				}
@@ -719,12 +756,12 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 						lang := i18n.Resolve(cfg.Language)
 						e.lastToastTime = time.Now()
 						_ = e.notifier.Notify(notify.Notification{
-							Title:   i18n.T(lang, "notify.recovered.title", pStat.ConfiguredName),
-							Message: i18n.T(lang, "notify.recover.ask.body", pStat.ConfiguredName),
-							Actions: []notify.ActionButton{
-								{Text: i18n.T(lang, "notify.recover.switch"), URL: "tsundereroute://action?cmd=switch_primary"},
-								{Text: i18n.T(lang, "notify.ask.ignore"), URL: "tsundereroute://action?cmd=ignore"},
-							},
+							Kind:         notify.KindRecoveredAsk,
+							Title:        i18n.T(lang, "notify.recovered.title", pStat.ConfiguredName),
+							Body:         i18n.T(lang, "notify.recover.ask.body", pStat.ConfiguredName),
+							Action:       notify.ActionSwitchToPrimary,
+							ActionLabel:  i18n.T(lang, "notify.recover.switch"),
+							DismissLabel: i18n.T(lang, "notify.ask.ignore"),
 						})
 					}
 				}
@@ -750,8 +787,9 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 					lang := i18n.Resolve(cfg.Language)
 					e.lastToastTime = time.Now()
 					_ = e.notifier.Notify(notify.Notification{
-						Title:   i18n.T(lang, "notify.recovered.title", pStat.ConfiguredName),
-						Message: i18n.T(lang, "notify.recovered.body", pStat.ConfiguredName),
+						Kind:  notify.KindRecovered,
+						Title: i18n.T(lang, "notify.recovered.title", pStat.ConfiguredName),
+						Body:  i18n.T(lang, "notify.recovered.body", pStat.ConfiguredName),
 					})
 				}
 			}
@@ -837,25 +875,25 @@ func (e *Engine) notifySubscribersLocked() {
 
 // EngineStatus is returned by the status API
 type EngineStatus struct {
-	Mode                  Mode                           `json:"mode"`
-	ActiveLink            ActiveLink                     `json:"active_link"`
-	FailoverPolicy        string                         `json:"failover_policy"`
-	PendingRecommendation *Recommendation                `json:"pending_recommendation,omitempty"`
-	TsundereQuote         string                         `json:"tsundere_quote"`
-	IsAdmin               bool                           `json:"is_admin"`
-	UptimeSeconds         uint64                         `json:"uptime_seconds"`
-	Primary               *probe.InterfaceStats          `json:"primary"`
-	Secondary             *probe.InterfaceStats          `json:"secondary"`
-	WifiCurrentSSID       string                         `json:"wifi_current_ssid"`
-	WifiSSIDStatus        string                         `json:"wifi_ssid_status"` // "connected" | "disconnected" | "unknown"
-	WifiProfiles          []string                       `json:"wifi_profiles"`
-	WifiRoamingActive     bool                           `json:"wifi_roaming_active"`
-	WifiRoamingStatus     string                         `json:"wifi_roaming_status"` // "primary" | "roaming" | "disabled" | "idle"
-	WifiPreferredSSID     string                         `json:"wifi_preferred_ssid"`
-	AutoWifiRoaming       bool                           `json:"auto_wifi_roaming"`
-	WifiPrioritySSIDs     []string                       `json:"wifi_priority_ssids"`
-	RecentEvents          []Event                        `json:"recent_events"`
-	InterfacesSystem      []routing.InterfaceInfo        `json:"interfaces_system"`
+	Mode                  Mode                    `json:"mode"`
+	ActiveLink            ActiveLink              `json:"active_link"`
+	FailoverPolicy        string                  `json:"failover_policy"`
+	PendingRecommendation *Recommendation         `json:"pending_recommendation,omitempty"`
+	TsundereQuote         string                  `json:"tsundere_quote"`
+	IsAdmin               bool                    `json:"is_admin"`
+	UptimeSeconds         uint64                  `json:"uptime_seconds"`
+	Primary               *probe.InterfaceStats   `json:"primary"`
+	Secondary             *probe.InterfaceStats   `json:"secondary"`
+	WifiCurrentSSID       string                  `json:"wifi_current_ssid"`
+	WifiSSIDStatus        string                  `json:"wifi_ssid_status"` // "connected" | "disconnected" | "unknown"
+	WifiProfiles          []string                `json:"wifi_profiles"`
+	WifiRoamingActive     bool                    `json:"wifi_roaming_active"`
+	WifiRoamingStatus     string                  `json:"wifi_roaming_status"` // "primary" | "roaming" | "disabled" | "idle"
+	WifiPreferredSSID     string                  `json:"wifi_preferred_ssid"`
+	AutoWifiRoaming       bool                    `json:"auto_wifi_roaming"`
+	WifiPrioritySSIDs     []string                `json:"wifi_priority_ssids"`
+	RecentEvents          []Event                 `json:"recent_events"`
+	InterfacesSystem      []routing.InterfaceInfo `json:"interfaces_system"`
 }
 
 // GetStatus assembles complete system snapshot
@@ -915,19 +953,19 @@ func (e *Engine) GetStatus() EngineStatus {
 		PendingRecommendation: pendingRec,
 		TsundereQuote:         quote,
 		IsAdmin:               routing.IsElevated(),
-		UptimeSeconds:     uptime,
-		Primary:           pStat,
-		Secondary:         sStat,
-		WifiCurrentSSID:   currentSSID,
-		WifiSSIDStatus:    ssidStatus,
-		WifiProfiles:      profiles,
-		WifiRoamingActive: roamingActive,
-		WifiRoamingStatus: roamingStatus,
-		WifiPreferredSSID: preferredSSID,
-		AutoWifiRoaming:   cfg.AutoWifiRoaming,
-		WifiPrioritySSIDs: cfg.WifiPrioritySSIDs,
-		RecentEvents:      events,
-		InterfacesSystem:  sysIfaces,
+		UptimeSeconds:         uptime,
+		Primary:               pStat,
+		Secondary:             sStat,
+		WifiCurrentSSID:       currentSSID,
+		WifiSSIDStatus:        ssidStatus,
+		WifiProfiles:          profiles,
+		WifiRoamingActive:     roamingActive,
+		WifiRoamingStatus:     roamingStatus,
+		WifiPreferredSSID:     preferredSSID,
+		AutoWifiRoaming:       cfg.AutoWifiRoaming,
+		WifiPrioritySSIDs:     cfg.WifiPrioritySSIDs,
+		RecentEvents:          events,
+		InterfacesSystem:      sysIfaces,
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/engine"
+	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/pingmon"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
@@ -31,6 +33,10 @@ type Server struct {
 	version    string
 	adaptersFn func() ([]routing.AdapterDetail, error)
 	onQuit     func()
+	listenAddr string
+	save       func() error
+	activeUser func() string
+	hub        *notify.Hub
 }
 
 // Option configures optional Server settings.
@@ -64,6 +70,34 @@ func WithOnQuit(fn func()) Option {
 	}
 }
 
+// WithListenAddr overrides the config's listen address.
+func WithListenAddr(addr string) Option {
+	return func(s *Server) {
+		s.listenAddr = addr
+	}
+}
+
+// WithSaver sets how config changes are persisted (default: write configPath).
+func WithSaver(fn func() error) Option {
+	return func(s *Server) {
+		s.save = fn
+	}
+}
+
+// WithActiveUser reports whose settings are in use, for /api/health.
+func WithActiveUser(fn func() string) Option {
+	return func(s *Server) {
+		s.activeUser = fn
+	}
+}
+
+// WithNotifications streams the hub's notifications on /api/summary/stream.
+func WithNotifications(hub *notify.Hub) Option {
+	return func(s *Server) {
+		s.hub = hub
+	}
+}
+
 // NewServer creates a new local API Server.
 func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMgr *wifi.WifiManager, pmon *pingmon.Monitor, opts ...Option) *Server {
 	s := &Server{
@@ -79,12 +113,23 @@ func NewServer(cfg *config.Config, configPath string, eng *engine.Engine, wifiMg
 			opt(s)
 		}
 	}
+	if s.listenAddr == "" {
+		s.listenAddr = cfg.ListenAddr
+	}
+	if s.save == nil {
+		s.save = func() error {
+			if s.configPath == "" || s.cfg == nil {
+				return nil
+			}
+			return config.Save(s.configPath, s.cfg)
+		}
+	}
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 
 	s.httpServer = &http.Server{
-		Addr:         cfg.ListenAddr,
+		Addr:         s.listenAddr,
 		Handler:      s.authMiddleware(mux),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 0, // 0 for SSE streaming
@@ -99,13 +144,18 @@ func (s *Server) Handler() http.Handler {
 	return s.httpServer.Handler
 }
 
-// Start starts listening on the configured address
-func (s *Server) Start() error {
-	if !config.IsLoopbackAddr(s.httpServer.Addr) {
-		return fmt.Errorf("refusing to listen on non-loopback address %q", s.httpServer.Addr)
+// Listen opens the API port. Only loopback addresses are accepted.
+func (s *Server) Listen() (net.Listener, error) {
+	if !config.IsLoopbackAddr(s.listenAddr) {
+		return nil, fmt.Errorf("refusing to listen on non-loopback address %q", s.listenAddr)
 	}
-	log.Printf("🎀 TsundereRoute local API listening on http://%s", s.cfg.ListenAddr)
-	return s.httpServer.ListenAndServe()
+	return net.Listen("tcp", s.listenAddr)
+}
+
+// Serve handles requests on l until Close.
+func (s *Server) Serve(l net.Listener) error {
+	log.Printf("🎀 TsundereRoute local API listening on http://%s", l.Addr())
+	return s.httpServer.Serve(l)
 }
 
 // Close gracefully stops the server
@@ -201,10 +251,15 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
+	activeUser := ""
+	if s.activeUser != nil {
+		activeUser = s.activeUser()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"version":  s.version,
-		"is_admin": routing.IsElevated(),
+		"ok":          true,
+		"version":     s.version,
+		"is_admin":    routing.IsElevated(),
+		"active_user": activeUser,
 	})
 }
 
@@ -213,13 +268,15 @@ func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
+	if s.onQuit == nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "the Windows service cannot be stopped through the API"})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
-	if s.onQuit != nil {
-		time.AfterFunc(25*time.Millisecond, s.onQuit)
-	}
+	time.AfterFunc(25*time.Millisecond, s.onQuit)
 }
 
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +313,13 @@ func (s *Server) handleSummaryStream(w http.ResponseWriter, r *http.Request) {
 	}
 	lastLatencySent := time.Now()
 
+	var notifications <-chan notify.Notification
+	if s.hub != nil {
+		ch, cancel := s.hub.Subscribe()
+		defer cancel()
+		notifications = ch
+	}
+
 	pingTicker := time.NewTicker(15 * time.Second)
 	defer pingTicker.Stop()
 
@@ -283,6 +347,11 @@ func (s *Server) handleSummaryStream(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case n := <-notifications:
+			if data, err := json.Marshal(n); err == nil {
+				fmt.Fprintf(w, "event: notification\ndata: %s\n\n", data)
+				flusher.Flush()
+			}
 		case <-subCh:
 			cur := s.engine.Summary()
 			nonLatencyChanged := cur.Mode != lastSent.Mode ||
@@ -422,14 +491,19 @@ func (s *Server) handleMode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	if s.configPath != "" && s.cfg != nil {
-		if err := config.Save(s.configPath, s.cfg); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
+	if err := s.save(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
 	}
 
 	writeJSON(w, http.StatusOK, s.engine.Summary())
+}
+
+// persist saves best-effort; the change already applies in memory.
+func (s *Server) persist() {
+	if err := s.save(); err != nil {
+		log.Printf("⚠️  Failed to save settings: %v", err)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
@@ -554,8 +628,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if s.configPath != "" {
-			_ = config.Save(s.configPath, s.cfg)
+		if err := s.save(); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
 		}
 
 		writeJSON(w, http.StatusOK, s.cfg.Clone())
@@ -865,9 +940,7 @@ func (s *Server) handlePingMonConfig(w http.ResponseWriter, r *http.Request) {
 		s.pingmon.Apply(newCfg)
 		if s.cfg != nil {
 			_ = s.cfg.SetPingMon(newCfg)
-			if s.configPath != "" {
-				_ = config.Save(s.configPath, s.cfg)
-			}
+			s.persist()
 		}
 
 		writeJSON(w, http.StatusOK, s.pingmon.Config())
@@ -915,9 +988,7 @@ func (s *Server) handlePingMonPresetSave(w http.ResponseWriter, r *http.Request)
 
 	if s.cfg != nil {
 		_ = s.cfg.SetPingMon(newCfg)
-		if s.configPath != "" {
-			_ = config.Save(s.configPath, s.cfg)
-		}
+		s.persist()
 	}
 
 	writeJSON(w, http.StatusOK, newCfg)
@@ -958,9 +1029,7 @@ func (s *Server) handlePingMonPresetDelete(w http.ResponseWriter, r *http.Reques
 
 	if s.cfg != nil {
 		_ = s.cfg.SetPingMon(newCfg)
-		if s.configPath != "" {
-			_ = config.Save(s.configPath, s.cfg)
-		}
+		s.persist()
 	}
 
 	writeJSON(w, http.StatusOK, newCfg)

@@ -18,7 +18,9 @@ type RuntimeInfo struct {
 }
 
 // WriteRuntimeFile atomically writes runtime.json into dir using a temp file and rename.
-func WriteRuntimeFile(dir string, info RuntimeInfo) error {
+// The optional secure callbacks set the file's permissions before it becomes
+// visible under its final name.
+func WriteRuntimeFile(dir string, info RuntimeInfo, secure ...func(path string) error) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create runtime dir: %w", err)
 	}
@@ -51,6 +53,12 @@ func WriteRuntimeFile(dir string, info RuntimeInfo) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp runtime file: %w", err)
+	}
+
+	for _, fn := range secure {
+		if err := fn(tmpPath); err != nil {
+			return fmt.Errorf("secure runtime file: %w", err)
+		}
 	}
 
 	targetPath := filepath.Join(dir, runtimeFileName)

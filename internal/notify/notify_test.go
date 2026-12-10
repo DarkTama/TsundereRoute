@@ -1,98 +1,56 @@
 package notify
 
 import (
-	"strings"
+	"encoding/json"
 	"testing"
 )
 
-func TestParseAction(t *testing.T) {
-	tests := []struct {
-		input    string
-		wantCmd  string
-		wantSSID string
-		wantErr  bool
-	}{
-		{
-			input:   "tsundereroute://action?cmd=switch_secondary",
-			wantCmd: "switch_secondary",
-			wantErr: false,
-		},
-		{
-			input:    "tsundereroute://action?cmd=roam_wifi&ssid=MyHotspot",
-			wantCmd:  "roam_wifi",
-			wantSSID: "MyHotspot",
-			wantErr:  false,
-		},
-		{
-			input:   "tsundereroute://action?cmd=switch_primary",
-			wantCmd: "switch_primary",
-			wantErr: false,
-		},
-		{
-			input:   "tsundereroute://action?cmd=ignore",
-			wantCmd: "ignore",
-			wantErr: false,
-		},
-		{
-			input:   "switch_secondary",
-			wantCmd: "switch_secondary",
-			wantErr: false,
-		},
-		{
-			input:   "SWITCH_PRIMARY",
-			wantCmd: "switch_primary",
-			wantErr: false,
-		},
-		{
-			input:   "invalid_command",
-			wantErr: true,
-		},
-		{
-			input:   "",
-			wantErr: true,
-		},
+func TestNotificationSerialization(t *testing.T) {
+	data, err := json.Marshal(Notification{
+		Kind: KindWifiRoamAsk, Title: "T", Body: "B",
+		Action: ActionRoamWifi, ActionLabel: "Connect", DismissLabel: "Not now", SSID: "Hotspot",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"kind":"wifi_roam_ask","title":"T","body":"B","action":"roam-wifi","action_label":"Connect","dismiss_label":"Not now","ssid":"Hotspot"}`
+	if string(data) != want {
+		t.Fatalf("got %s\nwant %s", data, want)
 	}
 
-	for _, tt := range tests {
-		cmd, ssid, err := ParseAction(tt.input)
-		if (err != nil) != tt.wantErr {
-			t.Errorf("ParseAction(%q) error = %v, wantErr = %v", tt.input, err, tt.wantErr)
-			continue
-		}
-		if !tt.wantErr {
-			if cmd != tt.wantCmd {
-				t.Errorf("ParseAction(%q) cmd = %v, wantCmd = %v", tt.input, cmd, tt.wantCmd)
-			}
-			if ssid != tt.wantSSID {
-				t.Errorf("ParseAction(%q) ssid = %v, wantSSID = %v", tt.input, ssid, tt.wantSSID)
-			}
-		}
+	// Informational notifications omit the optional fields.
+	data, err = json.Marshal(Notification{Kind: KindRecovered, Title: "T", Body: "B"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"kind":"recovered","title":"T","body":"B"}`; string(data) != want {
+		t.Fatalf("got %s, want %s", data, want)
 	}
 }
 
-func TestBuildToastXML(t *testing.T) {
-	n := Notification{
-		Title:   "🎀 TsundereRoute - Jalur Kabel Ngambek!",
-		Message: "Ethernet lagi 100% RTO tuh! Mau pinjem kuota hotspot kamu gak, baka?!",
-		Actions: []ActionButton{
-			{Text: "⚡ Switch Now", URL: "tsundereroute://action?cmd=switch_secondary"},
-			{Text: "🛑 Ignore", URL: "tsundereroute://action?cmd=ignore"},
-		},
+func TestHubFanOutAndUnsubscribe(t *testing.T) {
+	h := NewHub()
+	a, cancelA := h.Subscribe()
+	b, cancelB := h.Subscribe()
+	defer cancelB()
+
+	_ = h.Notify(Notification{Title: "one"})
+	if got := (<-a).Title; got != "one" {
+		t.Fatalf("a got %q", got)
+	}
+	if got := (<-b).Title; got != "one" {
+		t.Fatalf("b got %q", got)
 	}
 
-	xml := BuildToastXML(n)
-
-	if !strings.Contains(xml, "<toast>") || !strings.Contains(xml, "</toast>") {
-		t.Errorf("expected <toast> root tag, got:\n%s", xml)
+	cancelA()
+	// A full subscriber must never block the publisher.
+	for i := 0; i < 100; i++ {
+		_ = h.Notify(Notification{Title: "two"})
 	}
-	if !strings.Contains(xml, "🎀 TsundereRoute - Jalur Kabel Ngambek!") {
-		t.Errorf("expected title in xml, got:\n%s", xml)
-	}
-	if !strings.Contains(xml, "tsundereroute://action?cmd=switch_secondary") {
-		t.Errorf("expected action URL in xml, got:\n%s", xml)
-	}
-	if !strings.Contains(xml, "🛑 Ignore") {
-		t.Errorf("expected ignore button in xml, got:\n%s", xml)
+	select {
+	case n := <-a:
+		t.Fatalf("unsubscribed channel received %+v", n)
+	default:
 	}
 }
 
@@ -102,7 +60,7 @@ func TestMockNotifier(t *testing.T) {
 		t.Fatalf("expected count 0, got %d", mock.Count())
 	}
 
-	n1 := Notification{Title: "Title 1", Message: "Msg 1"}
+	n1 := Notification{Title: "Title 1", Body: "Msg 1"}
 	if err := mock.Notify(n1); err != nil {
 		t.Fatalf("mock.Notify failed: %v", err)
 	}

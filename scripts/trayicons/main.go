@@ -1,4 +1,7 @@
-package tray
+// Command trayicons renders the notification-area .ico files used by the WinUI
+// app: the mono logo tinted for a dark or light taskbar, plus a status dot.
+// Run from the repository root: go run ./scripts/trayicons
+package main
 
 import (
 	"bytes"
@@ -8,7 +11,10 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"log"
 	"math"
+	"os"
+	"path/filepath"
 )
 
 // Icon states shown in the notification area.
@@ -40,42 +46,24 @@ var (
 //go:embed assets/logo-16.png assets/logo-20.png assets/logo-24.png assets/logo-32.png
 var logoFS embed.FS
 
-type iconKey struct {
-	state iconState
-	light bool
-	size  int
-}
+var stateNames = map[iconState]string{iconOK: "ok", iconFailover: "failover", iconDown: "down", iconIdle: "idle"}
 
-var iconCache = map[iconKey][]byte{}
-
-// iconBytes returns the .ico for a state on a light or dark taskbar whose icons
-// are size pixels (16, 20, 24 or 32).
-//
-// systray loads icons at the large-icon size (twice the tray size) and the
-// shell scales them back down, so the file also carries a pixel-doubled copy:
-// that way the hand-tuned pixels reach the taskbar unblurred.
-func iconBytes(s iconState, light bool, size int) []byte {
-	k := iconKey{s, light, size}
-	if b, ok := iconCache[k]; ok {
-		return b
+func main() {
+	out := filepath.Join("ui", "TsundereRoute.UI", "Assets", "Tray")
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		log.Fatal(err)
 	}
-	img := renderIcon(s, light, size)
-	b := buildICO(img, double(img))
-	iconCache[k] = b
-	return b
-}
-
-// traySize snaps a taskbar DPI to the nearest rendered icon size.
-func traySize(dpi int) int {
-	switch {
-	case dpi <= 96:
-		return 16
-	case dpi <= 120:
-		return 20
-	case dpi <= 144:
-		return 24
-	default:
-		return 32
+	for state, name := range stateNames {
+		for theme, light := range map[string]bool{"dark": false, "light": true} {
+			imgs := make([]*image.NRGBA, 0, 4)
+			for _, size := range []int{16, 20, 24, 32} {
+				imgs = append(imgs, renderIcon(state, light, size))
+			}
+			path := filepath.Join(out, fmt.Sprintf("tray-%s-%s.ico", name, theme))
+			if err := os.WriteFile(path, buildICO(imgs...), 0o644); err != nil {
+				log.Fatal(err)
+			}
+		}
 	}
 }
 
@@ -138,17 +126,6 @@ func logoMask(size int) image.Image {
 		panic(err)
 	}
 	return img
-}
-
-func double(src *image.NRGBA) *image.NRGBA {
-	b := src.Bounds()
-	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx()*2, b.Dy()*2))
-	for y := 0; y < b.Dy()*2; y++ {
-		for x := 0; x < b.Dx()*2; x++ {
-			dst.SetNRGBA(x, y, src.NRGBAAt(x/2, y/2))
-		}
-	}
-	return dst
 }
 
 // buildICO packs square images (under 256 px) into a PNG-based .ico.
