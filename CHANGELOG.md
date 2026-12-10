@@ -7,6 +7,8 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-11
+
 ### Added
 
 - Native WinUI 3 desktop app (`TsundereRoute.UI.exe`) with a Fluent dashboard, Ping Tracer, settings, and about pages.
@@ -41,3 +43,6 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 
 - Console windows of child processes are hidden, so launching network commands no longer flashes terminal windows.
+
+[Unreleased]: https://github.com/DarkTama/TsundereRoute/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/DarkTama/TsundereRoute/releases/tag/v0.1.0
