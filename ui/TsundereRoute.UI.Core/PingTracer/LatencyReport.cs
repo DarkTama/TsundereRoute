@@ -81,7 +81,7 @@ public static class LatencyReportBuilder
             new(loc["Report.Chip.AverageLoss"], loss.ToString("0.0", culture) + "%", false),
             new(loc["Report.Chip.Events"], Text("Report.Value.Events", events.Count), events.Count > 0),
             new(loc["Report.Chip.TotalRto"], Text("Report.Value.Seconds", totalSeconds), events.Count > 0),
-            new(loc["Report.Chip.Targets"], Text("Report.Value.Hosts", input.Targets.Count), false)
+            new(loc["Report.Chip.Targets"], Text(input.Targets.Count == 1 ? "Report.Value.OneHost" : "Report.Value.Hosts", input.Targets.Count), false)
         };
 
         int skipped = Math.Max(0, events.Count - MaxEventRows);
