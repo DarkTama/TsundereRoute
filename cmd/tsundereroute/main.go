@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -13,11 +15,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
+	"github.com/DarkTama/TsundereRoute/internal/desktop"
 	"github.com/DarkTama/TsundereRoute/internal/engine"
+	"github.com/DarkTama/TsundereRoute/internal/i18n"
 	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/pingmon"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
@@ -90,14 +95,30 @@ func main() {
 			log.Fatalf("❌ Invalid action argument %q: %v", *actionFlag, err)
 		}
 
+		rt, err := server.ReadRuntimeFile(desktop.DataDir())
+		if err != nil {
+			log.Fatalf("❌ Failed to read runtime.json from %s: %v", desktop.DataDir(), err)
+		}
+
 		payload, _ := json.Marshal(map[string]string{
 			"cmd":  cmd,
 			"ssid": ssid,
 		})
 
-		targetURL := fmt.Sprintf("http://%s/api/action", cfg.ListenAddr)
+		baseURL := strings.TrimRight(rt.BaseURL, "/")
+		if baseURL == "" {
+			baseURL = fmt.Sprintf("http://%s", cfg.ListenAddr)
+		}
+		targetURL := baseURL + "/api/action"
+		req, err := http.NewRequest(http.MethodPost, targetURL, bytes.NewReader(payload))
+		if err != nil {
+			log.Fatalf("❌ Failed to build action request: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+rt.Token)
+
 		client := &http.Client{Timeout: 5 * time.Second}
-		resp, err := client.Post(targetURL, "application/json", bytes.NewReader(payload))
+		resp, err := client.Do(req)
 		if err != nil {
 			log.Fatalf("❌ Failed to forward action to daemon at %s: %v", targetURL, err)
 		}
@@ -137,11 +158,24 @@ func main() {
 		}
 	}
 
+	i18n.SetSystemDefault(desktop.SystemLanguage())
+
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		log.Fatalf("❌ Failed to generate auth token: %v", err)
+	}
+	token := hex.EncodeToString(tokenBytes)
+
 	notifier := notify.NewNotifier()
 	metricMgr := routing.NewMetricManager(cfg.PrimaryAdapter, cfg.SecondaryAdapter)
 	wifiMgr := wifi.NewWifiManager()
 	prober := probe.NewProber(cfg, metricMgr)
 	eng := engine.NewEngine(cfg, metricMgr, wifiMgr, prober, notifier)
+	eng.SetOnModeChange(func(_ engine.Mode) {
+		if err := config.Save(cfgPath, cfg); err != nil {
+			log.Printf("⚠️  Failed to save config to %s: %v", cfgPath, err)
+		}
+	})
 
 	pmonDeps := pingmon.SystemDeps(func() string { return cfg.PrimaryAdapter })
 	pmon := pingmon.New(pmonDeps)
@@ -150,13 +184,25 @@ func main() {
 		pmon.Start()
 	}
 
-	srv := server.NewServer(cfg, cfgPath, eng, wifiMgr, pmon)
+	srv := server.NewServer(cfg, cfgPath, eng, wifiMgr, pmon, server.WithToken(token), server.WithVersion(version))
+
+	dataDir := desktop.DataDir()
+	if err := server.WriteRuntimeFile(dataDir, server.RuntimeInfo{
+		BaseURL: fmt.Sprintf("http://%s", cfg.ListenAddr),
+		Token:   token,
+		PID:     os.Getpid(),
+		Version: version,
+	}); err != nil {
+		log.Fatalf("❌ Failed to write runtime.json to %s: %v", dataDir, err)
+	}
+	defer server.RemoveRuntimeFile(dataDir)
 
 	// Start engine & probing
 	eng.Start()
 
 	// Register console close / logoff / shutdown hook so metrics are restored on abrupt exit
 	routing.RegisterShutdownHook(func() {
+		server.RemoveRuntimeFile(dataDir)
 		eng.Stop()
 		pmon.Close()
 	})
@@ -171,6 +217,7 @@ func main() {
 		fmt.Println("[TsundereRoute] \"Shutting down... N-not that I wanted to keep running for you anyway!\"")
 
 		// Restore network metrics
+		server.RemoveRuntimeFile(dataDir)
 		eng.Stop()
 		pmon.Close()
 		_ = srv.Close()
