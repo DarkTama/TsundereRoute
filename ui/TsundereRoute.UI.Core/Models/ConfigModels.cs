@@ -77,6 +77,9 @@ public sealed class PingMonConfig
         set => _logDir = value ?? string.Empty;
     }
 
+    [JsonPropertyName("high_ping_ms")]
+    public int HighPingMs { get; set; } = 100;
+
     [JsonPropertyName("log_retention_days")]
     public int LogRetentionDays { get; set; } = 14;
 
@@ -110,6 +113,7 @@ public sealed class PingMonConfig
         StatsWindowSec = StatsWindowSec,
         LogMode = LogMode,
         LogDir = LogDir,
+        HighPingMs = HighPingMs,
         LogRetentionDays = LogRetentionDays,
         LogMaxMb = LogMaxMb,
         ActivePreset = ActivePreset,

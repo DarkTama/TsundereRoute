@@ -43,6 +43,7 @@ This is the contract between the Go backend (`TsundereRoute.exe`, the `TsundereR
 ## Config
 
 - `tsundere_quotes` (bool, default `true`, also when missing from the file): tsundere lines in notifications and on the Dashboard. A `POST /api/config` without it keeps the current value.
+- `pingmon.high_ping_ms` (int, default `100`, valid `20`..`2000`, also when missing from the file): latency in ms above which a sample counts as high ping. The widget shows the big latency number in caution orange and draws the part of the sparkline above it in orange; Ping Tracer uses it the same way. `POST /api/config` and `POST /api/pingmon/config` without it keep the current value.
 
 ## Existing endpoints (keep behaviour; add auth)
 

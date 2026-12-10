@@ -42,6 +42,8 @@ type PingMonConfig struct {
 	// LogDir overrides the CSV log directory (empty = %ProgramData%\TsundereRoute\logs).
 	// The Windows service ignores it: it must not write to user-chosen folders.
 	LogDir string `json:"log_dir"`
+	// HighPingMs is the latency (ms) above which the widget and Ping Tracer mark a sample as high.
+	HighPingMs int `json:"high_ping_ms"`
 	// LogRetentionDays deletes daily CSV files older than this.
 	LogRetentionDays int `json:"log_retention_days"`
 	// LogMaxMB caps the total size of all log files.
@@ -62,6 +64,7 @@ func DefaultPingMon() PingMonConfig {
 		RetentionMin:     60,
 		StatsWindowSec:   300,
 		LogMode:          LogFailures,
+		HighPingMs:       DefaultHighPingMs,
 		LogRetentionDays: 14,
 		LogMaxMB:         200,
 		ActivePreset:     "Default",
@@ -110,6 +113,15 @@ const (
 	maxTargetsPerPreset = 30
 )
 
+// DefaultHighPingMs is the default pingmon.high_ping_ms threshold.
+const DefaultHighPingMs = 100
+
+// Bounds for pingmon.high_ping_ms.
+const (
+	MinHighPingMs = 20
+	MaxHighPingMs = 2000
+)
+
 // Validate checks the pingmon section.
 func (p PingMonConfig) Validate() error {
 	if p.IntervalMs < 100 || p.IntervalMs > 60000 {
@@ -120,6 +132,9 @@ func (p PingMonConfig) Validate() error {
 	}
 	if strings.TrimSpace(p.Source) == "" {
 		return fmt.Errorf("pingmon.source cannot be empty (use \"auto\")")
+	}
+	if p.HighPingMs < MinHighPingMs || p.HighPingMs > MaxHighPingMs {
+		return fmt.Errorf("pingmon.high_ping_ms must be %d..%d", MinHighPingMs, MaxHighPingMs)
 	}
 	if p.RetentionMin < 1 || p.RetentionMin > 1440 {
 		return fmt.Errorf("pingmon.retention_min must be 1..1440")
