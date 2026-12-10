@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace TsundereRoute.UI.Core.Models;
@@ -9,6 +10,16 @@ public sealed class PingPreset
 
     [JsonPropertyName("targets")]
     public List<string> Targets { get; set; } = [];
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+
+    public PingPreset Clone() => new()
+    {
+        Name = Name,
+        Targets = [.. Targets],
+        ExtensionData = ExtensionData is null ? null : new Dictionary<string, JsonElement>(ExtensionData)
+    };
 }
 
 public sealed class PingMonConfig
@@ -48,6 +59,26 @@ public sealed class PingMonConfig
 
     [JsonPropertyName("presets")]
     public List<PingPreset> Presets { get; set; } = [];
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+
+    public PingMonConfig Clone() => new()
+    {
+        Autostart = Autostart,
+        IntervalMs = IntervalMs,
+        TimeoutMs = TimeoutMs,
+        Source = Source,
+        RetentionMin = RetentionMin,
+        StatsWindowSec = StatsWindowSec,
+        LogMode = LogMode,
+        LogDir = LogDir,
+        LogRetentionDays = LogRetentionDays,
+        LogMaxMb = LogMaxMb,
+        ActivePreset = ActivePreset,
+        Presets = Presets.Select(p => p.Clone()).ToList(),
+        ExtensionData = ExtensionData is null ? null : new Dictionary<string, JsonElement>(ExtensionData)
+    };
 }
 
 public sealed class AppConfig
@@ -127,4 +158,37 @@ public sealed class AppConfig
 
     [JsonPropertyName("mode")]
     public string Mode { get; set; } = LinkMode.Auto;
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+
+    public AppConfig Clone() => new()
+    {
+        ListenAddr = ListenAddr,
+        PrimaryAdapter = PrimaryAdapter,
+        SecondaryAdapter = SecondaryAdapter,
+        FallbackSsids = FallbackSsids is null ? null : [.. FallbackSsids],
+        ProbeTargets = [.. ProbeTargets],
+        ProbeIntervalMs = ProbeIntervalMs,
+        ProbeTimeoutMs = ProbeTimeoutMs,
+        FailoverThreshold = FailoverThreshold,
+        RecoveryThreshold = RecoveryThreshold,
+        PrimaryActiveMetric = PrimaryActiveMetric,
+        PrimaryInactiveMetric = PrimaryInactiveMetric,
+        SecondaryActiveMetric = SecondaryActiveMetric,
+        SecondaryInactiveMetric = SecondaryInactiveMetric,
+        AutoConnectFallbackWifi = AutoConnectFallbackWifi,
+        AutoWifiRoaming = AutoWifiRoaming,
+        WifiPrioritySsids = [.. WifiPrioritySsids],
+        WifiFailoverThreshold = WifiFailoverThreshold,
+        WifiRoamCooldownSec = WifiRoamCooldownSec,
+        PingMon = PingMon.Clone(),
+        FailoverPolicy = FailoverPolicy,
+        EnableWindowsToast = EnableWindowsToast,
+        ToastCooldownSec = ToastCooldownSec,
+        NotifyOnRecovery = NotifyOnRecovery,
+        Language = Language,
+        Mode = Mode,
+        ExtensionData = ExtensionData is null ? null : new Dictionary<string, JsonElement>(ExtensionData)
+    };
 }
