@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
+	"github.com/DarkTama/TsundereRoute/internal/i18n"
 	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
@@ -562,5 +563,95 @@ func TestEngineAskFirstWifiRoaming(t *testing.T) {
 
 	if !didConnectAfter {
 		t.Errorf("expected wifi connection after ExecuteAction roam_wifi")
+	}
+}
+
+func TestEngineAutoRecoveryToastAndI18n(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.FailoverPolicy = "auto"
+	cfg.FailoverThreshold = 1
+	cfg.RecoveryThreshold = 1
+	cfg.EnableWindowsToast = true
+	cfg.ToastCooldownSec = 0
+	cfg.NotifyOnRecovery = true
+	cfg.Language = "id"
+
+	mockNotifier := notify.NewMockNotifier()
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, nil, prober, mockNotifier)
+
+	// Failover to secondary in Indonesian
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateDown, ConsecutiveFailures: 1},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 1},
+	})
+	if mockNotifier.Count() != 1 {
+		t.Fatalf("expected 1 failover toast, got %d", mockNotifier.Count())
+	}
+	failToast := mockNotifier.Last()
+	if failToast.Title != i18n.T("id", "notify.failover.title", cfg.SecondaryAdapter) {
+		t.Errorf("expected Indonesian failover title, got %q", failToast.Title)
+	}
+
+	// Recover primary in auto mode: must NOT offer a "switch back to cable" action button
+	mockNotifier.Clear()
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 1},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 2},
+	})
+	if mockNotifier.Count() != 1 {
+		t.Fatalf("expected 1 recovery toast, got %d", mockNotifier.Count())
+	}
+	recToast := mockNotifier.Last()
+	if len(recToast.Actions) != 0 {
+		t.Fatalf("expected NO action buttons on auto-mode recovery toast, got %+v", recToast.Actions)
+	}
+	if recToast.Title != i18n.T("id", "notify.recovered.title", cfg.PrimaryAdapter) {
+		t.Errorf("expected Indonesian recovery title, got %q", recToast.Title)
+	}
+	if recToast.Message != i18n.T("id", "notify.recovered.body", cfg.PrimaryAdapter) {
+		t.Errorf("expected Indonesian recovery body, got %q", recToast.Message)
+	}
+
+	// Empty config.Language uses system default via i18n.Resolve
+	i18n.SetSystemDefault("en")
+	cfg.Language = ""
+	eng.activeLink = LinkSecondary
+	mockNotifier.Clear()
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 1},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 3},
+	})
+	if mockNotifier.Last().Title != i18n.T("en", "notify.recovered.title", cfg.PrimaryAdapter) {
+		t.Errorf("expected English system-default title, got %q", mockNotifier.Last().Title)
+	}
+}
+
+func TestEngineSummaryActiveSSID(t *testing.T) {
+	cfg := config.DefaultConfig()
+	wifiMgr := wifi.NewWifiManager()
+	wifiMgr.SetFetchers(
+		func() ([]string, error) { return []string{"Home_WiFi"}, nil },
+		func(iface string) (string, string, error) { return "Home_WiFi", "connected", nil },
+	)
+
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, wifiMgr, prober)
+
+	// Cycle on primary: active_ssid must be ""
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 2},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 2},
+	})
+	if got := eng.Summary().ActiveSSID; got != "" {
+		t.Fatalf("expected empty ActiveSSID on primary link, got %q", got)
+	}
+
+	// Switch to secondary: active_ssid uses cached value
+	if err := eng.SetMode(ModeForceSecondary); err != nil {
+		t.Fatalf("SetMode: %v", err)
+	}
+	if got := eng.Summary().ActiveSSID; got != "Home_WiFi" {
+		t.Fatalf("expected cached ActiveSSID 'Home_WiFi' on secondary link, got %q", got)
 	}
 }

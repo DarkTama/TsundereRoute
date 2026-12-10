@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
+	"github.com/DarkTama/TsundereRoute/internal/i18n"
 	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
@@ -73,10 +74,11 @@ type Engine struct {
 	events                []Event
 	maxEvents             int
 
-	lastWifiTrigger time.Time
-	lastWifiRoam    time.Time
-	roamingActive   bool
-	fallbackSSID    string
+	lastWifiTrigger  time.Time
+	lastWifiRoam     time.Time
+	roamingActive    bool
+	fallbackSSID     string
+	cachedActiveSSID string
 
 	subscribers  map[chan struct{}]struct{}
 	onModeChange func(Mode)
@@ -478,13 +480,14 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 			e.addEventLocked("warn", "Wi-Fi Roaming Recommended", fmt.Sprintf("Wi-Fi unresponsive. Recommended hopping to SSID: %s", targetSSID), quote)
 
 			if e.canSendToastLocked(cfg) {
+				lang := i18n.Resolve(cfg.Language)
 				e.lastToastTime = time.Now()
 				_ = e.notifier.Notify(notify.Notification{
-					Title:   "🎀 TsundereRoute - Wi-Fi Ngadat!",
-					Message: fmt.Sprintf("Wi-Fi sekarang lagi lelet/RTO! Mau pindah ke hotspot '%s' gak?", targetSSID),
+					Title:   i18n.T(lang, "notify.roam.title"),
+					Message: i18n.T(lang, "notify.roam.body", targetSSID),
 					Actions: []notify.ActionButton{
-						{Text: "⚡ Switch Wi-Fi", URL: fmt.Sprintf("tsundereroute://action?cmd=roam_wifi&ssid=%s", url.QueryEscape(targetSSID))},
-						{Text: "🛑 Ignore", URL: "tsundereroute://action?cmd=ignore"},
+						{Text: i18n.T(lang, "notify.roam.switch"), URL: fmt.Sprintf("tsundereroute://action?cmd=roam_wifi&ssid=%s", url.QueryEscape(targetSSID))},
+						{Text: i18n.T(lang, "notify.ask.ignore"), URL: "tsundereroute://action?cmd=ignore"},
 					},
 				})
 			}
@@ -554,10 +557,20 @@ func (e *Engine) checkWifiFailbackLocked(cfg *config.Config) {
 }
 
 func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
+	cfg := e.cfg.Clone()
+
+	var activeSSID string
+	if e.wifiMgr != nil {
+		ssid, status, err := e.wifiMgr.GetCurrentSSID(cfg.SecondaryAdapter)
+		if err == nil && status == "connected" {
+			activeSSID = ssid
+		}
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.cachedActiveSSID = activeSSID
 
-	cfg := e.cfg.Clone()
 	pStat := stats[cfg.PrimaryAdapter]
 	sStat := stats[cfg.SecondaryAdapter]
 
@@ -613,13 +626,14 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 						e.addEventLocked("warn", "Failover Recommended", fmt.Sprintf("Primary (%s) is down! Recommended: Switch to Secondary (%s)", pStat.ConfiguredName, sStat.ConfiguredName), quote)
 
 						if e.canSendToastLocked(cfg) {
+							lang := i18n.Resolve(cfg.Language)
 							e.lastToastTime = time.Now()
 							_ = e.notifier.Notify(notify.Notification{
-								Title:   "🎀 TsundereRoute - Jalur Kabel Ngambek!",
-								Message: "Ethernet lagi 100% RTO tuh! Mau pinjem kuota hotspot kamu gak, baka?!",
+								Title:   i18n.T(lang, "notify.ask.title", pStat.ConfiguredName),
+								Message: i18n.T(lang, "notify.ask.body", sStat.ConfiguredName),
 								Actions: []notify.ActionButton{
-									{Text: "⚡ Switch Now", URL: "tsundereroute://action?cmd=switch_secondary"},
-									{Text: "🛑 Ignore", URL: "tsundereroute://action?cmd=ignore"},
+									{Text: i18n.T(lang, "notify.ask.switch"), URL: "tsundereroute://action?cmd=switch_secondary"},
+									{Text: i18n.T(lang, "notify.ask.ignore"), URL: "tsundereroute://action?cmd=ignore"},
 								},
 							})
 						}
@@ -646,10 +660,11 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 					}
 
 					if e.canSendToastLocked(cfg) {
+						lang := i18n.Resolve(cfg.Language)
 						e.lastToastTime = time.Now()
 						_ = e.notifier.Notify(notify.Notification{
-							Title:   "🎀 TsundereRoute",
-							Message: fmt.Sprintf("Ethernet dropped! Switched priority to %s.", sStat.ConfiguredName),
+							Title:   i18n.T(lang, "notify.failover.title", sStat.ConfiguredName),
+							Message: i18n.T(lang, "notify.failover.body", pStat.ConfiguredName, sStat.ConfiguredName),
 						})
 					}
 				}
@@ -701,13 +716,14 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 					e.addEventLocked("info", "Recovery Recommended", fmt.Sprintf("Primary (%s) has recovered. Recommended: Switch back to Primary", pStat.ConfiguredName), quote)
 
 					if cfg.NotifyOnRecovery && e.canSendToastLocked(cfg) {
+						lang := i18n.Resolve(cfg.Language)
 						e.lastToastTime = time.Now()
 						_ = e.notifier.Notify(notify.Notification{
-							Title:   "🟢 TsundereRoute: Ethernet Pulih!",
-							Message: "Ethernet udah sembuh! Balik ke kabel sekarang yuk biar kuota HP kamu hemat!",
+							Title:   i18n.T(lang, "notify.recovered.title", pStat.ConfiguredName),
+							Message: i18n.T(lang, "notify.recover.ask.body", pStat.ConfiguredName),
 							Actions: []notify.ActionButton{
-								{Text: "🔄 Balik ke Kabel", URL: "tsundereroute://action?cmd=switch_primary"},
-								{Text: "🛑 Ignore", URL: "tsundereroute://action?cmd=ignore"},
+								{Text: i18n.T(lang, "notify.recover.switch"), URL: "tsundereroute://action?cmd=switch_primary"},
+								{Text: i18n.T(lang, "notify.ask.ignore"), URL: "tsundereroute://action?cmd=ignore"},
 							},
 						})
 					}
@@ -731,13 +747,11 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 				}
 
 				if cfg.NotifyOnRecovery && e.canSendToastLocked(cfg) {
+					lang := i18n.Resolve(cfg.Language)
 					e.lastToastTime = time.Now()
 					_ = e.notifier.Notify(notify.Notification{
-						Title:   "🟢 TsundereRoute: Ethernet Pulih!",
-						Message: "Ethernet udah sembuh! Balik ke kabel sekarang yuk biar kuota HP kamu hemat!",
-						Actions: []notify.ActionButton{
-							{Text: "🔄 Balik ke Kabel", URL: "tsundereroute://action?cmd=switch_primary"},
-						},
+						Title:   i18n.T(lang, "notify.recovered.title", pStat.ConfiguredName),
+						Message: i18n.T(lang, "notify.recovered.body", pStat.ConfiguredName),
 					})
 				}
 			}
@@ -917,18 +931,19 @@ func (e *Engine) GetStatus() EngineStatus {
 	}
 }
 
-// Summary is a cheap snapshot for the tray icon (no Wi-Fi or interface queries).
+// Summary is a cheap snapshot for the tray icon and native UI (no Wi-Fi or interface queries).
 type Summary struct {
-	Mode           Mode
-	ActiveLink     ActiveLink
-	FailoverPolicy string
-	PrimaryName    string
-	SecondaryName  string
-	PrimaryState   probe.ProbeState
-	SecondaryState probe.ProbeState
+	Mode           Mode             `json:"mode"`
+	ActiveLink     ActiveLink       `json:"active_link"`
+	FailoverPolicy string           `json:"failover_policy"`
+	PrimaryName    string           `json:"primary_name"`
+	SecondaryName  string           `json:"secondary_name"`
+	PrimaryState   probe.ProbeState `json:"primary_state"`
+	SecondaryState probe.ProbeState `json:"secondary_state"`
 	// LatencyMs is the latest probe latency of the link currently carrying traffic (0 if unknown).
-	LatencyMs float64
-	Pending   bool
+	LatencyMs  float64 `json:"latency_ms"`
+	Pending    bool    `json:"pending"`
+	ActiveSSID string  `json:"active_ssid"`
 }
 
 // Summary returns a lightweight status snapshot.
@@ -939,22 +954,27 @@ func (e *Engine) Summary() Summary {
 		ActiveLink: e.activeLink,
 		Pending:    e.pendingRecommendation != nil,
 	}
+	if e.activeLink == LinkSecondary {
+		sum.ActiveSSID = e.cachedActiveSSID
+	}
 	e.mu.RUnlock()
 
 	cfg := e.cfg.Clone()
 	sum.FailoverPolicy = cfg.FailoverPolicy
 	sum.PrimaryName = cfg.PrimaryAdapter
 	sum.SecondaryName = cfg.SecondaryAdapter
-	if p := e.prober.GetStats(cfg.PrimaryAdapter); p != nil {
-		sum.PrimaryState = p.State
-		if sum.ActiveLink == LinkPrimary {
-			sum.LatencyMs = p.LatencyMs
+	if e.prober != nil {
+		if p := e.prober.GetStats(cfg.PrimaryAdapter); p != nil {
+			sum.PrimaryState = p.State
+			if sum.ActiveLink == LinkPrimary {
+				sum.LatencyMs = p.LatencyMs
+			}
 		}
-	}
-	if s := e.prober.GetStats(cfg.SecondaryAdapter); s != nil {
-		sum.SecondaryState = s.State
-		if sum.ActiveLink == LinkSecondary {
-			sum.LatencyMs = s.LatencyMs
+		if s := e.prober.GetStats(cfg.SecondaryAdapter); s != nil {
+			sum.SecondaryState = s.State
+			if sum.ActiveLink == LinkSecondary {
+				sum.LatencyMs = s.LatencyMs
+			}
 		}
 	}
 	return sum
