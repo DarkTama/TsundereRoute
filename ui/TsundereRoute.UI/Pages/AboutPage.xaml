@@ -139,25 +139,106 @@
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
-                    Padding="20">
-                    <StackPanel Spacing="8">
-                        <TextBlock
-                            x:Name="LinksHeadingText"
-                            Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <!-- Vertical list so the links stay readable at any width, including compact pane mode. -->
-                        <StackPanel Spacing="4" HorizontalAlignment="Left">
+                    Padding="20,20,20,12">
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Name="ProjectHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="ProjectDescriptionText" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <!-- Full-width link rows so they stay readable in compact pane mode and do not depend on the accent colour. -->
+                        <StackPanel Spacing="2" Margin="-12,0">
                             <HyperlinkButton
-                                x:Name="GitHubProjectLink"
-                                NavigateUri="https://github.com/DarkTama/TsundereRoute" />
-                            <HyperlinkButton
-                                x:Name="PortfolioLink"
-                                NavigateUri="https://darktama.dev" />
-                            <HyperlinkButton
-                                x:Name="GitHubProfileLink"
-                                NavigateUri="https://github.com/DarkTama" />
+                                x:Name="SourceCodeLink"
+                                NavigateUri="https://github.com/DarkTama/TsundereRoute"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Padding="12,10">
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE943;" FontSize="18" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock x:Name="SourceCodeLinkText" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextWrapping="Wrap" />
+                                        <TextBlock Text="github.com/DarkTama/TsundereRoute" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                            </HyperlinkButton>
                             <HyperlinkButton
                                 x:Name="ReportIssueLink"
-                                NavigateUri="https://github.com/DarkTama/TsundereRoute/issues/new/choose" />
+                                NavigateUri="https://github.com/DarkTama/TsundereRoute/issues/new/choose"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Padding="12,10">
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xEBE8;" FontSize="18" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock x:Name="ReportIssueLinkText" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextWrapping="Wrap" />
+                                        <TextBlock Text="GitHub Issues" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                            </HyperlinkButton>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="20,20,20,12">
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Name="DeveloperHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="DeveloperDescriptionText" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <!-- Full-width link rows so they stay readable in compact pane mode and do not depend on the accent colour. -->
+                        <StackPanel Spacing="2" Margin="-12,0">
+                            <HyperlinkButton
+                                x:Name="WebsiteLink"
+                                NavigateUri="https://darktama.dev"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Padding="12,10">
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE774;" FontSize="18" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock x:Name="WebsiteLinkText" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextWrapping="Wrap" />
+                                        <TextBlock Text="darktama.dev" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                            </HyperlinkButton>
+                            <HyperlinkButton
+                                x:Name="GitHubProfileLink"
+                                NavigateUri="https://github.com/DarkTama"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Padding="12,10">
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE77B;" FontSize="18" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock x:Name="GitHubProfileLinkText" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextWrapping="Wrap" />
+                                        <TextBlock Text="github.com/DarkTama" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                            </HyperlinkButton>
                         </StackPanel>
                     </StackPanel>
                 </Border>

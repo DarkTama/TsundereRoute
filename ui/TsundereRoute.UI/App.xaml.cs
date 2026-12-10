@@ -61,7 +61,13 @@ public partial class App : Application
         switch (options.Action)
         {
             case LaunchAction.TrayOnly:
-                // A second "--tray" launch has nothing to do.
+                // Sign-in autostart and post-install relaunch use "--tray": bring the widget back if it
+                // was open last time. A second "--tray" launch has nothing to do.
+                if (isInitialLaunch)
+                {
+                    Services.WidgetHost.RestoreIfWasOpen();
+                }
+
                 break;
 
             case LaunchAction.ToggleWidget:

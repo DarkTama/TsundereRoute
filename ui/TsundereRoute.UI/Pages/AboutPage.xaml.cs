@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using Microsoft.Windows.Storage.Pickers;
@@ -60,11 +61,18 @@ public sealed partial class AboutPage : Page
         RuntimeLabelText.Text = loc["About.RuntimeLabel"];
         RuntimeValueText.Text = loc["About.RuntimeValue"];
 
-        LinksHeadingText.Text = loc["About.LinksHeading"];
-        GitHubProjectLink.Content = loc["About.Link.GitHubProject"];
-        PortfolioLink.Content = loc["About.Link.Portfolio"];
-        GitHubProfileLink.Content = loc["About.Link.GitHubProfile"];
-        ReportIssueLink.Content = loc["About.Link.ReportIssue"];
+        ProjectHeadingText.Text = loc["About.ProjectHeading"];
+        ProjectDescriptionText.Text = loc["About.ProjectDescription"];
+        SourceCodeLinkText.Text = loc["About.Link.SourceCode"];
+        ReportIssueLinkText.Text = loc["About.Link.ReportIssue"];
+        DeveloperHeadingText.Text = loc["About.DeveloperHeading"];
+        DeveloperDescriptionText.Text = loc["About.DeveloperDescription"];
+        WebsiteLinkText.Text = loc["About.Link.Website"];
+        GitHubProfileLinkText.Text = loc["About.Link.GitHubProfile"];
+        AutomationProperties.SetName(SourceCodeLink, SourceCodeLinkText.Text);
+        AutomationProperties.SetName(ReportIssueLink, ReportIssueLinkText.Text);
+        AutomationProperties.SetName(WebsiteLink, WebsiteLinkText.Text);
+        AutomationProperties.SetName(GitHubProfileLink, GitHubProfileLinkText.Text);
 
         VersionValueText.Text = _services.Updates.CurrentVersion;
 
