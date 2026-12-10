@@ -266,6 +266,8 @@ public sealed partial class SettingsPage : Page
         ToastCard.Description = loc["Settings.ToastDescription"];
         RecoveryNotifyCard.Header = loc["Settings.RecoveryNotifyLabel"];
         RecoveryNotifyCard.Description = loc["Settings.RecoveryNotifyDescription"];
+        TsundereQuotesCard.Header = loc["Settings.TsundereQuotesLabel"];
+        TsundereQuotesCard.Description = loc["Settings.TsundereQuotesDescription"];
         AutostartCard.Header = loc["Settings.AutostartLabel"];
         AutostartCard.Description = loc["Settings.AutostartDescription"];
 
@@ -398,6 +400,7 @@ public sealed partial class SettingsPage : Page
 
             ToastToggleSwitch.IsOn = _viewModel.EnableWindowsToast;
             RecoveryNotifyToggleSwitch.IsOn = _viewModel.NotifyOnRecovery;
+            TsundereQuotesToggleSwitch.IsOn = _viewModel.TsundereQuotes;
             AutoConnectWifiToggleSwitch.IsOn = _viewModel.AutoConnectFallbackWifi;
             AutoRoamingToggleSwitch.IsOn = _viewModel.AutoWifiRoaming;
 
@@ -728,6 +731,16 @@ public sealed partial class SettingsPage : Page
         }
 
         _viewModel.NotifyOnRecovery = RecoveryNotifyToggleSwitch.IsOn;
+    }
+
+    private void TsundereQuotesToggleSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi || _viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.TsundereQuotes = TsundereQuotesToggleSwitch.IsOn;
     }
 
     private void PrimaryAdapterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -364,7 +364,7 @@ func TestHealthAndSummaryEndpoints(t *testing.T) {
 		"mode", "active_link", "failover_policy",
 		"primary_name", "secondary_name",
 		"primary_state", "secondary_state",
-		"latency_ms", "pending", "active_ssid",
+		"latency_ms", "pending", "active_ssid", "quote",
 	}
 	for _, k := range expectedKeys {
 		if _, ok := sumMap[k]; !ok {

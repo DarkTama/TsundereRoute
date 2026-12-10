@@ -97,7 +97,7 @@ public sealed class NotificationService : IDisposable
     {
         if (!_registered)
         {
-            _services.Tray?.ShowBalloon(notification.Title, notification.Body);
+            ShowBalloon(notification);
             return;
         }
 
@@ -135,9 +135,16 @@ public sealed class NotificationService : IDisposable
         catch (Exception ex)
         {
             Debug.WriteLine($"Toast failed: {ex.Message}");
-            _services.Tray?.ShowBalloon(notification.Title, notification.Body);
+            ShowBalloon(notification);
         }
     }
+
+    private void ShowBalloon(BackendNotification notification) =>
+        _services.Tray?.ShowBalloon(
+            notification.Title,
+            string.IsNullOrWhiteSpace(notification.Quote)
+                ? notification.Body
+                : $"{notification.Body}\n{notification.Quote}");
 
     // The backend serves the console user; a user switched away must not collect
     // toasts about someone else's session.

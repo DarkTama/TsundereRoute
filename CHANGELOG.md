@@ -16,6 +16,7 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 - Inno Setup 6 installer with Start Menu shortcuts.
 - Windows service backend with per-user settings, so every Windows user can use the app without a UAC prompt.
 - Tray icon, Windows notifications and a "Start TsundereRoute when I sign in" setting in the app.
+- Tsundere quotes in English and Indonesian in notifications and on the Dashboard, with a "Tsundere quotes" setting that is on by default.
 - Coral "Blush Junction" logo across the app, tray, widget, and installer.
 
 ### Changed

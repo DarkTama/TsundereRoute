@@ -90,6 +90,9 @@ type Config struct {
 	// Language is the UI/notification language: "en", "id", or "" (follow Windows display language)
 	Language string `json:"language"`
 
+	// TsundereQuotes adds a tsundere line to notifications and the Dashboard.
+	TsundereQuotes bool `json:"tsundere_quotes"`
+
 	// Mode is the last routing mode chosen by the user: "auto", "force_primary" or "force_secondary".
 	// It is restored on the next launch.
 	Mode string `json:"mode"`
@@ -121,6 +124,7 @@ func DefaultConfig() *Config {
 		ToastCooldownSec:        60,
 		NotifyOnRecovery:        true,
 		Language:                "",
+		TsundereQuotes:          true,
 		Mode:                    "auto",
 	}
 }
@@ -154,6 +158,7 @@ func (c *Config) Clone() *Config {
 		ToastCooldownSec:        c.ToastCooldownSec,
 		NotifyOnRecovery:        c.NotifyOnRecovery,
 		Language:                c.Language,
+		TsundereQuotes:          c.TsundereQuotes,
 		Mode:                    c.Mode,
 	}
 }
@@ -197,6 +202,7 @@ func (c *Config) UpdateFrom(newCfg *Config) error {
 	c.ToastCooldownSec = newCfg.ToastCooldownSec
 	c.NotifyOnRecovery = newCfg.NotifyOnRecovery
 	c.Language = newCfg.Language
+	c.TsundereQuotes = newCfg.TsundereQuotes
 
 	return nil
 }
@@ -231,6 +237,7 @@ func (c *Config) ReplaceFrom(src *Config) {
 	c.ToastCooldownSec = s.ToastCooldownSec
 	c.NotifyOnRecovery = s.NotifyOnRecovery
 	c.Language = s.Language
+	c.TsundereQuotes = s.TsundereQuotes
 	c.Mode = s.Mode
 }
 

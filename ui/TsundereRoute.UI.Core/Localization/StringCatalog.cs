@@ -146,6 +146,8 @@ public static class StringCatalog
         ["Settings.ToastDescription"] = "Show a Windows toast when failover or roaming happens.",
         ["Settings.RecoveryNotifyLabel"] = "Notify on primary recovery",
         ["Settings.RecoveryNotifyDescription"] = "Let you know when the primary link is healthy again.",
+        ["Settings.TsundereQuotesLabel"] = "Tsundere quotes",
+        ["Settings.TsundereQuotesDescription"] = "Show a short tsundere line in notifications and on the Dashboard",
 
         ["Settings.Section.Connections"] = "Connections",
         ["Settings.PrimaryAdapterLabel"] = "Primary adapter",
@@ -439,6 +441,8 @@ public static class StringCatalog
         ["Settings.ToastDescription"] = "Tampilkan notifikasi Windows saat failover atau roaming terjadi.",
         ["Settings.RecoveryNotifyLabel"] = "Beri tahu saat jalur utama pulih",
         ["Settings.RecoveryNotifyDescription"] = "Kirim notifikasi saat koneksi utama kembali normal.",
+        ["Settings.TsundereQuotesLabel"] = "Kutipan tsundere",
+        ["Settings.TsundereQuotesDescription"] = "Tampilkan kalimat tsundere singkat di notifikasi dan Dasbor",
 
         ["Settings.Section.Connections"] = "Koneksi",
         ["Settings.PrimaryAdapterLabel"] = "Adapter utama",

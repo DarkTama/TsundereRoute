@@ -362,7 +362,8 @@ func (s *Server) handleSummaryStream(w http.ResponseWriter, r *http.Request) {
 				cur.PrimaryState != lastSent.PrimaryState ||
 				cur.SecondaryState != lastSent.SecondaryState ||
 				cur.Pending != lastSent.Pending ||
-				cur.ActiveSSID != lastSent.ActiveSSID
+				cur.ActiveSSID != lastSent.ActiveSSID ||
+				cur.Quote != lastSent.Quote
 			latencyChanged := cur.LatencyMs != lastSent.LatencyMs
 
 			if nonLatencyChanged {
@@ -617,7 +618,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		var newCfg config.Config
+		// A client that omits tsundere_quotes keeps the current value.
+		newCfg := config.Config{TsundereQuotes: s.cfg.Clone().TsundereQuotes}
 		if err := json.Unmarshal(body, &newCfg); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid JSON: %v", err)})
 			return

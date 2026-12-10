@@ -30,6 +30,7 @@ public sealed class SettingsViewModel : ObservableObject
     private string _language;
     private bool _enableWindowsToast = true;
     private bool _notifyOnRecovery = true;
+    private bool _tsundereQuotes = true;
 
     // Connections
     private string _primaryAdapter = "Ethernet";
@@ -164,6 +165,18 @@ public sealed class SettingsViewModel : ObservableObject
         set
         {
             if (SetProperty(ref _notifyOnRecovery, value))
+            {
+                NotifyDirtyChanged();
+            }
+        }
+    }
+
+    public bool TsundereQuotes
+    {
+        get => _tsundereQuotes;
+        set
+        {
+            if (SetProperty(ref _tsundereQuotes, value))
             {
                 NotifyDirtyChanged();
             }
@@ -748,6 +761,7 @@ public sealed class SettingsViewModel : ObservableObject
             Language = string.Empty;
             EnableWindowsToast = true;
             NotifyOnRecovery = true;
+            TsundereQuotes = true;
             PrimaryAdapter = "Ethernet";
             SecondaryAdapter = "Wi-Fi";
             AutoConnectFallbackWifi = true;
@@ -907,6 +921,7 @@ public sealed class SettingsViewModel : ObservableObject
         Language = cfg.Language ?? string.Empty;
         EnableWindowsToast = cfg.EnableWindowsToast;
         NotifyOnRecovery = cfg.NotifyOnRecovery;
+        TsundereQuotes = cfg.TsundereQuotes;
         PrimaryAdapter = cfg.PrimaryAdapter ?? string.Empty;
         SecondaryAdapter = cfg.SecondaryAdapter ?? string.Empty;
         AutoConnectFallbackWifi = cfg.AutoConnectFallbackWifi;
@@ -950,6 +965,7 @@ public sealed class SettingsViewModel : ObservableObject
         cfg.Language = _language;
         cfg.EnableWindowsToast = _enableWindowsToast;
         cfg.NotifyOnRecovery = _notifyOnRecovery;
+        cfg.TsundereQuotes = _tsundereQuotes;
         cfg.PrimaryAdapter = _primaryAdapter.Trim();
         cfg.SecondaryAdapter = _secondaryAdapter.Trim();
         cfg.AutoConnectFallbackWifi = _autoConnectFallbackWifi;
@@ -1041,6 +1057,7 @@ public sealed class SettingsViewModel : ObservableObject
         return !string.Equals(_language, _originalConfig.Language ?? string.Empty, StringComparison.Ordinal) ||
                _enableWindowsToast != _originalConfig.EnableWindowsToast ||
                _notifyOnRecovery != _originalConfig.NotifyOnRecovery ||
+               _tsundereQuotes != _originalConfig.TsundereQuotes ||
                !string.Equals(_primaryAdapter, _originalConfig.PrimaryAdapter, StringComparison.Ordinal) ||
                !string.Equals(_secondaryAdapter, _originalConfig.SecondaryAdapter, StringComparison.Ordinal) ||
                _autoConnectFallbackWifi != _originalConfig.AutoConnectFallbackWifi ||

@@ -286,3 +286,17 @@ func TestLoadNormalizesNullListsAndNeverEmitsNull(t *testing.T) {
 	}
 }
 
+
+func TestTsundereQuotesDefaultsToTrueWhenMissing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DefaultConfigFileName)
+	if err := os.WriteFile(path, []byte(`{"primary_adapter":"Ethernet"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Clone().TsundereQuotes {
+		t.Fatal("tsundere_quotes should default to true")
+	}
+}

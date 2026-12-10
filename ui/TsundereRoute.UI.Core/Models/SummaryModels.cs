@@ -49,6 +49,10 @@ public sealed record SummarySnapshot
 
     [JsonPropertyName("active_ssid")]
     public string ActiveSsid { get; init; } = string.Empty;
+
+    /// <summary>Dashboard line for the current state; empty when quotes are off.</summary>
+    [JsonPropertyName("quote")]
+    public string Quote { get; init; } = string.Empty;
 }
 
 public sealed record AdapterInfo
