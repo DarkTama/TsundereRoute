@@ -32,6 +32,24 @@ function Find-Iscc {
     return $null
 }
 
+function New-BackendResources([string]$Out, [string]$FileVersion, [string]$ProductVersion) {
+    # Icon + version info only; the backend deliberately ships without a manifest.
+    & go run github.com/tc-hib/go-winres@v0.3.3 simply `
+        --arch amd64 `
+        --out $Out `
+        --manifest none `
+        --icon "assets/logo/TsundereRoute.ico" `
+        --file-version $FileVersion `
+        --product-version $ProductVersion `
+        --file-description "TsundereRoute" `
+        --product-name "TsundereRoute" `
+        --copyright "DarkTama" `
+        --original-filename "TsundereRoute.exe"
+    if ($LASTEXITCODE -ne 0) {
+        Fail "go-winres failed (exit code $LASTEXITCODE)."
+    }
+}
+
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Push-Location $repoRoot
 try {
@@ -94,9 +112,18 @@ try {
 
     Write-Host "==> Building Go backend (windowsgui) -> $backendExe" -ForegroundColor Cyan
     $ldflags = "-H=windowsgui -s -w -X main.version=$displayVersion"
-    & go build -trimpath -ldflags $ldflags -o $backendExe ./cmd/tsundereroute
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $backendExe -PathType Leaf)) {
-        Fail "Go build failed (exit code $LASTEXITCODE)."
+    # Stamp the build version into the committed .syso, then put the committed
+    # one back so building never dirties the worktree.
+    $sysoPath = Join-Path $repoRoot "cmd/tsundereroute/rsrc_windows_amd64.syso"
+    $committedSyso = [System.IO.File]::ReadAllBytes($sysoPath)
+    try {
+        New-BackendResources "cmd/tsundereroute/rsrc" $numericVersion $displayVersion
+        & go build -trimpath -ldflags $ldflags -o $backendExe ./cmd/tsundereroute
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $backendExe -PathType Leaf)) {
+            Fail "Go build failed (exit code $LASTEXITCODE)."
+        }
+    } finally {
+        [System.IO.File]::WriteAllBytes($sysoPath, $committedSyso)
     }
 
     Write-Host "==> Publishing WinUI 3 app (win-x64 self-contained) -> $distUiDir" -ForegroundColor Cyan

@@ -24,7 +24,20 @@
                     CornerRadius="8"
                     Padding="20">
                     <StackPanel Spacing="12">
-                        <TextBlock x:Name="AppNameText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <StackPanel Orientation="Horizontal" Spacing="16">
+                            <Image Width="64" Height="64">
+                                <Image.Source>
+                                    <BitmapImage
+                                        UriSource="ms-appx:///Assets/Logo.png"
+                                        DecodePixelWidth="64"
+                                        DecodePixelType="Logical" />
+                                </Image.Source>
+                            </Image>
+                            <TextBlock
+                                x:Name="AppNameText"
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                VerticalAlignment="Center" />
+                        </StackPanel>
                         <TextBlock
                             x:Name="AppDescriptionText"
                             Style="{StaticResource BodyTextBlockStyle}"

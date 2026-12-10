@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.Services;
+using TsundereRoute.UI.Helpers;
 using TsundereRoute.UI.Pages;
 using TsundereRoute.UI.Services;
 using Windows.Graphics;
@@ -39,6 +40,7 @@ public sealed partial class MainWindow : Window
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        AppWindow.SetIcon(AppIcon.Path);
 
         ConfigureWindowChromeAndBounds();
         ApplyLocalizedText();

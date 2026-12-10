@@ -59,7 +59,7 @@ func Run(d Deps) {
 func Quit() { systray.Quit() }
 
 func onReady(d Deps) {
-	systray.SetIcon(iconBytes(iconIdle))
+	setTrayIcon(iconIdle)
 	systray.SetTooltip("TsundereRoute")
 
 	autostartOn := desktop.AutostartEnabled()
@@ -158,7 +158,7 @@ func (m *menu) render(d Deps, autostartOn bool) {
 
 	p := buildPresentation(sum, d.IsAdmin, lang)
 
-	systray.SetIcon(iconBytes(p.state))
+	setTrayIcon(p.state)
 	systray.SetTooltip(p.tooltip)
 	m.status.SetTitle(p.status)
 	m.open.SetTitle(i18n.T(lang, "tray.open"))
