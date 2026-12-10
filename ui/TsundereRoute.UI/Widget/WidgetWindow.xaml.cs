@@ -1620,8 +1620,10 @@ public sealed partial class WidgetWindow : Window
             _ringBuffer.Snapshot(),
             width,
             height,
-            verticalPadding: 1.0,
+            verticalPadding: LossMarkerHeight + 2.0,
             slotCount: LatencyRingBuffer.DefaultCapacity);
+
+        RenderLossMarkers(mapped);
 
         if (!mapped.HasPoints)
         {
@@ -1667,6 +1669,30 @@ public sealed partial class WidgetWindow : Window
         }
 
         SparklinePath.Data = geometry;
+    }
+
+    private const double LossMarkerHeight = 3.0;
+
+    /// <summary>Draws one red bar per lost sample at the top edge; adjacent losses join into one bar.</summary>
+    private void RenderLossMarkers(SparklineResult mapped)
+    {
+        if (!mapped.HasLoss)
+        {
+            SparklineLossPath.Data = null;
+            return;
+        }
+
+        double barWidth = Math.Max(2.0, mapped.SlotWidth);
+        GeometryGroup group = new();
+        foreach (double x in mapped.LossMarkers)
+        {
+            group.Children.Add(new RectangleGeometry
+            {
+                Rect = new Windows.Foundation.Rect(Math.Max(0, x - barWidth / 2.0), 0, barWidth, LossMarkerHeight)
+            });
+        }
+
+        SparklineLossPath.Data = group;
     }
 
     private static Brush GetBrushForTone(WidgetVisualTone tone) =>

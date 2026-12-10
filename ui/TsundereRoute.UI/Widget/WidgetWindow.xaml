@@ -222,6 +222,13 @@
                             StrokeLineJoin="Round"
                             StrokeStartLineCap="Round"
                             StrokeEndLineCap="Round" />
+                        <!-- Lost samples (timeout/RTO): red marks along the top edge, one per lost ping. -->
+                        <Path
+                            x:Name="SparklineLossPath"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            Stretch="None"
+                            Fill="{ThemeResource SystemFillColorCriticalBrush}" />
                     </Grid>
                 </Grid>
             </StackPanel>

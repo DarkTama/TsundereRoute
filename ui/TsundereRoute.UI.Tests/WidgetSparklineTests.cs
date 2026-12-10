@@ -55,6 +55,35 @@ public sealed class WidgetSparklineTests
     }
 
     [Fact]
+    public void SparklineMapper_LostSamples_BecomeLossMarkersAtTheirSlot()
+    {
+        // 5 slots over 100 px: slot i sits at x = 25 * i. Samples are right-aligned, so 3 samples use slots 2..4.
+        SparklineResult result = SparklineMapper.Map([10.0, null, 12.0], width: 100, height: 30, slotCount: 5);
+
+        Assert.True(result.HasLoss);
+        Assert.Equal([75d], result.LossMarkers);
+        Assert.Equal(25d, result.SlotWidth);
+        Assert.Equal(2, result.Segments.Count);
+    }
+
+    [Fact]
+    public void SparklineMapper_AllLost_StillReportsLossMarkers()
+    {
+        SparklineResult result = SparklineMapper.Map([null, null], width: 100, height: 30);
+
+        Assert.False(result.HasPoints);
+        Assert.Equal([0d, 100d], result.LossMarkers);
+    }
+
+    [Fact]
+    public void SparklineMapper_NoLoss_HasNoMarkers()
+    {
+        SparklineResult result = SparklineMapper.Map([10.0, 11.0], width: 100, height: 30);
+
+        Assert.False(result.HasLoss);
+    }
+
+    [Fact]
     public void SparklineMapper_MinMaxScaling_MapsMinToBottomAndMaxToTop()
     {
         SparklineResult result = SparklineMapper.Map([10.0, 20.0, 30.0], width: 100, height: 40, verticalPadding: 4);
