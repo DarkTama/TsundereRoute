@@ -5,172 +5,458 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="24,16,24,24" Spacing="16" MaxWidth="920" HorizontalAlignment="Stretch">
-            <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
+        <StackPanel Padding="24,16,24,24" Spacing="16" MaxWidth="960" HorizontalAlignment="Stretch">
+            <!-- Header -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    x:Name="PageTitleText"
+                    Grid.Column="0"
+                    Style="{StaticResource TitleTextBlockStyle}"
+                    VerticalAlignment="Center" />
+                <Button
+                    x:Name="RefreshButton"
+                    Grid.Column="1"
+                    Click="RefreshButton_Click"
+                    VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                        <TextBlock x:Name="RefreshButtonText" />
+                    </StackPanel>
+                </Button>
+            </Grid>
 
-            <!-- Idle / waiting state when no summary has arrived yet -->
-            <Border
-                x:Name="IdleStateCard"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="20">
-                <StackPanel Spacing="6">
-                    <TextBlock
-                        x:Name="IdleConnectionStateText"
-                        Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <TextBlock
-                        x:Name="IdleHintText"
-                        Style="{StaticResource BodyTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
+            <!-- Action / Mode Error InfoBar -->
+            <InfoBar
+                x:Name="ActionErrorInfoBar"
+                Severity="Error"
+                IsOpen="False"
+                IsClosable="True" />
 
-            <!-- Live summary card -->
-            <Border
-                x:Name="SummaryCard"
-                Visibility="Collapsed"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="20">
-                <StackPanel Spacing="16">
-                    <TextBlock
-                        x:Name="SummaryHeadingText"
-                        Style="{StaticResource SubtitleTextBlockStyle}" />
+            <!-- Ask-First Recommendation InfoBar -->
+            <InfoBar
+                x:Name="RecommendationInfoBar"
+                Severity="Warning"
+                IsOpen="False"
+                IsClosable="False">
+                <InfoBar.Content>
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
+                        <Button
+                            x:Name="RecPrimaryActionButton"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="RecPrimaryActionButton_Click" />
+                        <Button
+                            x:Name="RecIgnoreButton"
+                            Click="RecIgnoreButton_Click" />
+                    </StackPanel>
+                </InfoBar.Content>
+            </InfoBar>
 
-                    <Grid ColumnSpacing="24" RowSpacing="12">
+            <!-- Offline / Initial Loading Skeleton (no duplicate offline message) -->
+            <StackPanel x:Name="OfflineSkeletonPanel" Spacing="16">
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="20">
+                    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <ProgressRing IsActive="True" Width="20" Height="20" />
+                        <TextBlock
+                            x:Name="OfflineSkeletonText"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Live Dashboard Content -->
+            <StackPanel x:Name="LiveContentPanel" Visibility="Collapsed" Spacing="16">
+                <!-- Hero Section: Current Connection -->
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="20">
+                    <Grid ColumnSpacing="24">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Spacing="8">
+                            <TextBlock
+                                x:Name="HeroCaptionText"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <FontIcon
+                                    x:Name="HeroLinkIcon"
+                                    Glyph="&#xE839;"
+                                    FontSize="24"
+                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                <TextBlock
+                                    x:Name="HeroAdapterNameText"
+                                    Style="{StaticResource SubtitleTextBlockStyle}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <Border
+                                    x:Name="HeroSsidBadge"
+                                    Visibility="Collapsed"
+                                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="8,2"
+                                    VerticalAlignment="Center">
+                                    <TextBlock
+                                        x:Name="HeroSsidText"
+                                        Style="{StaticResource CaptionTextBlockStyle}" />
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Ellipse x:Name="HeroStateDot" Width="10" Height="10" />
+                                <TextBlock
+                                    x:Name="HeroStateText"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            </StackPanel>
+
+                            <TextBlock
+                                x:Name="HeroFailoverReasonText"
+                                Visibility="Collapsed"
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="4">
+                            <TextBlock
+                                x:Name="HeroLatencyValueText"
+                                Style="{StaticResource TitleLargeTextBlockStyle}"
+                                HorizontalAlignment="Right" />
+                            <TextBlock
+                                x:Name="HeroLatencyLabelText"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                HorizontalAlignment="Right" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Mode Segmented Control -->
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="16,12">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock
+                            x:Name="ModeLabelText"
+                            Grid.Column="0"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            VerticalAlignment="Center" />
+
+                        <ProgressRing
+                            x:Name="ModePendingRing"
+                            Grid.Column="1"
+                            IsActive="False"
+                            Visibility="Collapsed"
+                            Width="18"
+                            Height="18"
+                            VerticalAlignment="Center" />
+
+                        <Border
+                            Grid.Column="2"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="4">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <ToggleButton
+                                    x:Name="ModeAutoButton"
+                                    Tag="auto"
+                                    Click="ModeButton_Click"
+                                    MinWidth="84" />
+                                <ToggleButton
+                                    x:Name="ModePrimaryButton"
+                                    Tag="force_primary"
+                                    Click="ModeButton_Click"
+                                    MinWidth="84" />
+                                <ToggleButton
+                                    x:Name="ModeSecondaryButton"
+                                    Tag="force_secondary"
+                                    Click="ModeButton_Click"
+                                    MinWidth="84" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- Monitored Links -->
+                <StackPanel Spacing="8">
+                    <TextBlock
+                        x:Name="LinksHeadingText"
+                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Spacing="4">
-                            <TextBlock
-                                x:Name="ActiveLinkLabelText"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Ellipse x:Name="ActiveLinkDot" Width="10" Height="10" />
-                                <TextBlock
-                                    x:Name="ActiveLinkValueText"
-                                    Style="{StaticResource BodyStrongTextBlockStyle}"
-                                    TextTrimming="CharacterEllipsis" />
+                        <!-- Primary Link Card -->
+                        <Border
+                            Grid.Column="0"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="16">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE839;" FontSize="16" Grid.Column="0" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock
+                                        x:Name="PrimaryRoleLabelText"
+                                        Grid.Column="1"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        VerticalAlignment="Center" />
+                                    <Border
+                                        x:Name="PrimaryActiveBadge"
+                                        Grid.Column="2"
+                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                        CornerRadius="4"
+                                        Padding="8,2">
+                                        <TextBlock
+                                            x:Name="PrimaryActiveBadgeText"
+                                            Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </Border>
+                                </Grid>
+
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        x:Name="PrimaryNameText"
+                                        Grid.Column="0"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Ellipse x:Name="PrimaryStateDot" Width="8" Height="8" />
+                                        <TextBlock x:Name="PrimaryStateText" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock
+                                            x:Name="PrimaryLatencyLabelText"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock
+                                            x:Name="PrimaryLatencyValueText"
+                                            Style="{StaticResource BodyTextBlockStyle}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock
+                                            x:Name="PrimaryGatewayLabelText"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock
+                                            x:Name="PrimaryGatewayValueText"
+                                            Style="{StaticResource BodyTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Grid>
                             </StackPanel>
-                            <TextBlock
-                                x:Name="ActiveSsidText"
-                                Visibility="Collapsed"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        </StackPanel>
+                        </Border>
 
-                        <StackPanel Grid.Column="1" Spacing="4">
-                            <TextBlock
-                                x:Name="ModeLabelText"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <TextBlock
-                                x:Name="ModeValueText"
-                                Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        </StackPanel>
+                        <!-- Secondary Link Card -->
+                        <Border
+                            Grid.Column="1"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="16">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE701;" FontSize="16" Grid.Column="0" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock
+                                        x:Name="SecondaryRoleLabelText"
+                                        Grid.Column="1"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        VerticalAlignment="Center" />
+                                    <Border
+                                        x:Name="SecondaryActiveBadge"
+                                        Grid.Column="2"
+                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                        CornerRadius="4"
+                                        Padding="8,2">
+                                        <TextBlock
+                                            x:Name="SecondaryActiveBadgeText"
+                                            Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </Border>
+                                </Grid>
 
-                        <StackPanel Grid.Column="2" Spacing="4">
-                            <TextBlock
-                                x:Name="LatencyLabelText"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <TextBlock
-                                x:Name="LatencyValueText"
-                                Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        </StackPanel>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        x:Name="SecondaryNameText"
+                                        Grid.Column="0"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Ellipse x:Name="SecondaryStateDot" Width="8" Height="8" />
+                                        <TextBlock x:Name="SecondaryStateText" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock
+                                            x:Name="SecondaryLatencyLabelText"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock
+                                            x:Name="SecondaryLatencyValueText"
+                                            Style="{StaticResource BodyTextBlockStyle}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock
+                                            x:Name="SecondaryGatewayLabelText"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock
+                                            x:Name="SecondaryGatewayValueText"
+                                            Style="{StaticResource BodyTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
                     </Grid>
+                </StackPanel>
 
-                    <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                    <StackPanel Spacing="10">
-                        <TextBlock
-                            x:Name="LinksHeadingText"
-                            Style="{StaticResource BodyStrongTextBlockStyle}" />
-
-                        <Grid ColumnSpacing="16">
+                <!-- Recent Events -->
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="16">
+                    <StackPanel Spacing="12">
+                        <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-
-                            <!-- Primary link -->
-                            <Border
+                            <TextBlock
+                                x:Name="EventsHeadingText"
                                 Grid.Column="0"
-                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1"
-                                CornerRadius="6"
-                                Padding="14,12">
-                                <Grid ColumnSpacing="10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Ellipse x:Name="PrimaryStateDot" Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center" />
-                                    <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock
-                                            x:Name="PrimaryRoleLabelText"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock
-                                            x:Name="PrimaryNameText"
-                                            Style="{StaticResource BodyStrongTextBlockStyle}"
-                                            TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
-                                    <TextBlock
-                                        x:Name="PrimaryStateText"
-                                        Grid.Column="2"
-                                        VerticalAlignment="Center"
-                                        Style="{StaticResource CaptionTextBlockStyle}" />
-                                </Grid>
-                            </Border>
-
-                            <!-- Secondary link -->
-                            <Border
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                VerticalAlignment="Center" />
+                            <Button
+                                x:Name="ClearEventsButton"
                                 Grid.Column="1"
-                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1"
-                                CornerRadius="6"
-                                Padding="14,12">
-                                <Grid ColumnSpacing="10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Ellipse x:Name="SecondaryStateDot" Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center" />
-                                    <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock
-                                            x:Name="SecondaryRoleLabelText"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock
-                                            x:Name="SecondaryNameText"
-                                            Style="{StaticResource BodyStrongTextBlockStyle}"
-                                            TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
-                                    <TextBlock
-                                        x:Name="SecondaryStateText"
-                                        Grid.Column="2"
-                                        VerticalAlignment="Center"
-                                        Style="{StaticResource CaptionTextBlockStyle}" />
-                                </Grid>
-                            </Border>
+                                Click="ClearEventsButton_Click" />
                         </Grid>
+
+                        <TextBlock
+                            x:Name="EventsEmptyText"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap" />
+
+                        <ListView
+                            x:Name="EventsListView"
+                            Visibility="Collapsed"
+                            SelectionMode="None"
+                            MaxHeight="280">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="4,6" />
+                                    <Setter Property="MinHeight" Value="32" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="64" />
+                                            <ColumnDefinition Width="20" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            Text="{Binding TimeText}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            VerticalAlignment="Top"
+                                            Margin="0,2,0,0" />
+                                        <FontIcon
+                                            Grid.Column="1"
+                                            Glyph="{Binding SeverityGlyph}"
+                                            Foreground="{Binding SeverityBrush}"
+                                            FontSize="14"
+                                            VerticalAlignment="Top"
+                                            Margin="0,2,0,0" />
+                                        <StackPanel Grid.Column="2" Spacing="2">
+                                            <TextBlock
+                                                Text="{Binding Title}"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                TextWrapping="Wrap" />
+                                            <TextBlock
+                                                Text="{Binding Message}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
                     </StackPanel>
-                </StackPanel>
-            </Border>
+                </Border>
+            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </Page>
