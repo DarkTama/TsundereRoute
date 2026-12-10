@@ -1,16 +1,66 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using TsundereRoute.UI.Core.Models;
+using TsundereRoute.UI.Core.PingTracer;
+using TsundereRoute.UI.Core.Services;
+using TsundereRoute.UI.Helpers;
+using TsundereRoute.UI.Pages.PingTracer;
 using TsundereRoute.UI.Services;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using Windows.System;
+using WinRT.Interop;
 
 namespace TsundereRoute.UI.Pages;
 
+public sealed class PingStatsRow
+{
+    public string Id { get; init; } = string.Empty;
+    public string DisplayName { get; init; } = string.Empty;
+    public Brush SwatchBrush { get; init; } = null!;
+    public string CurrentText { get; init; } = "--";
+    public string AvgText { get; init; } = "--";
+    public string MinText { get; init; } = "--";
+    public string MaxText { get; init; } = "--";
+    public string JitterText { get; init; } = "--";
+    public string LossText { get; init; } = "0.0%";
+    public string RemoveAutomationName { get; init; } = "Remove target";
+}
+
 public sealed partial class PingTracerPage : Page
 {
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static readonly int[] IntervalOptionsMs = [500, 1000, 2000, 5000];
+    private static readonly long[] WindowOptionsMs = [60_000L, 300_000L, 900_000L];
+
+    private readonly PingSeriesBuffer _seriesBuffer = new();
+    private readonly ObservableCollection<PingStatsRow> _statsRows = [];
+    private readonly HashSet<string> _historyLoadedTargets = new(StringComparer.Ordinal);
+
     private AppServices? _services;
+    private SseClient? _streamSseClient;
+    private PingMonStatus? _currentStatus;
+    private PingMonConfig? _currentConfig;
+    private CancellationTokenSource? _pageCts;
+    private long _selectedWindowMs = 300_000L;
+    private bool _suppressSelectionEvents;
 
     public PingTracerPage()
     {
         InitializeComponent();
+        StatsListView.ItemsSource = _statsRows;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -23,8 +73,19 @@ public sealed partial class PingTracerPage : Page
             return;
         }
 
+        _pageCts = new CancellationTokenSource();
         _services.Localizer.LanguageChanged += OnLanguageChanged;
+        _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
+
+        PopulateStaticDropdowns();
         ApplyLocalizedText();
+        UpdateConnectivityState();
+        StartStreamSse();
+
+        if (_services.SummaryStore.IsConnected)
+        {
+            _ = LoadInitialDataAsync();
+        }
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -34,10 +95,239 @@ public sealed partial class PingTracerPage : Page
         if (_services is not null)
         {
             _services.Localizer.LanguageChanged -= OnLanguageChanged;
+            _services.SummaryStore.PropertyChanged -= OnSummaryStorePropertyChanged;
+        }
+
+        StopStreamSse();
+
+        _pageCts?.Cancel();
+        _pageCts?.Dispose();
+        _pageCts = null;
+    }
+
+    private void StartStreamSse()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        StopStreamSse();
+        _streamSseClient = _services.CreateSseClient("/api/pingmon/stream");
+        _streamSseClient.Connected += OnStreamConnected;
+        _streamSseClient.EventReceived += OnStreamEventReceived;
+        _streamSseClient.Start();
+    }
+
+    private void StopStreamSse()
+    {
+        if (_streamSseClient is null)
+        {
+            return;
+        }
+
+        _streamSseClient.Connected -= OnStreamConnected;
+        _streamSseClient.EventReceived -= OnStreamEventReceived;
+        _streamSseClient.Dispose();
+        _streamSseClient = null;
+    }
+
+    private void OnStreamConnected(object? sender, SseConnectedEventArgs e)
+    {
+        if (_services is null || !e.IsReconnect)
+        {
+            return;
+        }
+
+        _services.UiDispatcher.TryEnqueue(() =>
+        {
+            _historyLoadedTargets.Clear();
+            _ = LoadInitialDataAsync();
+        });
+    }
+
+    private void OnStreamEventReceived(object? sender, SseEvent e)
+    {
+        if (_services is null || string.IsNullOrWhiteSpace(e.Data))
+        {
+            return;
+        }
+
+        PingMonStreamPayload? payload = null;
+        try
+        {
+            payload = JsonSerializer.Deserialize<PingMonStreamPayload>(e.Data, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        if (payload is null)
+        {
+            return;
+        }
+
+        _services.UiDispatcher.TryEnqueue(() => ApplyStreamPayload(payload));
+    }
+
+    private async Task LoadInitialDataAsync()
+    {
+        if (_services is null || _pageCts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Task<PingMonConfig> cfgTask = _services.ApiClient.GetPingMonConfigAsync(_pageCts.Token);
+            Task<PingMonStatus> statusTask = _services.ApiClient.GetPingMonStatusAsync(_pageCts.Token);
+            await Task.WhenAll(cfgTask, statusTask);
+
+            _currentConfig = cfgTask.Result;
+            SyncConfigControls();
+            ApplyStatusAndEnsureHistory(statusTask.Result);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (BackendNotRunningException)
+        {
+        }
+        catch (ApiException ex)
+        {
+            ShowError(ex.Message);
         }
     }
 
-    private void OnLanguageChanged(object? sender, EventArgs e) => ApplyLocalizedText();
+    private void ApplyStreamPayload(PingMonStreamPayload payload)
+    {
+        long nowMs = payload.Status.NowMs > 0
+            ? payload.Status.NowMs
+            : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long trimCutoff = nowMs - PingSeriesBuffer.MaxRetentionMs;
+
+        foreach ((string targetId, List<double[]> samples) in payload.Delta)
+        {
+            _seriesBuffer.AppendDelta(targetId, samples, trimCutoff);
+        }
+
+        _seriesBuffer.TrimOlderThan(trimCutoff);
+        ApplyStatusAndEnsureHistory(payload.Status);
+    }
+
+    private void ApplyStatusAndEnsureHistory(PingMonStatus status)
+    {
+        _currentStatus = status;
+
+        HashSet<string> activeIds = new(StringComparer.Ordinal);
+        foreach (PingMonTargetStatus target in status.Targets)
+        {
+            activeIds.Add(target.Id);
+            if (!_historyLoadedTargets.Contains(target.Id))
+            {
+                _historyLoadedTargets.Add(target.Id);
+                _ = FetchTargetHistoryAsync(target.Id);
+            }
+        }
+
+        _seriesBuffer.RemoveMissingTargets(activeIds);
+
+        SyncStatusControls();
+        RenderChartAndTable();
+    }
+
+    private async Task FetchTargetHistoryAsync(string targetId)
+    {
+        if (_services is null || _pageCts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            long sinceMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - PingSeriesBuffer.MaxRetentionMs;
+            IReadOnlyList<double[]> history = await _services.ApiClient.GetPingMonHistoryAsync(
+                targetId,
+                sinceMs,
+                _pageCts.Token);
+
+            _seriesBuffer.ReplaceHistory(targetId, history, sinceMs);
+            RenderChartAndTable();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (BackendNotRunningException)
+        {
+        }
+        catch (ApiException)
+        {
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        PopulateStaticDropdowns();
+        ApplyLocalizedText();
+        SyncStatusControls();
+        RenderChartAndTable();
+    }
+
+    private void OnSummaryStorePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(SummaryStore.IsConnected))
+        {
+            UpdateConnectivityState();
+            if (_services.SummaryStore.IsConnected)
+            {
+                _historyLoadedTargets.Clear();
+                _ = LoadInitialDataAsync();
+            }
+        }
+    }
+
+    private void PopulateStaticDropdowns()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        var loc = _services.Localizer;
+        _suppressSelectionEvents = true;
+        try
+        {
+            int selectedInterval = _currentConfig?.IntervalMs ?? 1000;
+            IntervalComboBox.ItemsSource = new[]
+            {
+                loc["PingTracer.Interval.500ms"],
+                loc["PingTracer.Interval.1s"],
+                loc["PingTracer.Interval.2s"],
+                loc["PingTracer.Interval.5s"]
+            };
+            int intervalIdx = Array.IndexOf(IntervalOptionsMs, selectedInterval);
+            IntervalComboBox.SelectedIndex = intervalIdx >= 0 ? intervalIdx : 1;
+
+            WindowComboBox.ItemsSource = new[]
+            {
+                loc["PingTracer.Window.1m"],
+                loc["PingTracer.Window.5m"],
+                loc["PingTracer.Window.15m"]
+            };
+            int windowIdx = Array.IndexOf(WindowOptionsMs, _selectedWindowMs);
+            WindowComboBox.SelectedIndex = windowIdx >= 0 ? windowIdx : 1;
+        }
+        finally
+        {
+            _suppressSelectionEvents = false;
+        }
+    }
 
     private void ApplyLocalizedText()
     {
@@ -46,7 +336,456 @@ public sealed partial class PingTracerPage : Page
             return;
         }
 
-        PageTitleText.Text = _services.Localizer["PingTracer.Title"];
-        PlaceholderText.Text = _services.Localizer["PingTracer.Placeholder"];
+        var loc = _services.Localizer;
+        PageTitleText.Text = loc["PingTracer.Title"];
+        ExportCsvButtonText.Text = loc["PingTracer.Action.ExportCsv"];
+        PresetLabelText.Text = loc["PingTracer.Label.Preset"];
+        IntervalLabelText.Text = loc["PingTracer.Label.Interval"];
+        WindowLabelText.Text = loc["PingTracer.Label.Window"];
+        NewTargetTextBox.PlaceholderText = loc["PingTracer.Label.TargetPlaceholder"];
+        PresetNameTextBox.PlaceholderText = loc["PingTracer.Label.PresetNamePlaceholder"];
+        AddTargetButton.Content = loc["PingTracer.Action.AddTarget"];
+        SavePresetButton.Content = loc["PingTracer.Action.SavePreset"];
+        DeletePresetButton.Content = loc["PingTracer.Action.DeletePreset"];
+        ChartTitleText.Text = loc["PingTracer.Chart.Title"];
+
+        ColTargetText.Text = loc["PingTracer.Table.Target"];
+        ColCurrentText.Text = loc["PingTracer.Table.Current"];
+        ColAvgText.Text = loc["PingTracer.Table.Average"];
+        ColMinText.Text = loc["PingTracer.Table.Min"];
+        ColMaxText.Text = loc["PingTracer.Table.Max"];
+        ColJitterText.Text = loc["PingTracer.Table.Jitter"];
+        ColLossText.Text = loc["PingTracer.Table.Loss"];
+    }
+
+    private void UpdateConnectivityState()
+    {
+        bool connected = _services?.SummaryStore.IsConnected ?? false;
+        ToggleRunningButton.IsEnabled = connected;
+        ExportCsvButton.IsEnabled = connected;
+        PresetComboBox.IsEnabled = connected;
+        PresetNameTextBox.IsEnabled = connected;
+        SavePresetButton.IsEnabled = connected;
+        DeletePresetButton.IsEnabled = connected;
+        IntervalComboBox.IsEnabled = connected;
+        NewTargetTextBox.IsEnabled = connected;
+        AddTargetButton.IsEnabled = connected;
+    }
+
+    private void SyncConfigControls()
+    {
+        if (_currentConfig is null)
+        {
+            return;
+        }
+
+        _suppressSelectionEvents = true;
+        try
+        {
+            List<string> presetNames = _currentConfig.Presets.Select(p => p.Name).ToList();
+            PresetComboBox.ItemsSource = presetNames;
+            int idx = presetNames.FindIndex(n => string.Equals(n, _currentConfig.ActivePreset, StringComparison.OrdinalIgnoreCase));
+            PresetComboBox.SelectedIndex = idx >= 0 ? idx : 0;
+
+            int intervalIdx = Array.IndexOf(IntervalOptionsMs, _currentConfig.IntervalMs);
+            if (intervalIdx >= 0)
+            {
+                IntervalComboBox.SelectedIndex = intervalIdx;
+            }
+        }
+        finally
+        {
+            _suppressSelectionEvents = false;
+        }
+    }
+
+    private void SyncStatusControls()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        var loc = _services.Localizer;
+        bool running = _currentStatus?.Running ?? false;
+        StatusText.Text = running ? loc["PingTracer.Status.Running"] : loc["PingTracer.Status.Stopped"];
+        StatusDot.Fill = StatusVisualHelper.GetStateBrush(running ? ProbeStateKind.Healthy : ProbeStateKind.Unknown);
+        ToggleRunningButton.Content = running ? loc["PingTracer.Action.Stop"] : loc["PingTracer.Action.Start"];
+    }
+
+    private void RenderChartAndTable()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        var loc = _services.Localizer;
+        long nowMs = _currentStatus?.NowMs > 0
+            ? _currentStatus.NowMs
+            : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long sinceMs = nowMs - _selectedWindowMs;
+
+        IReadOnlyList<PingMonTargetStatus> targets = _currentStatus?.Targets ?? [];
+        List<ChartTargetSeries> chartSeries = new(targets.Count);
+        _statsRows.Clear();
+
+        for (int i = 0; i < targets.Count; i++)
+        {
+            PingMonTargetStatus target = targets[i];
+            Windows.UI.Color color = LatencyChart.GetColorForTargetIndex(i);
+            IReadOnlyList<PingSamplePoint> windowSamples = _seriesBuffer.GetSamples(target.Id, sinceMs);
+
+            string displayName = string.IsNullOrWhiteSpace(target.Display) ? target.Id : target.Display;
+            chartSeries.Add(new ChartTargetSeries(target.Id, displayName, color, windowSamples));
+
+            ComputedPingStats stats = windowSamples.Count > 0
+                ? PingStatsCalculator.Compute(windowSamples)
+                : new ComputedPingStats(
+                    target.Stats.Sent,
+                    target.Stats.Ok,
+                    target.Stats.Failed,
+                    target.Stats.LossPct,
+                    target.Stats.LastMs,
+                    target.Stats.AvgMs,
+                    target.Stats.MinMs,
+                    target.Stats.MaxMs,
+                    target.Stats.JitterMs);
+
+            _statsRows.Add(new PingStatsRow
+            {
+                Id = target.Id,
+                DisplayName = displayName,
+                SwatchBrush = new SolidColorBrush(color),
+                CurrentText = FormatMs(stats.CurrentMs),
+                AvgText = FormatMs(stats.AvgMs),
+                MinText = FormatMs(stats.MinMs),
+                MaxText = FormatMs(stats.MaxMs),
+                JitterText = FormatMs(stats.JitterMs),
+                LossText = $"{stats.LossPct.ToString("0.0", CultureInfo.CurrentCulture)}%",
+                RemoveAutomationName = $"{loc["PingTracer.Action.RemoveTarget"]} {displayName}"
+            });
+        }
+
+        LatencyChart.UpdateData(
+            chartSeries,
+            _selectedWindowMs,
+            nowMs,
+            loc["PingTracer.Chart.LossTimeout"],
+            loc["PingTracer.Chart.Empty"]);
+    }
+
+    private static string FormatMs(double value) =>
+        value >= 0 ? $"{value.ToString("0.0", CultureInfo.CurrentCulture)} ms" : "--";
+
+    private void ShowError(string message)
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        FeedbackInfoBar.Severity = InfoBarSeverity.Error;
+        FeedbackInfoBar.Title = _services.Localizer["PingTracer.Error.Title"];
+        FeedbackInfoBar.Message = message;
+        FeedbackInfoBar.IsOpen = true;
+    }
+
+    private void ShowSuccess(string message)
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        FeedbackInfoBar.Severity = InfoBarSeverity.Success;
+        FeedbackInfoBar.Title = _services.Localizer["PingTracer.Title"];
+        FeedbackInfoBar.Message = message;
+        FeedbackInfoBar.IsOpen = true;
+    }
+
+    private async void ToggleRunningButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        FeedbackInfoBar.IsOpen = false;
+        try
+        {
+            bool running = _currentStatus?.Running ?? false;
+            PingMonStatus status = running
+                ? await _services.ApiClient.StopPingMonAsync(_pageCts?.Token ?? CancellationToken.None)
+                : await _services.ApiClient.StartPingMonAsync(_pageCts?.Token ?? CancellationToken.None);
+            ApplyStatusAndEnsureHistory(status);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
+    }
+
+    private async void PresetComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSelectionEvents || _services is null || _currentConfig is null)
+        {
+            return;
+        }
+
+        if (PresetComboBox.SelectedItem is not string presetName ||
+            string.Equals(presetName, _currentConfig.ActivePreset, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _currentConfig.ActivePreset = presetName;
+        await SaveConfigAsync(_currentConfig);
+    }
+
+    private async void IntervalComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSelectionEvents || _services is null || _currentConfig is null)
+        {
+            return;
+        }
+
+        int idx = IntervalComboBox.SelectedIndex;
+        if (idx < 0 || idx >= IntervalOptionsMs.Length)
+        {
+            return;
+        }
+
+        int nextInterval = IntervalOptionsMs[idx];
+        if (_currentConfig.IntervalMs == nextInterval)
+        {
+            return;
+        }
+
+        _currentConfig.IntervalMs = nextInterval;
+        await SaveConfigAsync(_currentConfig);
+    }
+
+    private void WindowComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSelectionEvents)
+        {
+            return;
+        }
+
+        int idx = WindowComboBox.SelectedIndex;
+        if (idx >= 0 && idx < WindowOptionsMs.Length)
+        {
+            _selectedWindowMs = WindowOptionsMs[idx];
+            RenderChartAndTable();
+        }
+    }
+
+    private async Task SaveConfigAsync(PingMonConfig updated)
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        FeedbackInfoBar.IsOpen = false;
+        try
+        {
+            _currentConfig = await _services.ApiClient.SavePingMonConfigAsync(
+                updated,
+                _pageCts?.Token ?? CancellationToken.None);
+            SyncConfigControls();
+
+            PingMonStatus status = await _services.ApiClient.GetPingMonStatusAsync(
+                _pageCts?.Token ?? CancellationToken.None);
+            ApplyStatusAndEnsureHistory(status);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
+    }
+
+    private void NewTargetTextBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            AddTargetButton_Click(sender, new RoutedEventArgs());
+        }
+    }
+
+    private async void AddTargetButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_services is null || _currentConfig is null)
+        {
+            return;
+        }
+
+        string target = NewTargetTextBox.Text.Trim();
+        if (string.IsNullOrEmpty(target))
+        {
+            ShowError(_services.Localizer["PingTracer.Error.EmptyTarget"]);
+            return;
+        }
+
+        PingPreset? active = _currentConfig.Presets.FirstOrDefault(
+            p => string.Equals(p.Name, _currentConfig.ActivePreset, StringComparison.OrdinalIgnoreCase));
+        if (active is null)
+        {
+            return;
+        }
+
+        if (active.Targets.Any(t => string.Equals(t, target, StringComparison.OrdinalIgnoreCase)))
+        {
+            ShowError(_services.Localizer["PingTracer.Error.DuplicateTarget"]);
+            return;
+        }
+
+        active.Targets.Add(target);
+        NewTargetTextBox.Text = string.Empty;
+        await SaveConfigAsync(_currentConfig);
+    }
+
+    private async void RemoveTargetButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_services is null || _currentConfig is null || sender is not Button btn || btn.Tag is not string targetId)
+        {
+            return;
+        }
+
+        PingPreset? active = _currentConfig.Presets.FirstOrDefault(
+            p => string.Equals(p.Name, _currentConfig.ActivePreset, StringComparison.OrdinalIgnoreCase));
+        if (active is null)
+        {
+            return;
+        }
+
+        if (active.Targets.Count <= 1)
+        {
+            ShowError(_services.Localizer["PingTracer.Error.LastTarget"]);
+            return;
+        }
+
+        active.Targets.RemoveAll(t => string.Equals(t, targetId, StringComparison.OrdinalIgnoreCase));
+        await SaveConfigAsync(_currentConfig);
+    }
+
+    private async void SavePresetButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        string name = PresetNameTextBox.Text.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            ShowError(_services.Localizer["PingTracer.Error.PresetNameRequired"]);
+            return;
+        }
+
+        FeedbackInfoBar.IsOpen = false;
+        try
+        {
+            _currentConfig = await _services.ApiClient.SavePingMonPresetAsync(
+                name,
+                targets: null,
+                _pageCts?.Token ?? CancellationToken.None);
+            PresetNameTextBox.Text = string.Empty;
+            SyncConfigControls();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
+    }
+
+    private async void DeletePresetButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_services is null || _currentConfig is null)
+        {
+            return;
+        }
+
+        string selected = PresetComboBox.SelectedItem as string ?? _currentConfig.ActivePreset;
+        if (string.Equals(selected, "Default", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowError(_services.Localizer["PingTracer.Error.CannotDeleteDefault"]);
+            return;
+        }
+
+        FeedbackInfoBar.IsOpen = false;
+        try
+        {
+            _currentConfig = await _services.ApiClient.DeletePingMonPresetAsync(
+                selected,
+                _pageCts?.Token ?? CancellationToken.None);
+            SyncConfigControls();
+
+            PingMonStatus status = await _services.ApiClient.GetPingMonStatusAsync(
+                _pageCts?.Token ?? CancellationToken.None);
+            ApplyStatusAndEnsureHistory(status);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
+    }
+
+    private async void ExportCsvButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        FeedbackInfoBar.IsOpen = false;
+        try
+        {
+            string csvContent = await _services.ApiClient.ExportPingMonCsvAsync(
+                _pageCts?.Token ?? CancellationToken.None);
+
+            FileSavePicker picker = new()
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = $"pingmon-{DateTime.Now:yyyyMMdd-HHmmss}"
+            };
+            picker.FileTypeChoices.Add("CSV", [".csv"]);
+
+            Window? mainWindow = _services.WindowManager.MainWindow;
+            if (mainWindow is not null)
+            {
+                nint hwnd = WindowNative.GetWindowHandle(mainWindow);
+                InitializeWithWindow.Initialize(picker, hwnd);
+            }
+
+            StorageFile? file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            await FileIO.WriteTextAsync(file, csvContent, Windows.Storage.Streams.UnicodeEncoding.Utf8);
+            ShowSuccess(_services.Localizer["PingTracer.Export.Success"]);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
     }
 }

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="TsundereRoute.UI.Pages.PingTracer.PingLatencyChart"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="240" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Legend -->
+        <StackPanel
+            x:Name="LegendPanel"
+            Grid.Row="0"
+            Orientation="Vertical"
+            Spacing="6" />
+
+        <!-- Chart Plot Area -->
+        <Grid Grid.Row="1" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="48" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Y-Axis Labels -->
+            <Grid Grid.Column="0">
+                <TextBlock
+                    x:Name="YMaxText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top" />
+                <TextBlock
+                    x:Name="YMidText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center" />
+                <TextBlock
+                    x:Name="YMinText"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Text="0 ms" />
+            </Grid>
+
+            <!-- Plot Canvas -->
+            <Border
+                Grid.Column="1"
+                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="6">
+                <Grid>
+                    <Canvas
+                        x:Name="PlotCanvas"
+                        SizeChanged="PlotCanvas_SizeChanged" />
+                    <TextBlock
+                        x:Name="EmptyOverlayText"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        TextWrapping="Wrap"
+                        Margin="16" />
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- X-Axis Time Labels -->
+        <Grid Grid.Row="2" Margin="56,0,0,0">
+            <TextBlock
+                x:Name="XStartText"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                HorizontalAlignment="Left" />
+            <TextBlock
+                x:Name="XMidText"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                HorizontalAlignment="Center" />
+            <TextBlock
+                x:Name="XEndText"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                HorizontalAlignment="Right"
+                Text="Now" />
+        </Grid>
+    </Grid>
+</UserControl>
