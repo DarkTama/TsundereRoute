@@ -124,7 +124,15 @@
                             Style="{StaticResource BodyTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextWrapping="Wrap" />
-                        <Button x:Name="ExportDiagnosticsButton" Click="ExportDiagnosticsButton_Click" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ExportDiagnosticsButton" Click="ExportDiagnosticsButton_Click" />
+                            <Button x:Name="OpenLogFolderButton" Click="OpenLogFolderButton_Click" />
+                        </StackPanel>
+                        <InfoBar
+                            x:Name="LogFolderInfoBar"
+                            Severity="Warning"
+                            IsOpen="False"
+                            IsClosable="True" />
                         <TextBlock
                             x:Name="DiagnosticsStatusText"
                             Style="{StaticResource CaptionTextBlockStyle}"
@@ -181,6 +189,26 @@
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <TextBlock x:Name="ReportIssueLinkText" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextWrapping="Wrap" />
                                         <TextBlock Text="GitHub Issues" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                            </HyperlinkButton>
+                            <HyperlinkButton
+                                x:Name="PrivacyPolicyLink"
+                                NavigateUri="https://github.com/DarkTama/TsundereRoute/blob/main/PRIVACY.md"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Padding="12,10">
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE72E;" FontSize="18" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock x:Name="PrivacyPolicyLinkText" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextWrapping="Wrap" />
+                                        <TextBlock Text="PRIVACY.md" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                                     </StackPanel>
                                     <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                 </Grid>
