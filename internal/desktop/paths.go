@@ -6,10 +6,14 @@ package desktop
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // AppName is used for the scheduled task, mutex and data folder names.
 const AppName = "TsundereRoute"
+
+// UIExeName is the filename of the native WinUI 3 companion executable.
+const UIExeName = "TsundereRoute.UI.exe"
 
 // ResolveConfigPath picks the config file location.
 //
@@ -63,4 +67,44 @@ func OpenLogFile() (*os.File, string, error) {
 	}
 	f, err := os.OpenFile(p, flags, 0o644)
 	return f, p, err
+}
+
+// FindUIExecutable locates TsundereRoute.UI.exe using the standard resolution order.
+func FindUIExecutable() (string, bool) {
+	exeDir := ""
+	if exe, err := os.Executable(); err == nil {
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+		exeDir = filepath.Dir(exe)
+	}
+	return ResolveUIExePath(exeDir, os.Getenv, func(p string) bool {
+		fi, err := os.Stat(p)
+		return err == nil && !fi.IsDir()
+	})
+}
+
+// ResolveUIExePath resolves the native UI executable path in priority order:
+//  1. TSUNDEREROUTE_UI_PATH environment variable
+//  2. <exeDir>\ui\TsundereRoute.UI.exe (installer layout)
+//  3. <exeDir>\TsundereRoute.UI.exe
+func ResolveUIExePath(exeDir string, getenv func(string) string, exists func(string) bool) (string, bool) {
+	if getenv != nil {
+		env := strings.Trim(strings.TrimSpace(getenv("TSUNDEREROUTE_UI_PATH")), `"`)
+		if env != "" && exists(env) {
+			return env, true
+		}
+	}
+	if exeDir != "" {
+		candidates := []string{
+			filepath.Join(exeDir, "ui", UIExeName),
+			filepath.Join(exeDir, UIExeName),
+		}
+		for _, c := range candidates {
+			if exists(c) {
+				return c, true
+			}
+		}
+	}
+	return "", false
 }

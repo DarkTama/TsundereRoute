@@ -13,8 +13,13 @@ func RelaunchElevated(args []string) error           { return errors.New("not su
 func AcquireSingleInstance() (*SingleInstance, bool) { return &SingleInstance{}, true }
 func (s *SingleInstance) Release()                   {}
 func OpenURL(url string) error                       { return errors.New("not supported") }
-func HideOwnConsole()                                {}
-func AttachParentConsole()                           {}
-func SystemLanguage() string                         { return "en" }
-func AutostartEnabled() bool                         { return false }
-func SetAutostart(enabled bool) error                { return errors.New("not supported") }
+func LaunchUnelevated(exe string, args []string) error {
+	return errors.New("not supported")
+}
+func HideOwnConsole()                  {}
+func AttachParentConsole()             {}
+func HasConsole() bool                 { return true }
+func MessageBox(title, text string)    {}
+func SystemLanguage() string           { return "en" }
+func AutostartEnabled() bool           { return false }
+func SetAutostart(enabled bool) error  { return errors.New("not supported") }

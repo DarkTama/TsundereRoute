@@ -1,3 +1,7 @@
+// Build GUI binary (no console window when launched from Explorer; attaches to
+// parent console when invoked from a terminal):
+//
+//	go build -ldflags "-H=windowsgui" -o TsundereRoute.exe ./cmd/tsundereroute
 package main
 
 import (
@@ -5,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,9 +18,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -28,52 +33,105 @@ import (
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
 	"github.com/DarkTama/TsundereRoute/internal/server"
+	"github.com/DarkTama/TsundereRoute/internal/tray"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
 )
 
 const version = "1.0.0"
 
-const banner = `
-  __     ___                     _                ____             _        
-  \ \   / / |_ ___ _   _ _ __   __| | ___ _ __ ___ |  _ \ ___  _   _| |_ ___  
-   \ \ / /| __/ __| | | | '_ \ / _` + "`" + ` |/ _ \ '__/ _ \| |_) / _ \| | | | __/ _ \ 
-    \ V / | |_\__ \ |_| | | | | (_| |  __/ | |  __/|  _ < (_) | |_| | ||  __/ 
-     \_/   \__|___/\__,_|_| |_|\__,_|\___|_|  \___||_| \_\___/ \__,_|\__\___| 
-                                                                               
-   🎀 "I-it's not like I wanted to use your mobile hotspot or anything, b-baka!
-      Ethernet just went down...!"
-`
-
 func main() {
+	desktop.AttachParentConsole()
+
 	configPathFlag := flag.String("config", config.DefaultConfigFileName, "Path to configuration file")
-	portFlag := flag.Int("port", 0, "Override HTTP web dashboard port (e.g. 9099)")
+	portFlag := flag.Int("port", 0, "Override HTTP API server port (e.g. 9099)")
 	primaryFlag := flag.String("primary", "", "Override primary adapter name (e.g. 'Ethernet')")
 	secondaryFlag := flag.String("secondary", "", "Override secondary adapter name (e.g. 'Wi-Fi')")
 	actionFlag := flag.String("action", "", "Execute action command and forward to running daemon (e.g. 'switch_secondary', 'tsundereroute://action?cmd=switch_secondary')")
 	versionFlag := flag.Bool("version", false, "Show version and exit")
+	noElevateFlag := flag.Bool("no-elevate", false, "Skip UAC elevation (for development and testing)")
+	_ = flag.Bool("background", false, "Start in background tray mode")
 
 	flag.Parse()
+
+	configExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "config" {
+			configExplicit = true
+		}
+	})
 
 	if *versionFlag {
 		fmt.Printf("TsundereRoute v%s (Windows Automatic Failover Router)\n", version)
 		os.Exit(0)
 	}
 
-	// Ensure config file directory exists and load config
-	cfgPath := *configPathFlag
-	if !filepath.IsAbs(cfgPath) {
-		cwd, err := os.Getwd()
-		if err == nil {
-			cfgPath = filepath.Join(cwd, cfgPath)
-		}
+	if *actionFlag != "" {
+		forwardAction(*actionFlag)
+		os.Exit(0)
 	}
 
+	i18n.SetSystemDefault(desktop.SystemLanguage())
+
+	// 1. Ensure Administrator privileges (unless -no-elevate is set).
+	isAdmin := routing.IsElevated()
+	if !isAdmin && !*noElevateFlag {
+		err := desktop.RelaunchElevated(os.Args[1:])
+		if errors.Is(err, desktop.ErrElevationCancelled) {
+			lang := i18n.Resolve("")
+			desktop.MessageBox(
+				i18n.T(lang, "elevation.cancelled.title"),
+				i18n.T(lang, "elevation.cancelled.body"),
+			)
+			os.Exit(1)
+		}
+		if err != nil {
+			desktop.MessageBox("TsundereRoute", fmt.Sprintf("Failed to elevate: %v", err))
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	// 2. Single instance: if already running, surface the UI and exit.
+	inst, ok := desktop.AcquireSingleInstance()
+	if !ok {
+		if uiExe, found := desktop.FindUIExecutable(); found {
+			if err := desktop.LaunchUnelevated(uiExe, []string{"--show"}); err != nil {
+				log.Printf("⚠️  Failed to launch UI: %v", err)
+			}
+		} else {
+			lang := i18n.Resolve("")
+			desktop.MessageBox(
+				i18n.T(lang, "ui.missing.title"),
+				i18n.T(lang, "ui.missing.body"),
+			)
+		}
+		os.Exit(0)
+	}
+	defer inst.Release()
+
+	// 3. Hide own console window when started from Explorer (for non-windowsgui builds).
+	desktop.HideOwnConsole()
+
+	// 4. Write logs to file (and stdout when attached to a console).
+	if logFile, logPath, err := desktop.OpenLogFile(); err == nil {
+		defer logFile.Close()
+		if desktop.HasConsole() {
+			log.SetOutput(io.MultiWriter(os.Stdout, logFile))
+		} else {
+			log.SetOutput(logFile)
+		}
+		log.Printf("TsundereRoute v%s starting (log: %s, admin: %v)", version, logPath, isAdmin)
+	} else {
+		log.Printf("⚠️  Could not open log file: %v", err)
+	}
+
+	// Load configuration
+	cfgPath := desktop.ResolveConfigPath(*configPathFlag, configExplicit)
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		log.Fatalf("❌ Error loading config from %s: %v", cfgPath, err)
 	}
 
-	// Apply CLI overrides
 	if *portFlag > 0 {
 		host, _, err := net.SplitHostPort(cfg.ListenAddr)
 		if err != nil {
@@ -88,77 +146,15 @@ func main() {
 		cfg.SecondaryAdapter = *secondaryFlag
 	}
 
-	// Handle action command forwarding if -action flag is provided
-	if *actionFlag != "" {
-		cmd, ssid, err := notify.ParseAction(*actionFlag)
-		if err != nil {
-			log.Fatalf("❌ Invalid action argument %q: %v", *actionFlag, err)
-		}
-
-		rt, err := server.ReadRuntimeFile(desktop.DataDir())
-		if err != nil {
-			log.Fatalf("❌ Failed to read runtime.json from %s: %v", desktop.DataDir(), err)
-		}
-
-		payload, _ := json.Marshal(map[string]string{
-			"cmd":  cmd,
-			"ssid": ssid,
-		})
-
-		baseURL := strings.TrimRight(rt.BaseURL, "/")
-		if baseURL == "" {
-			baseURL = fmt.Sprintf("http://%s", cfg.ListenAddr)
-		}
-		targetURL := baseURL + "/api/action"
-		req, err := http.NewRequest(http.MethodPost, targetURL, bytes.NewReader(payload))
-		if err != nil {
-			log.Fatalf("❌ Failed to build action request: %v", err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+rt.Token)
-
-		client := &http.Client{Timeout: 5 * time.Second}
-		resp, err := client.Do(req)
-		if err != nil {
-			log.Fatalf("❌ Failed to forward action to daemon at %s: %v", targetURL, err)
-		}
-		defer resp.Body.Close()
-
-		respBody, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != http.StatusOK {
-			log.Fatalf("❌ Daemon returned error status %d: %s", resp.StatusCode, string(respBody))
-		}
-
-		fmt.Printf("✅ Action '%s' executed successfully!\n", cmd)
-		os.Exit(0)
-	}
-
-	fmt.Print(banner)
-	fmt.Printf(" Version: v%s\n\n", version)
-
-	// Check Administrator privileges
-	isAdmin := routing.IsElevated()
 	if !isAdmin {
-		fmt.Println("--------------------------------------------------------------------------------")
-		fmt.Println("⚠️  WARNING: Running WITHOUT Administrator privileges!")
-		fmt.Println("   Windows requires Administrator privileges to modify network interface metrics.")
-		fmt.Println("   Health probing and Web Dashboard will function normally, but automatic route")
-		fmt.Println("   metric failover will require running this executable as Administrator.")
-		fmt.Println("--------------------------------------------------------------------------------")
-		fmt.Println()
-	} else {
-		fmt.Println("🛡️  Running with Administrator privileges. Metric manipulation enabled.")
-		fmt.Println()
+		log.Println("⚠️  Running without Administrator privileges (monitoring only; route metric switching disabled).")
 	}
 
-	// Initialize components
 	if exePath, err := os.Executable(); err == nil {
 		if err := notify.RegisterProtocol(exePath); err != nil {
 			log.Printf("⚠️  Could not register 'tsundereroute://' protocol: %v", err)
 		}
 	}
-
-	i18n.SetSystemDefault(desktop.SystemLanguage())
 
 	tokenBytes := make([]byte, 32)
 	if _, err := rand.Read(tokenBytes); err != nil {
@@ -197,43 +193,104 @@ func main() {
 	}
 	defer server.RemoveRuntimeFile(dataDir)
 
-	// Start engine & probing
 	eng.Start()
 
-	// Register console close / logoff / shutdown hook so metrics are restored on abrupt exit
-	routing.RegisterShutdownHook(func() {
-		server.RemoveRuntimeFile(dataDir)
-		eng.Stop()
-		pmon.Close()
-	})
+	var stopOnce sync.Once
+	shutdown := func() {
+		stopOnce.Do(func() {
+			log.Println("[TsundereRoute] Shutting down and restoring route metrics...")
+			server.RemoveRuntimeFile(dataDir)
+			eng.Stop()
+			pmon.Close()
+			_ = srv.Close()
+		})
+	}
 
-	// Handle graceful shutdown
+	// Restore metrics on console close / logoff / system shutdown.
+	routing.RegisterShutdownHook(shutdown)
+
+	// Handle graceful console/signal shutdown.
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-
 	go func() {
 		sig := <-sigCh
-		fmt.Printf("\n[TsundereRoute] Received signal %v. Cleaning up...\n", sig)
-		fmt.Println("[TsundereRoute] \"Shutting down... N-not that I wanted to keep running for you anyway!\"")
-
-		// Restore network metrics
-		server.RemoveRuntimeFile(dataDir)
-		eng.Stop()
-		pmon.Close()
-		_ = srv.Close()
-
-		time.Sleep(500 * time.Millisecond)
-		fmt.Println("[TsundereRoute] Original metrics restored. Goodbye, baka!")
-		os.Exit(0)
+		log.Printf("[TsundereRoute] Received signal %v", sig)
+		shutdown()
+		tray.Quit()
 	}()
 
-	// Start Web Server
-	fmt.Printf("[TsundereRoute] Primary Adapter:   %s\n", cfg.PrimaryAdapter)
-	fmt.Printf("[TsundereRoute] Secondary Adapter: %s\n", cfg.SecondaryAdapter)
-	fmt.Printf("[TsundereRoute] Probe Interval:    %dms (Targets: %v)\n", cfg.ProbeIntervalMs, cfg.ProbeTargets)
-	fmt.Printf("[TsundereRoute] Web Dashboard:     http://%s\n\n", cfg.ListenAddr)
+	log.Printf("[TsundereRoute] Primary: %s | Secondary: %s | Interval: %dms | Targets: %v",
+		cfg.PrimaryAdapter, cfg.SecondaryAdapter, cfg.ProbeIntervalMs, cfg.ProbeTargets)
+	log.Printf("[TsundereRoute] Local API listening on http://%s", cfg.ListenAddr)
 
-	if err := srv.Start(); err != nil && err != syscall.EINTR {
-		log.Printf("Server exited: %v", err)
+	go func() {
+		if err := srv.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, syscall.EINTR) {
+			log.Printf("❌ API server exited: %v", err)
+			tray.Quit()
+		}
+	}()
+
+	launchUI := func(args ...string) error {
+		uiExe, found := desktop.FindUIExecutable()
+		if !found {
+			lang := i18n.Resolve(cfg.Clone().Language)
+			_ = notifier.Notify(notify.Notification{
+				Title:   i18n.T(lang, "ui.missing.title"),
+				Message: i18n.T(lang, "ui.missing.body"),
+			})
+			return fmt.Errorf("%s not found", desktop.UIExeName)
+		}
+		return desktop.LaunchUnelevated(uiExe, args)
 	}
+
+	tray.Run(tray.Deps{
+		Engine:   eng,
+		Config:   cfg,
+		LaunchUI: launchUI,
+		IsAdmin:  isAdmin,
+		OnQuit:   shutdown,
+	})
+}
+
+func forwardAction(rawAction string) {
+	cmd, ssid, err := notify.ParseAction(rawAction)
+	if err != nil {
+		log.Fatalf("❌ Invalid action argument %q: %v", rawAction, err)
+	}
+
+	rt, err := server.ReadRuntimeFile(desktop.DataDir())
+	if err != nil {
+		log.Fatalf("❌ Failed to read runtime.json from %s: %v", desktop.DataDir(), err)
+	}
+
+	payload, _ := json.Marshal(map[string]string{
+		"cmd":  cmd,
+		"ssid": ssid,
+	})
+
+	baseURL := strings.TrimRight(rt.BaseURL, "/")
+	if baseURL == "" {
+		baseURL = fmt.Sprintf("http://%s", config.DefaultConfig().ListenAddr)
+	}
+	targetURL := baseURL + "/api/action"
+	req, err := http.NewRequest(http.MethodPost, targetURL, bytes.NewReader(payload))
+	if err != nil {
+		log.Fatalf("❌ Failed to build action request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+rt.Token)
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Fatalf("❌ Failed to forward action to daemon at %s: %v", targetURL, err)
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		log.Fatalf("❌ Daemon returned error status %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	fmt.Printf("✅ Action '%s' executed successfully!\n", cmd)
 }

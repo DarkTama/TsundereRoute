@@ -5,8 +5,10 @@ package desktop
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -17,13 +19,18 @@ import (
 )
 
 var (
-	kernel32                  = windows.NewLazySystemDLL("kernel32.dll")
-	procGetConsoleWindow      = kernel32.NewProc("GetConsoleWindow")
-	procGetConsoleProcessList = kernel32.NewProc("GetConsoleProcessList")
-	procAttachConsole         = kernel32.NewProc("AttachConsole")
-	procGetUserDefaultUILang  = kernel32.NewProc("GetUserDefaultUILanguage")
-	user32                    = windows.NewLazySystemDLL("user32.dll")
-	procShowWindow            = user32.NewProc("ShowWindow")
+	kernel32                     = windows.NewLazySystemDLL("kernel32.dll")
+	procGetConsoleWindow         = kernel32.NewProc("GetConsoleWindow")
+	procGetConsoleProcessList    = kernel32.NewProc("GetConsoleProcessList")
+	procAttachConsole            = kernel32.NewProc("AttachConsole")
+	procGetUserDefaultUILang     = kernel32.NewProc("GetUserDefaultUILanguage")
+	user32                       = windows.NewLazySystemDLL("user32.dll")
+	procShowWindow               = user32.NewProc("ShowWindow")
+	procGetShellWindow           = user32.NewProc("GetShellWindow")
+	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
+	procMessageBoxW              = user32.NewProc("MessageBoxW")
+	advapi32                     = windows.NewLazySystemDLL("advapi32.dll")
+	procCreateProcessWithTokenW  = advapi32.NewProc("CreateProcessWithTokenW")
 )
 
 const (
@@ -31,6 +38,8 @@ const (
 	attachParentProc   = ^uint32(0) // ATTACH_PARENT_PROCESS (DWORD)-1
 	createNoWindow     = 0x08000000
 	langIndonesianMask = 0x21 // primary language id for Indonesian
+	mbOK               = 0x00000000
+	mbIconWarning      = 0x00000030
 )
 
 // RelaunchElevated starts a copy of this executable with the same arguments
@@ -73,7 +82,7 @@ func AcquireSingleInstance() (inst *SingleInstance, ok bool) {
 	name, _ := windows.UTF16PtrFromString(`Local\` + AppName + `-instance`)
 	h, err := windows.CreateMutex(nil, false, name)
 	if err != nil {
-		if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			if h != 0 {
 				_ = windows.CloseHandle(h)
 			}
@@ -100,6 +109,140 @@ func OpenURL(url string) error {
 	return cmd.Start() // explorer exits with 1 even on success; don't Wait
 }
 
+// LaunchUnelevated starts exe with args using the un-elevated desktop shell
+// token (GetShellWindow -> OpenProcessToken -> DuplicateTokenEx ->
+// CreateProcessWithTokenW). If shell-token launch fails, it logs a warning and
+// falls back to CreateProcess.
+func LaunchUnelevated(exe string, args []string) error {
+	if exe == "" {
+		return errors.New("executable path cannot be empty")
+	}
+	if err := launchWithShellToken(exe, args); err == nil {
+		return nil
+	} else {
+		log.Printf("⚠️  LaunchUnelevated: shell-token launch failed (%v); falling back to CreateProcess", err)
+	}
+	return launchNormal(exe, args)
+}
+
+func launchWithShellToken(exe string, args []string) error {
+	hwnd, _, _ := procGetShellWindow.Call()
+	if hwnd == 0 {
+		return errors.New("GetShellWindow returned null")
+	}
+
+	var shellPID uint32
+	_, _, _ = procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&shellPID)))
+	if shellPID == 0 {
+		return errors.New("GetWindowThreadProcessId returned 0")
+	}
+
+	procHandle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, shellPID)
+	if err != nil {
+		return fmt.Errorf("OpenProcess(%d): %w", shellPID, err)
+	}
+	defer windows.CloseHandle(procHandle)
+
+	var shellToken windows.Token
+	if err := windows.OpenProcessToken(procHandle, windows.TOKEN_DUPLICATE, &shellToken); err != nil {
+		return fmt.Errorf("OpenProcessToken: %w", err)
+	}
+	defer shellToken.Close()
+
+	var primaryToken windows.Token
+	if err := windows.DuplicateTokenEx(
+		shellToken,
+		windows.MAXIMUM_ALLOWED,
+		nil,
+		windows.SecurityImpersonation,
+		windows.TokenPrimary,
+		&primaryToken,
+	); err != nil {
+		return fmt.Errorf("DuplicateTokenEx: %w", err)
+	}
+	defer primaryToken.Close()
+
+	exePtr, cmdBuf, dirPtr, err := processLaunchParams(exe, args)
+	if err != nil {
+		return err
+	}
+
+	var si windows.StartupInfo
+	si.Cb = uint32(unsafe.Sizeof(si))
+	var pi windows.ProcessInformation
+
+	r1, _, callErr := procCreateProcessWithTokenW.Call(
+		uintptr(primaryToken),
+		0,
+		uintptr(unsafe.Pointer(exePtr)),
+		uintptr(unsafe.Pointer(&cmdBuf[0])),
+		0,
+		0,
+		uintptr(unsafe.Pointer(dirPtr)),
+		uintptr(unsafe.Pointer(&si)),
+		uintptr(unsafe.Pointer(&pi)),
+	)
+	if r1 == 0 {
+		return fmt.Errorf("CreateProcessWithTokenW: %w", callErr)
+	}
+	_ = windows.CloseHandle(pi.Process)
+	_ = windows.CloseHandle(pi.Thread)
+	return nil
+}
+
+func launchNormal(exe string, args []string) error {
+	exePtr, cmdBuf, dirPtr, err := processLaunchParams(exe, args)
+	if err != nil {
+		return err
+	}
+
+	var si windows.StartupInfo
+	si.Cb = uint32(unsafe.Sizeof(si))
+	var pi windows.ProcessInformation
+
+	if err := windows.CreateProcess(
+		exePtr,
+		&cmdBuf[0],
+		nil,
+		nil,
+		false,
+		0,
+		nil,
+		dirPtr,
+		&si,
+		&pi,
+	); err != nil {
+		return fmt.Errorf("CreateProcess: %w", err)
+	}
+	_ = windows.CloseHandle(pi.Process)
+	_ = windows.CloseHandle(pi.Thread)
+	return nil
+}
+
+func processLaunchParams(exe string, args []string) (*uint16, []uint16, *uint16, error) {
+	exePtr, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cmdLine := joinArgs(append([]string{exe}, args...))
+	cmdBuf, err := windows.UTF16FromString(cmdLine)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	dirPtr, err := windows.UTF16PtrFromString(filepath.Dir(exe))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return exePtr, cmdBuf, dirPtr, nil
+}
+
+// MessageBox displays a modal Windows message box.
+func MessageBox(title, text string) {
+	tPtr, _ := windows.UTF16PtrFromString(title)
+	bPtr, _ := windows.UTF16PtrFromString(text)
+	_, _, _ = procMessageBoxW.Call(0, uintptr(unsafe.Pointer(bPtr)), uintptr(unsafe.Pointer(tPtr)), mbOK|mbIconWarning)
+}
+
 // HideOwnConsole hides the console window when this process is the only one
 // attached to it (i.e. it was started by double-click / autostart, not from a
 // terminal). Builds made with -H windowsgui have no console and skip this.
@@ -115,20 +258,43 @@ func HideOwnConsole() {
 	}
 }
 
+func isValidStdHandle(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	t, err := windows.GetFileType(windows.Handle(f.Fd()))
+	return err == nil && t != windows.FILE_TYPE_UNKNOWN
+}
+
 // AttachParentConsole lets a -H windowsgui build print to the terminal it was
-// started from (for -version / -action / -h).
+// started from (for -version / -action / -h) without clobbering redirected
+// stdout/stderr pipes or files.
 func AttachParentConsole() {
-	hwnd, _, _ := procGetConsoleWindow.Call()
-	if hwnd != 0 {
+	stdoutValid := isValidStdHandle(os.Stdout)
+	stderrValid := isValidStdHandle(os.Stderr)
+	if stdoutValid && stderrValid {
 		return
 	}
-	if r, _, _ := procAttachConsole.Call(uintptr(attachParentProc)); r == 0 {
-		return
+	hwnd, _, _ := procGetConsoleWindow.Call()
+	if hwnd == 0 {
+		if r, _, _ := procAttachConsole.Call(uintptr(attachParentProc)); r == 0 {
+			return
+		}
 	}
 	if f, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0); err == nil {
-		os.Stdout = f
-		os.Stderr = f
+		if !stdoutValid {
+			os.Stdout = f
+		}
+		if !stderrValid {
+			os.Stderr = f
+		}
 	}
+}
+
+// HasConsole reports whether this process has a writable console or redirected stdout.
+func HasConsole() bool {
+	hwnd, _, _ := procGetConsoleWindow.Call()
+	return hwnd != 0 || isValidStdHandle(os.Stdout)
 }
 
 // SystemLanguage returns "id" when the Windows display language is
@@ -176,10 +342,10 @@ func SetAutostart(enabled bool) error {
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
 	}
-	user := os.Getenv("USERDOMAIN") + `\` + os.Getenv("USERNAME")
+	u := currentWindowsUser()
 
 	xmlPath := filepath.Join(DataDir(), "autostart-task.xml")
-	if err := os.WriteFile(xmlPath, utf16WithBOM(taskXML(exe, user)), 0o644); err != nil {
+	if err := os.WriteFile(xmlPath, utf16WithBOM(taskXML(exe, u)), 0o644); err != nil {
 		return err
 	}
 	defer os.Remove(xmlPath)
@@ -192,9 +358,24 @@ func SetAutostart(enabled bool) error {
 	return nil
 }
 
+func currentWindowsUser() string {
+	domain := strings.TrimSpace(os.Getenv("USERDOMAIN"))
+	username := strings.TrimSpace(os.Getenv("USERNAME"))
+	if username != "" {
+		if domain != "" {
+			return domain + `\` + username
+		}
+		return username
+	}
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		return u.Username
+	}
+	return ""
+}
+
 func taskXML(exe, user string) string {
 	esc := func(s string) string {
-		r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
+		r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;")
 		return r.Replace(s)
 	}
 	return `<?xml version="1.0" encoding="UTF-16"?>
