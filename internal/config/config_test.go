@@ -20,8 +20,8 @@ func TestDefaultConfig(t *testing.T) {
 	if !cfg.AutoWifiRoaming {
 		t.Errorf("expected AutoWifiRoaming to be true by default")
 	}
-	if len(cfg.WifiPrioritySSIDs) == 0 {
-		t.Errorf("expected default WifiPrioritySSIDs to be non-empty")
+	if cfg.WifiPrioritySSIDs == nil {
+		t.Errorf("expected default WifiPrioritySSIDs to be an empty list, not nil")
 	}
 	if cfg.WifiFailoverThreshold != 3 {
 		t.Errorf("expected default WifiFailoverThreshold to be 3, got %d", cfg.WifiFailoverThreshold)

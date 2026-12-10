@@ -145,7 +145,7 @@ func TestEngineNoFailoverToDeadSecondary(t *testing.T) {
 
 func TestEngineTriggerWifiRateLimit(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.FallbackSSIDs = []string{"Hotspot"}
+	cfg.WifiPrioritySSIDs = []string{"Hotspot"}
 	prober := probe.NewProber(cfg, nil)
 	eng := NewEngine(cfg, nil, nil, prober)
 

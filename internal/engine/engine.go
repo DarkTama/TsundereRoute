@@ -79,6 +79,7 @@ type Engine struct {
 	fallbackSSID    string
 
 	subscribers  map[chan struct{}]struct{}
+	onModeChange func(Mode)
 }
 
 // Tsundere quote catalogs
@@ -159,7 +160,7 @@ func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wi
 		wifiMgr:      wifiMgr,
 		prober:       prober,
 		notifier:     n,
-		mode:         ModeAuto,
+		mode:         modeFromConfig(cfg.GetMode()),
 		activeLink:   LinkPrimary,
 		currentQuote: "TsundereRoute initialized! I-it's not like I'm doing this for your sake or anything!",
 		startTime:    time.Now(),
@@ -168,13 +169,40 @@ func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wi
 		subscribers:  make(map[chan struct{}]struct{}),
 	}
 
+	if e.mode == ModeForceSecondary {
+		e.activeLink = LinkSecondary
+	}
+
 	// Connect prober callback
 	prober.SetOnCycleDone(func(stats map[string]*probe.InterfaceStats) {
 		e.handleProbeCycle(stats)
 	})
 
-	e.addEvent("info", "System Initialized", "TsundereRoute engine started in Auto mode", e.currentQuote)
+	e.addEvent("info", "System Initialized", fmt.Sprintf("TsundereRoute engine started in %s mode", e.mode), e.currentQuote)
 	return e
+}
+
+func modeFromConfig(m string) Mode {
+	switch Mode(m) {
+	case ModeForcePrimary, ModeForceSecondary:
+		return Mode(m)
+	}
+	return ModeAuto
+}
+
+// SetOnModeChange registers a callback invoked (outside the engine lock) after
+// the user changes the routing mode, e.g. to persist it to disk.
+func (e *Engine) SetOnModeChange(fn func(Mode)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.onModeChange = fn
+}
+
+// Mode returns the current routing mode.
+func (e *Engine) Mode() Mode {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.mode
 }
 
 // SetNotifier updates the engine's notifier
@@ -270,11 +298,15 @@ func (e *Engine) Start() {
 	if e.metricMgr != nil {
 		e.metricMgr.BackupOriginalMetrics(cfg.PrimaryAdapter, cfg.SecondaryAdapter)
 
-		// Set initial primary priority if admin
+		// Set initial priority if admin (a restored "force Wi-Fi" mode starts on Wi-Fi)
 		if routing.IsElevated() {
+			pm, sm := cfg.PrimaryActiveMetric, cfg.SecondaryInactiveMetric
+			if e.mode == ModeForceSecondary {
+				pm, sm = cfg.PrimaryInactiveMetric, cfg.SecondaryActiveMetric
+			}
 			if err := e.metricMgr.ApplyPair(
-				cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
-				cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
+				cfg.PrimaryAdapter, pm,
+				cfg.SecondaryAdapter, sm,
 			); err != nil {
 				e.addEventLocked("error", "Metric Initialization Error", fmt.Sprintf("Failed to apply initial metrics: %v", err), "")
 			}
@@ -294,6 +326,20 @@ func (e *Engine) Stop() {
 
 // SetMode updates the engine mode ("auto", "force_primary", "force_secondary")
 func (e *Engine) SetMode(m Mode) error {
+	if err := e.setMode(m); err != nil {
+		return err
+	}
+	e.cfg.SetMode(string(m))
+	e.mu.RLock()
+	cb := e.onModeChange
+	e.mu.RUnlock()
+	if cb != nil {
+		cb(m)
+	}
+	return nil
+}
+
+func (e *Engine) setMode(m Mode) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -366,7 +412,7 @@ func (e *Engine) TriggerFallbackWifi() {
 	}
 
 	var targetProfile string
-	for _, ssid := range cfg.FallbackSSIDs {
+	for _, ssid := range cfg.WifiPrioritySSIDs {
 		if profileSet[ssid] {
 			targetProfile = ssid
 			break
@@ -406,24 +452,8 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 		profileSet[p] = true
 	}
 
-	// Priority list from config: wifi_priority_ssids first, then fallback_ssids
-	var candidates []string
-	candidates = append(candidates, cfg.WifiPrioritySSIDs...)
-	for _, fb := range cfg.FallbackSSIDs {
-		already := false
-		for _, c := range candidates {
-			if c == fb {
-				already = true
-				break
-			}
-		}
-		if !already {
-			candidates = append(candidates, fb)
-		}
-	}
-
 	var targetSSID string
-	for _, ssid := range candidates {
+	for _, ssid := range cfg.WifiPrioritySSIDs {
 		if ssid != currentSSID && (len(profileSet) == 0 || profileSet[ssid]) {
 			targetSSID = ssid
 			break
@@ -885,4 +915,47 @@ func (e *Engine) GetStatus() EngineStatus {
 		RecentEvents:      events,
 		InterfacesSystem:  sysIfaces,
 	}
+}
+
+// Summary is a cheap snapshot for the tray icon (no Wi-Fi or interface queries).
+type Summary struct {
+	Mode           Mode
+	ActiveLink     ActiveLink
+	FailoverPolicy string
+	PrimaryName    string
+	SecondaryName  string
+	PrimaryState   probe.ProbeState
+	SecondaryState probe.ProbeState
+	// LatencyMs is the latest probe latency of the link currently carrying traffic (0 if unknown).
+	LatencyMs float64
+	Pending   bool
+}
+
+// Summary returns a lightweight status snapshot.
+func (e *Engine) Summary() Summary {
+	e.mu.RLock()
+	sum := Summary{
+		Mode:       e.mode,
+		ActiveLink: e.activeLink,
+		Pending:    e.pendingRecommendation != nil,
+	}
+	e.mu.RUnlock()
+
+	cfg := e.cfg.Clone()
+	sum.FailoverPolicy = cfg.FailoverPolicy
+	sum.PrimaryName = cfg.PrimaryAdapter
+	sum.SecondaryName = cfg.SecondaryAdapter
+	if p := e.prober.GetStats(cfg.PrimaryAdapter); p != nil {
+		sum.PrimaryState = p.State
+		if sum.ActiveLink == LinkPrimary {
+			sum.LatencyMs = p.LatencyMs
+		}
+	}
+	if s := e.prober.GetStats(cfg.SecondaryAdapter); s != nil {
+		sum.SecondaryState = s.State
+		if sum.ActiveLink == LinkSecondary {
+			sum.LatencyMs = s.LatencyMs
+		}
+	}
+	return sum
 }

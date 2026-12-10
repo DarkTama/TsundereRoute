@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -25,8 +27,8 @@ type Config struct {
 	// SecondaryAdapter is the fallback network adapter name (e.g. "Wi-Fi")
 	SecondaryAdapter string `json:"secondary_adapter"`
 
-	// FallbackSSIDs lists Wi-Fi profiles/SSIDs to trigger connect when failing over
-	FallbackSSIDs []string `json:"fallback_ssids"`
+	// FallbackSSIDs is a legacy field. On load it is merged into WifiPrioritySSIDs and cleared.
+	FallbackSSIDs []string `json:"fallback_ssids,omitempty"`
 
 	// ProbeTargets are host:port or IP targets dialed to check health (e.g. "1.1.1.1:53", "8.8.8.8:53")
 	ProbeTargets []string `json:"probe_targets"`
@@ -54,9 +56,6 @@ type Config struct {
 
 	// SecondaryInactiveMetric is the interface metric assigned to secondary adapter when standby
 	SecondaryInactiveMetric int `json:"secondary_inactive_metric"`
-
-	// AutoFailover determines if the failover engine runs automatically
-	AutoFailover bool `json:"auto_failover"`
 
 	// AutoConnectFallbackWifi determines if TsundereRoute should attempt connecting to fallback SSIDs
 	AutoConnectFallbackWifi bool `json:"auto_connect_fallback_wifi"`
@@ -87,6 +86,13 @@ type Config struct {
 
 	// NotifyOnRecovery determines if a notification is sent when primary link recovers
 	NotifyOnRecovery bool `json:"notify_on_recovery"`
+
+	// Language is the UI/notification language: "en", "id", or "" (follow Windows display language)
+	Language string `json:"language"`
+
+	// Mode is the last routing mode chosen by the user: "auto", "force_primary" or "force_secondary".
+	// It is restored on the next launch.
+	Mode string `json:"mode"`
 }
 
 // DefaultConfig returns sensible default configurations
@@ -95,7 +101,6 @@ func DefaultConfig() *Config {
 		ListenAddr:              "127.0.0.1:9099",
 		PrimaryAdapter:          "Ethernet",
 		SecondaryAdapter:        "Wi-Fi",
-		FallbackSSIDs:           []string{"My_Phone_Hotspot", "Mobile Hotspot", "Hotspot"},
 		ProbeTargets:            []string{"1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53"},
 		ProbeIntervalMs:         2000,
 		ProbeTimeoutMs:          1500,
@@ -105,10 +110,9 @@ func DefaultConfig() *Config {
 		PrimaryInactiveMetric:   50,
 		SecondaryActiveMetric:   15,
 		SecondaryInactiveMetric: 60,
-		AutoFailover:            true,
 		AutoConnectFallbackWifi: true,
 		AutoWifiRoaming:         true,
-		WifiPrioritySSIDs:       []string{"Office_WiFi", "Home_WiFi", "My_Phone_Hotspot"},
+		WifiPrioritySSIDs:       []string{},
 		WifiFailoverThreshold:   3,
 		WifiRoamCooldownSec:     30,
 		PingMon:                 DefaultPingMon(),
@@ -116,6 +120,8 @@ func DefaultConfig() *Config {
 		EnableWindowsToast:      true,
 		ToastCooldownSec:        60,
 		NotifyOnRecovery:        true,
+		Language:                "",
+		Mode:                    "auto",
 	}
 }
 
@@ -128,7 +134,6 @@ func (c *Config) Clone() *Config {
 		ListenAddr:              c.ListenAddr,
 		PrimaryAdapter:          c.PrimaryAdapter,
 		SecondaryAdapter:        c.SecondaryAdapter,
-		FallbackSSIDs:           append([]string(nil), c.FallbackSSIDs...),
 		ProbeTargets:            append([]string(nil), c.ProbeTargets...),
 		ProbeIntervalMs:         c.ProbeIntervalMs,
 		ProbeTimeoutMs:          c.ProbeTimeoutMs,
@@ -138,7 +143,6 @@ func (c *Config) Clone() *Config {
 		PrimaryInactiveMetric:   c.PrimaryInactiveMetric,
 		SecondaryActiveMetric:   c.SecondaryActiveMetric,
 		SecondaryInactiveMetric: c.SecondaryInactiveMetric,
-		AutoFailover:            c.AutoFailover,
 		AutoConnectFallbackWifi: c.AutoConnectFallbackWifi,
 		AutoWifiRoaming:         c.AutoWifiRoaming,
 		WifiPrioritySSIDs:       append([]string(nil), c.WifiPrioritySSIDs...),
@@ -149,6 +153,8 @@ func (c *Config) Clone() *Config {
 		EnableWindowsToast:      c.EnableWindowsToast,
 		ToastCooldownSec:        c.ToastCooldownSec,
 		NotifyOnRecovery:        c.NotifyOnRecovery,
+		Language:                c.Language,
+		Mode:                    c.Mode,
 	}
 }
 
@@ -158,6 +164,8 @@ func (c *Config) UpdateFrom(newCfg *Config) error {
 	if len(newCfg.PingMon.Presets) == 0 {
 		newCfg.PingMon = c.PingMonSnapshot()
 	}
+	// The routing mode is owned by the engine (SetMode); a settings save must not reset it.
+	newCfg.Mode = c.GetMode()
 	if err := newCfg.Validate(); err != nil {
 		return err
 	}
@@ -168,7 +176,7 @@ func (c *Config) UpdateFrom(newCfg *Config) error {
 	c.ListenAddr = newCfg.ListenAddr
 	c.PrimaryAdapter = newCfg.PrimaryAdapter
 	c.SecondaryAdapter = newCfg.SecondaryAdapter
-	c.FallbackSSIDs = append([]string(nil), newCfg.FallbackSSIDs...)
+	c.FallbackSSIDs = nil
 	c.ProbeTargets = append([]string(nil), newCfg.ProbeTargets...)
 	c.ProbeIntervalMs = newCfg.ProbeIntervalMs
 	c.ProbeTimeoutMs = newCfg.ProbeTimeoutMs
@@ -178,7 +186,6 @@ func (c *Config) UpdateFrom(newCfg *Config) error {
 	c.PrimaryInactiveMetric = newCfg.PrimaryInactiveMetric
 	c.SecondaryActiveMetric = newCfg.SecondaryActiveMetric
 	c.SecondaryInactiveMetric = newCfg.SecondaryInactiveMetric
-	c.AutoFailover = newCfg.AutoFailover
 	c.AutoConnectFallbackWifi = newCfg.AutoConnectFallbackWifi
 	c.AutoWifiRoaming = newCfg.AutoWifiRoaming
 	c.WifiPrioritySSIDs = append([]string(nil), newCfg.WifiPrioritySSIDs...)
@@ -189,8 +196,23 @@ func (c *Config) UpdateFrom(newCfg *Config) error {
 	c.EnableWindowsToast = newCfg.EnableWindowsToast
 	c.ToastCooldownSec = newCfg.ToastCooldownSec
 	c.NotifyOnRecovery = newCfg.NotifyOnRecovery
+	c.Language = newCfg.Language
 
 	return nil
+}
+
+// GetMode returns the persisted routing mode.
+func (c *Config) GetMode() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Mode
+}
+
+// SetMode records the routing mode so it survives restarts.
+func (c *Config) SetMode(mode string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Mode = mode
 }
 
 // Validate checks configuration values for sanity
@@ -204,9 +226,11 @@ func (c *Config) Validate() error {
 	if c.SecondaryAdapter == "" {
 		return errors.New("secondary_adapter cannot be empty")
 	}
+	c.ProbeTargets = normalizeProbeTargets(c.ProbeTargets)
 	if len(c.ProbeTargets) == 0 {
 		return errors.New("at least one probe_target is required")
 	}
+	c.migrateFallbackSSIDs()
 	if c.ProbeIntervalMs < 500 {
 		return errors.New("probe_interval_ms must be at least 500ms")
 	}
@@ -237,7 +261,61 @@ func (c *Config) Validate() error {
 	if c.ToastCooldownSec < 0 {
 		c.ToastCooldownSec = 60
 	}
+	switch c.Language {
+	case "", "en", "id":
+	default:
+		return errors.New("language must be 'en', 'id' or empty (auto)")
+	}
+	switch c.Mode {
+	case "auto", "force_primary", "force_secondary":
+	case "":
+		c.Mode = "auto"
+	default:
+		return errors.New("mode must be 'auto', 'force_primary' or 'force_secondary'")
+	}
 	return c.PingMon.Validate()
+}
+
+// normalizeProbeTargets trims entries, drops blanks and duplicates, and adds the
+// default DNS port 53 to entries given without a port (e.g. "1.1.1.1").
+func normalizeProbeTargets(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, t := range in {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			continue
+		}
+		if _, _, err := net.SplitHostPort(t); err != nil {
+			t = net.JoinHostPort(strings.Trim(t, "[]"), "53")
+		}
+		if seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	return out
+}
+
+// migrateFallbackSSIDs folds the legacy fallback_ssids list into the end of
+// wifi_priority_ssids (keeping order, skipping duplicates) and clears it.
+func (c *Config) migrateFallbackSSIDs() {
+	if len(c.FallbackSSIDs) == 0 {
+		return
+	}
+	seen := make(map[string]bool, len(c.WifiPrioritySSIDs))
+	for _, s := range c.WifiPrioritySSIDs {
+		seen[s] = true
+	}
+	for _, s := range c.FallbackSSIDs {
+		s = strings.TrimSpace(s)
+		if s != "" && !seen[s] {
+			seen[s] = true
+			c.WifiPrioritySSIDs = append(c.WifiPrioritySSIDs, s)
+		}
+	}
+	c.FallbackSSIDs = nil
 }
 
 // Load loads config from JSON file; if file does not exist, it saves DefaultConfig() and returns it

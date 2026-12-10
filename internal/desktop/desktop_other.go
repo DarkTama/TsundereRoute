@@ -1,0 +1,20 @@
+//go:build !windows
+
+package desktop
+
+import "errors"
+
+// ErrElevationCancelled is returned when the user dismisses the UAC prompt.
+var ErrElevationCancelled = errors.New("elevation cancelled by user")
+
+type SingleInstance struct{}
+
+func RelaunchElevated(args []string) error           { return errors.New("not supported") }
+func AcquireSingleInstance() (*SingleInstance, bool) { return &SingleInstance{}, true }
+func (s *SingleInstance) Release()                   {}
+func OpenURL(url string) error                       { return errors.New("not supported") }
+func HideOwnConsole()                                {}
+func AttachParentConsole()                           {}
+func SystemLanguage() string                         { return "en" }
+func AutostartEnabled() bool                         { return false }
+func SetAutostart(enabled bool) error                { return errors.New("not supported") }
