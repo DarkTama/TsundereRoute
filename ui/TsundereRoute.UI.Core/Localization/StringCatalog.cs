@@ -287,6 +287,10 @@ public static class StringCatalog
         ["Settings.Error.RangeThreshold"] = "Enter a whole number between 1 and 100.",
         ["Settings.Error.RangeWifiRoamCooldown"] = "Enter a whole number between 1 and 3600 sec.",
         ["Settings.Error.RangeToastCooldown"] = "Enter a whole number between 0 and 3600 sec.",
+        ["Settings.Section.PingTracer"] = "Ping Tracer",
+        ["Settings.HighPingLabel"] = "High ping limit",
+        ["Settings.HighPingDescription"] = "Latency above this is marked orange in Ping Tracer and the widget.",
+        ["Settings.Error.RangeHighPing"] = "Enter a whole number between 20 and 2000 ms.",
         ["Settings.Error.RangeMetric"] = "Enter a whole number between 1 and 9999.",
 
         ["About.Title"] = "About",
@@ -649,6 +653,10 @@ public static class StringCatalog
         ["Settings.Error.RangeThreshold"] = "Masukkan bilangan bulat antara 1 dan 100.",
         ["Settings.Error.RangeWifiRoamCooldown"] = "Masukkan bilangan bulat antara 1 dan 3600 detik.",
         ["Settings.Error.RangeToastCooldown"] = "Masukkan bilangan bulat antara 0 dan 3600 detik.",
+        ["Settings.Section.PingTracer"] = "Ping Tracer",
+        ["Settings.HighPingLabel"] = "Batas high ping",
+        ["Settings.HighPingDescription"] = "Latensi di atas angka ini ditandai oranye di Ping Tracer dan widget.",
+        ["Settings.Error.RangeHighPing"] = "Masukkan bilangan bulat antara 20 dan 2000 ms.",
         ["Settings.Error.RangeMetric"] = "Masukkan bilangan bulat antara 1 dan 9999.",
 
         ["About.Title"] = "Tentang",

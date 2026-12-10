@@ -123,6 +123,7 @@ public sealed partial class WidgetWindow : Window
         _sparklineTimer.Tick += OnSparklineTimerTick;
 
         _services.Localizer.LanguageChanged += OnLanguageChanged;
+        _services.HighPingLimitSaved += OnHighPingLimitSaved;
         _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
         AppWindow.Changed += OnAppWindowChanged;
         RootBorder.Loaded += OnRootBorderLoaded;
@@ -155,7 +156,22 @@ public sealed partial class WidgetWindow : Window
         _ = LoadHighPingThresholdAsync();
     }
 
-    /// <summary>Reads pingmon.high_ping_ms once; the default stays in place if the backend is unreachable.</summary>
+    private void OnHighPingLimitSaved(object? sender, int limitMs) => ApplyHighPingLimit(limitMs);
+
+    private void ApplyHighPingLimit(int limitMs)
+    {
+        int normalized = HighPingThreshold.Normalize(limitMs);
+        if (_isClosed || normalized == _highPingMs)
+        {
+            return;
+        }
+
+        _highPingMs = normalized;
+        UpdateLatencyDisplay();
+        RequestSparklineRepaint(forceImmediate: true);
+    }
+
+    /// <summary>Reads pingmon.high_ping_ms on open; the default stays in place if the backend is unreachable.</summary>
     private async Task LoadHighPingThresholdAsync()
     {
         try
@@ -166,15 +182,7 @@ public sealed partial class WidgetWindow : Window
                 return;
             }
 
-            int normalized = HighPingThreshold.Normalize(config.HighPingMs);
-            if (normalized == _highPingMs)
-            {
-                return;
-            }
-
-            _highPingMs = normalized;
-            UpdateLatencyDisplay();
-            RequestSparklineRepaint(forceImmediate: true);
+            ApplyHighPingLimit(config.HighPingMs);
         }
         catch (OperationCanceledException)
         {
@@ -1788,6 +1796,7 @@ public sealed partial class WidgetWindow : Window
         _pingMonSse.Dispose();
 
         _services.Localizer.LanguageChanged -= OnLanguageChanged;
+        _services.HighPingLimitSaved -= OnHighPingLimitSaved;
         _services.SummaryStore.PropertyChanged -= OnSummaryStorePropertyChanged;
         AppWindow.Changed -= OnAppWindowChanged;
         RootBorder.Loaded -= OnRootBorderLoaded;

@@ -635,6 +635,33 @@
                     </StackPanel>
                 </StackPanel>
 
+                <!-- Ping Tracer -->
+                <StackPanel Spacing="8">
+                    <TextBlock x:Name="PingTracerSectionHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                    <local:SettingsRowCard x:Name="HighPingCard" Glyph="&#xE9D9;">
+                        <StackPanel Spacing="4" HorizontalAlignment="Right">
+                            <NumberBox
+                                x:Name="HighPingBox"
+                                Width="160"
+                                Minimum="20"
+                                Maximum="2000"
+                                SpinButtonPlacementMode="Inline"
+                                ValidationMode="Disabled"
+                                SmallChange="10"
+                                LargeChange="50"
+                                ValueChanged="NumberBox_ValueChanged" />
+                            <TextBlock
+                                x:Name="HighPingErrorText"
+                                Visibility="Collapsed"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource StatusDownBrush}"
+                                TextWrapping="Wrap"
+                                MaxWidth="260" />
+                        </StackPanel>
+                    </local:SettingsRowCard>
+                </StackPanel>
+
                 <!-- Updates (UI preference, applies at once) -->
                 <StackPanel Spacing="8">
                     <TextBlock x:Name="UpdatesSectionHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />

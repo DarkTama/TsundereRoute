@@ -11,6 +11,7 @@ using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.PingTracer;
 using TsundereRoute.UI.Core.Services;
 using TsundereRoute.UI.Core.Updates;
+using TsundereRoute.UI.Core.Widget;
 using TsundereRoute.UI.Helpers;
 using TsundereRoute.UI.Pages.PingTracer;
 using TsundereRoute.UI.Services;
@@ -90,7 +91,8 @@ public sealed partial class PingTracerPage : Page
     private string? _eventsSignature;
 
     // The one place the high ping limit comes from.
-    private double HighPingLimitMs => PingHighLatency.DefaultLimitMs;
+    private double HighPingLimitMs =>
+        HighPingThreshold.Normalize(_currentConfig?.HighPingMs ?? HighPingThreshold.DefaultMs);
 
     public PingTracerPage()
     {
@@ -301,6 +303,7 @@ public sealed partial class PingTracerPage : Page
             await Task.WhenAll(cfgTask, statusTask);
 
             _currentConfig = cfgTask.Result;
+            _eventsSignature = null;
             SyncConfigControls();
             ApplyStatusAndEnsureHistory(statusTask.Result);
         }

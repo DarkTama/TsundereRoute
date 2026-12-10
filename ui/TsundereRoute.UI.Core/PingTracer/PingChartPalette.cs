@@ -32,10 +32,8 @@ public static class PingChartPalette
         new(130, 125, 0)     // 9: Olive (#827D00)
     ];
 
-    // RTO red and high-ping orange; the series colours above stay away from both.
+    // RTO red. High ping uses StatusHighPingBrush (App.xaml); the series colours stay away from both.
     public static RgbColor Critical(bool isDarkTheme) => isDarkTheme ? new(255, 107, 107) : new(196, 43, 28);
-
-    public static RgbColor Caution(bool isDarkTheme) => isDarkTheme ? new(247, 161, 74) : new(194, 94, 0);
 
     public static int Count => LightColors.Length;
 

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.PingTracer;
@@ -132,7 +133,7 @@ public class PingRtoReportTests
             }
 
             Assert.True(DeltaE2000(palette[i], PingChartPalette.Critical(isDark)) >= 20, $"Color {i} looks like RTO red");
-            Assert.True(DeltaE2000(palette[i], PingChartPalette.Caution(isDark)) >= 20, $"Color {i} looks like high ping orange");
+            Assert.True(DeltaE2000(palette[i], HighPingColor(isDark)) >= 20, $"Color {i} looks like high ping orange");
         }
     }
 
@@ -214,6 +215,24 @@ public class PingRtoReportTests
         Assert.Equal("Wi-Fi", LatencyReportBuilder.ConnectionName(summary with { ActiveLink = ActiveLinkKind.Secondary }, loc));
         Assert.Equal("None", LatencyReportBuilder.ConnectionName(summary, loc));
         Assert.Equal("—", LatencyReportBuilder.ConnectionName(null, loc));
+    }
+
+    // The orange lives in App.xaml (shared with the widget), so read it from there.
+    private static RgbColor HighPingColor(bool isDark)
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "TsundereRoute.UI", "App.xaml")))
+        {
+            dir = dir.Parent;
+        }
+
+        MatchCollection matches = Regex.Matches(
+            File.ReadAllText(Path.Combine(dir!.FullName, "TsundereRoute.UI", "App.xaml")),
+            "x:Key=\"StatusHighPingBrush\" Color=\"#([0-9A-Fa-f]{6})\"");
+        // Light theme dictionary first, then the dark ("Default") one.
+        Assert.Equal(2, matches.Count);
+        int rgb = Convert.ToInt32(matches[isDark ? 1 : 0].Groups[1].Value, 16);
+        return new RgbColor((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
     }
 
     private static double DeltaE2000(RgbColor x, RgbColor y)

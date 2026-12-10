@@ -26,6 +26,7 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 - High ping limit `pingmon.high_ping_ms` (default 100 ms, range 20 to 2000). The widget shows the latency number in caution orange above it and draws the part of the sparkline above it in orange; the red RTO bars are unchanged.
 - Settings adapter dropdowns hide virtual and tunnel adapters (Wi-Fi Direct, Bluetooth PAN, TAP/TUN, Hyper-V vEthernet, VPN) by default; a "Show all adapters" checkbox shows them. A configured adapter is always listed. `/api/adapters` now returns a `virtual` flag for this.
 - Ping Tracer marks timeouts on the chart (red dashed bridge and ✕ with a tooltip, red ticks on the time axis) and latency above the high ping limit (orange line, area and highlight).
+- "High ping limit" setting; a saved value applies to the open widget and Ping Tracer right away.
 - Ping Tracer shows a summary of the time range (connection, average loss, RTO events) and a list of RTO events, and can copy or save a 1200 px latency report image.
 
 ### Changed

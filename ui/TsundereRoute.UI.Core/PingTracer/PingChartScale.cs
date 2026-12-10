@@ -7,8 +7,6 @@ public readonly record struct PingSampleRange(int FirstIndex, int LastIndex);
 
 public static class PingHighLatency
 {
-    public const double DefaultLimitMs = 100;
-
     public static IReadOnlyList<PingSampleRange> FindRanges(IReadOnlyList<PingSamplePoint> samples, double limitMs)
     {
         List<PingSampleRange> ranges = new();

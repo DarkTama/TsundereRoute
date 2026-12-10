@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using TsundereRoute.UI.Core.PingTracer;
+using TsundereRoute.UI.Helpers;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 using Windows.UI;
@@ -30,7 +31,7 @@ internal static class LatencyReportImage
         SolidColorBrush Line,
         SolidColorBrush Chip,
         SolidColorBrush Critical,
-        SolidColorBrush Caution);
+        Brush Caution);
 
     private static SolidColorBrush Hex(uint rgb) =>
         new(Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
@@ -38,7 +39,7 @@ internal static class LatencyReportImage
     private static Palette PaletteFor(bool isDark)
     {
         SolidColorBrush critical = new(PingLatencyChart.ToColor(PingChartPalette.Critical(isDark)));
-        SolidColorBrush caution = new(PingLatencyChart.ToColor(PingChartPalette.Caution(isDark)));
+        Brush caution = StatusVisualHelper.GetHighPingBrush();
         return isDark
             ? new(Hex(0x202020), Hex(0x272727), Hex(0xFFFFFF), Hex(0xB8B8B8), Hex(0x383838), Hex(0x3A3A3A), Hex(0x2C2C2C), critical, caution)
             : new(Hex(0xFFFFFF), Hex(0xFAFAFA), Hex(0x1A1A1A), Hex(0x5C5C5C), Hex(0xE8E8E8), Hex(0xE0E0E0), Hex(0xF4F4F4), critical, caution);

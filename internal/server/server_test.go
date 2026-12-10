@@ -790,3 +790,28 @@ func TestHealthActiveUserAndQuitRefusedForService(t *testing.T) {
 		t.Fatalf("quit without handler: expected 403, got %d", rec.Code)
 	}
 }
+
+func TestSavingConfigUpdatesRunningPingMonSettings(t *testing.T) {
+	const testToken = "test-secret-token"
+	cfg := config.DefaultConfig()
+	eng := engine.NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil))
+	pmon := newTestPingMon()
+	defer pmon.Close()
+	srv := NewServer(cfg, filepath.Join(t.TempDir(), "tsundereroute.json"), eng, nil, pmon, WithToken(testToken))
+
+	next := cfg.Clone()
+	next.PingMon.HighPingMs = 250
+	body, err := json.Marshal(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, authedReq(http.MethodPost, "/api/config", testToken, bytes.NewReader(body)))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/config = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := pmon.Config().HighPingMs; got != 250 {
+		t.Fatalf("pingmon high_ping_ms after save = %d, want 250", got)
+	}
+}

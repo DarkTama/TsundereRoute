@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.Services;
+using TsundereRoute.UI.Core.Widget;
 
 namespace TsundereRoute.UI.Core.Settings;
 
@@ -52,6 +53,7 @@ public sealed class SettingsViewModel : ObservableObject
     private double _wifiFailoverThreshold = SensitivityPresets.Balanced.WifiFailoverThreshold;
     private double _wifiRoamCooldownSec = 30;
     private double _toastCooldownSec = 60;
+    private double _highPingMs = HighPingThreshold.DefaultMs;
     private double _primaryActiveMetric = 10;
     private double _primaryInactiveMetric = 50;
     private double _secondaryActiveMetric = 15;
@@ -456,6 +458,20 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>pingmon.high_ping_ms: the limit Ping Tracer and the widget mark in orange.</summary>
+    public double HighPingMs
+    {
+        get => _highPingMs;
+        set
+        {
+            if (SetProperty(ref _highPingMs, value))
+            {
+                OnPropertyChanged(nameof(HighPingErrorKey));
+                NotifyValidationAndDirty();
+            }
+        }
+    }
+
     public double PrimaryActiveMetric
     {
         get => _primaryActiveMetric;
@@ -549,6 +565,11 @@ public sealed class SettingsViewModel : ObservableObject
             ? null
             : "Settings.Error.RangeToastCooldown";
 
+    public string? HighPingErrorKey =>
+        SettingsValidator.IsValidIntegerInRange(_highPingMs, SettingsRanges.HighPingMsMin, SettingsRanges.HighPingMsMax)
+            ? null
+            : "Settings.Error.RangeHighPing";
+
     public string? PrimaryActiveMetricErrorKey =>
         SettingsValidator.IsValidIntegerInRange(_primaryActiveMetric, SettingsRanges.MetricMin, SettingsRanges.MetricMax)
             ? null
@@ -579,6 +600,7 @@ public sealed class SettingsViewModel : ObservableObject
         WifiFailoverThresholdErrorKey is not null ||
         WifiRoamCooldownErrorKey is not null ||
         ToastCooldownErrorKey is not null ||
+        HighPingErrorKey is not null ||
         PrimaryActiveMetricErrorKey is not null ||
         PrimaryInactiveMetricErrorKey is not null ||
         SecondaryActiveMetricErrorKey is not null ||
@@ -797,6 +819,7 @@ public sealed class SettingsViewModel : ObservableObject
             WifiFailoverThreshold = SensitivityPresets.Balanced.WifiFailoverThreshold;
             WifiRoamCooldownSec = 30;
             ToastCooldownSec = 60;
+            HighPingMs = HighPingThreshold.DefaultMs;
             PrimaryActiveMetric = 10;
             PrimaryInactiveMetric = 50;
             SecondaryActiveMetric = 15;
@@ -967,6 +990,7 @@ public sealed class SettingsViewModel : ObservableObject
         WifiFailoverThreshold = cfg.WifiFailoverThreshold;
         WifiRoamCooldownSec = cfg.WifiRoamCooldownSec;
         ToastCooldownSec = cfg.ToastCooldownSec;
+        HighPingMs = cfg.PingMon.HighPingMs;
         PrimaryActiveMetric = cfg.PrimaryActiveMetric;
         PrimaryInactiveMetric = cfg.PrimaryInactiveMetric;
         SecondaryActiveMetric = cfg.SecondaryActiveMetric;
@@ -994,6 +1018,7 @@ public sealed class SettingsViewModel : ObservableObject
         cfg.WifiFailoverThreshold = (int)_wifiFailoverThreshold;
         cfg.WifiRoamCooldownSec = (int)_wifiRoamCooldownSec;
         cfg.ToastCooldownSec = (int)_toastCooldownSec;
+        cfg.PingMon.HighPingMs = (int)_highPingMs;
         cfg.PrimaryActiveMetric = (int)_primaryActiveMetric;
         cfg.PrimaryInactiveMetric = (int)_primaryInactiveMetric;
         cfg.SecondaryActiveMetric = (int)_secondaryActiveMetric;
@@ -1092,6 +1117,7 @@ public sealed class SettingsViewModel : ObservableObject
                !EqualsDouble(_wifiFailoverThreshold, _originalConfig.WifiFailoverThreshold) ||
                !EqualsDouble(_wifiRoamCooldownSec, _originalConfig.WifiRoamCooldownSec) ||
                !EqualsDouble(_toastCooldownSec, _originalConfig.ToastCooldownSec) ||
+               !EqualsDouble(_highPingMs, _originalConfig.PingMon.HighPingMs) ||
                !EqualsDouble(_primaryActiveMetric, _originalConfig.PrimaryActiveMetric) ||
                !EqualsDouble(_primaryInactiveMetric, _originalConfig.PrimaryInactiveMetric) ||
                !EqualsDouble(_secondaryActiveMetric, _originalConfig.SecondaryActiveMetric) ||

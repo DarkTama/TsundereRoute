@@ -641,6 +641,12 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// Without this /api/pingmon/config keeps serving the old section, and the next
+		// save from Ping Tracer would write it back. Sessions only restart if affected.
+		if s.pingmon != nil {
+			s.pingmon.Apply(s.cfg.PingMonSnapshot())
+		}
+
 		writeJSON(w, http.StatusOK, s.cfg.Clone())
 
 	default:

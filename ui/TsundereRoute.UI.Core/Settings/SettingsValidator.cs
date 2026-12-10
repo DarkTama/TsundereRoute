@@ -1,3 +1,4 @@
+using TsundereRoute.UI.Core.Widget;
 using System.Net;
 
 namespace TsundereRoute.UI.Core.Settings;
@@ -18,6 +19,8 @@ public static class SettingsRanges
 
     public const int ToastCooldownSecMin = 0;
     public const int ToastCooldownSecMax = 3600;
+    public const int HighPingMsMin = HighPingThreshold.MinMs;
+    public const int HighPingMsMax = HighPingThreshold.MaxMs;
 
     public const int MetricMin = 1;
     public const int MetricMax = 9999;

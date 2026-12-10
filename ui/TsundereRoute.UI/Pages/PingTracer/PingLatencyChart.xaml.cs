@@ -6,6 +6,8 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.PingTracer;
+using TsundereRoute.UI.Core.Widget;
+using TsundereRoute.UI.Helpers;
 using Windows.Foundation;
 using Windows.UI;
 
@@ -20,7 +22,7 @@ public sealed partial class PingLatencyChart : UserControl
     private long _windowMs = 5L * 60L * 1000L;
     private long _nowMs;
     private long _intervalMs = 1000;
-    private double _highPingMs = PingHighLatency.DefaultLimitMs;
+    private double _highPingMs = HighPingThreshold.DefaultMs;
     private ILocalizer? _localizer;
     private Point? _pointer;
 
@@ -76,7 +78,7 @@ public sealed partial class PingLatencyChart : UserControl
 
         bool isDark = ActualTheme == ElementTheme.Dark;
         Brush critical = new SolidColorBrush(ToColor(PingChartPalette.Critical(isDark)));
-        Brush caution = new SolidColorBrush(ToColor(PingChartPalette.Caution(isDark)));
+        Brush caution = StatusVisualHelper.GetHighPingBrush();
 
         BuildLegend(critical, caution);
 
