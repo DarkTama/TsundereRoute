@@ -1,8 +1,10 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -206,6 +208,81 @@ func TestPingMonPresetSaveDelete(t *testing.T) {
 	}
 	if len(pm.Presets) != 1 {
 		t.Fatalf("expected 1 preset remaining, got %d", len(pm.Presets))
+	}
+}
+
+func TestLoadNormalizesNullListsAndNeverEmitsNull(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "legacy_null_lists.json")
+
+	raw := `{
+  "listen_addr": "127.0.0.1:9099",
+  "primary_adapter": "Ethernet",
+  "secondary_adapter": "Wi-Fi",
+  "fallback_ssids": null,
+  "probe_targets": ["1.1.1.1:53"],
+  "probe_interval_ms": 2000,
+  "probe_timeout_ms": 1500,
+  "failover_threshold": 3,
+  "recovery_threshold": 2,
+  "primary_active_metric": 10,
+  "primary_inactive_metric": 50,
+  "secondary_active_metric": 15,
+  "secondary_inactive_metric": 60,
+  "wifi_priority_ssids": null,
+  "pingmon": {
+    "autostart": true,
+    "interval_ms": 1000,
+    "timeout_ms": 1000,
+    "source": "auto",
+    "retention_min": 60,
+    "stats_window_sec": 300,
+    "log_mode": "failures",
+    "log_retention_days": 14,
+    "log_max_mb": 200,
+    "active_preset": "Default",
+    "presets": [{"name": "Default", "targets": null}]
+  }
+}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o644); err != nil {
+		t.Fatalf("write test config: %v", err)
+	}
+
+	cfg, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if cfg.WifiPrioritySSIDs == nil {
+		t.Fatal("expected WifiPrioritySSIDs to be non-nil empty slice after Load")
+	}
+	if len(cfg.WifiPrioritySSIDs) != 0 {
+		t.Fatalf("expected empty WifiPrioritySSIDs, got %v", cfg.WifiPrioritySSIDs)
+	}
+	if cfg.PingMon.Presets[0].Targets == nil {
+		t.Fatal("expected PingMon preset targets to be non-nil empty slice after Load")
+	}
+
+	cloned := cfg.Clone()
+	if cloned.WifiPrioritySSIDs == nil {
+		t.Fatal("expected Clone().WifiPrioritySSIDs to be non-nil empty slice")
+	}
+	if cloned.PingMon.Presets[0].Targets == nil {
+		t.Fatal("expected Clone().PingMon.Presets[0].Targets to be non-nil empty slice")
+	}
+
+	encoded, err := json.Marshal(cloned)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	jsonStr := string(encoded)
+	for _, field := range []string{`"wifi_priority_ssids":null`, `"probe_targets":null`, `"presets":null`, `"targets":null`} {
+		if strings.Contains(jsonStr, field) {
+			t.Fatalf("marshaled JSON unexpectedly contains %s: %s", field, jsonStr)
+		}
+	}
+	if !strings.Contains(jsonStr, `"wifi_priority_ssids":[]`) {
+		t.Fatalf("expected marshaled JSON to contain empty array for wifi_priority_ssids, got: %s", jsonStr)
 	}
 }
 

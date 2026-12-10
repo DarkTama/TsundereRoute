@@ -5,11 +5,22 @@ namespace TsundereRoute.UI.Core.Models;
 
 public sealed class PingPreset
 {
+    private string _name = string.Empty;
+    private List<string> _targets = [];
+
     [JsonPropertyName("name")]
-    public string Name { get; set; } = string.Empty;
+    public string Name
+    {
+        get => _name;
+        set => _name = value ?? string.Empty;
+    }
 
     [JsonPropertyName("targets")]
-    public List<string> Targets { get; set; } = [];
+    public List<string> Targets
+    {
+        get => _targets;
+        set => _targets = value ?? [];
+    }
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
@@ -24,6 +35,12 @@ public sealed class PingPreset
 
 public sealed class PingMonConfig
 {
+    private string _source = "auto";
+    private string _logMode = "failures";
+    private string _logDir = string.Empty;
+    private string _activePreset = "Default";
+    private List<PingPreset> _presets = [];
+
     [JsonPropertyName("autostart")]
     public bool Autostart { get; set; } = true;
 
@@ -34,7 +51,11 @@ public sealed class PingMonConfig
     public int TimeoutMs { get; set; } = 1000;
 
     [JsonPropertyName("source")]
-    public string Source { get; set; } = "auto";
+    public string Source
+    {
+        get => _source;
+        set => _source = value ?? "auto";
+    }
 
     [JsonPropertyName("retention_min")]
     public int RetentionMin { get; set; } = 60;
@@ -43,10 +64,18 @@ public sealed class PingMonConfig
     public int StatsWindowSec { get; set; } = 300;
 
     [JsonPropertyName("log_mode")]
-    public string LogMode { get; set; } = "failures";
+    public string LogMode
+    {
+        get => _logMode;
+        set => _logMode = value ?? "failures";
+    }
 
     [JsonPropertyName("log_dir")]
-    public string LogDir { get; set; } = string.Empty;
+    public string LogDir
+    {
+        get => _logDir;
+        set => _logDir = value ?? string.Empty;
+    }
 
     [JsonPropertyName("log_retention_days")]
     public int LogRetentionDays { get; set; } = 14;
@@ -55,10 +84,18 @@ public sealed class PingMonConfig
     public int LogMaxMb { get; set; } = 200;
 
     [JsonPropertyName("active_preset")]
-    public string ActivePreset { get; set; } = "Default";
+    public string ActivePreset
+    {
+        get => _activePreset;
+        set => _activePreset = value ?? "Default";
+    }
 
     [JsonPropertyName("presets")]
-    public List<PingPreset> Presets { get; set; } = [];
+    public List<PingPreset> Presets
+    {
+        get => _presets;
+        set => _presets = value ?? [];
+    }
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
@@ -76,28 +113,54 @@ public sealed class PingMonConfig
         LogRetentionDays = LogRetentionDays,
         LogMaxMb = LogMaxMb,
         ActivePreset = ActivePreset,
-        Presets = Presets.Select(p => p.Clone()).ToList(),
+        Presets = Presets.Select(p => (p ?? new PingPreset()).Clone()).ToList(),
         ExtensionData = ExtensionData is null ? null : new Dictionary<string, JsonElement>(ExtensionData)
     };
 }
 
 public sealed class AppConfig
 {
+    private string _listenAddr = "127.0.0.1:9099";
+    private string _primaryAdapter = "Ethernet";
+    private string _secondaryAdapter = "Wi-Fi";
+    private List<string> _probeTargets = [];
+    private List<string> _wifiPrioritySsids = [];
+    private PingMonConfig _pingMon = new();
+    private string _failoverPolicy = FailoverPolicyKind.Auto;
+    private string _language = string.Empty;
+    private string _mode = LinkMode.Auto;
+
     [JsonPropertyName("listen_addr")]
-    public string ListenAddr { get; set; } = "127.0.0.1:9099";
+    public string ListenAddr
+    {
+        get => _listenAddr;
+        set => _listenAddr = value ?? "127.0.0.1:9099";
+    }
 
     [JsonPropertyName("primary_adapter")]
-    public string PrimaryAdapter { get; set; } = "Ethernet";
+    public string PrimaryAdapter
+    {
+        get => _primaryAdapter;
+        set => _primaryAdapter = value ?? string.Empty;
+    }
 
     [JsonPropertyName("secondary_adapter")]
-    public string SecondaryAdapter { get; set; } = "Wi-Fi";
+    public string SecondaryAdapter
+    {
+        get => _secondaryAdapter;
+        set => _secondaryAdapter = value ?? string.Empty;
+    }
 
     [JsonPropertyName("fallback_ssids")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? FallbackSsids { get; set; }
 
     [JsonPropertyName("probe_targets")]
-    public List<string> ProbeTargets { get; set; } = [];
+    public List<string> ProbeTargets
+    {
+        get => _probeTargets;
+        set => _probeTargets = value ?? [];
+    }
 
     [JsonPropertyName("probe_interval_ms")]
     public int ProbeIntervalMs { get; set; } = 2000;
@@ -130,7 +193,11 @@ public sealed class AppConfig
     public bool AutoWifiRoaming { get; set; } = true;
 
     [JsonPropertyName("wifi_priority_ssids")]
-    public List<string> WifiPrioritySsids { get; set; } = [];
+    public List<string> WifiPrioritySsids
+    {
+        get => _wifiPrioritySsids;
+        set => _wifiPrioritySsids = value ?? [];
+    }
 
     [JsonPropertyName("wifi_failover_threshold")]
     public int WifiFailoverThreshold { get; set; } = 3;
@@ -139,10 +206,18 @@ public sealed class AppConfig
     public int WifiRoamCooldownSec { get; set; } = 30;
 
     [JsonPropertyName("pingmon")]
-    public PingMonConfig PingMon { get; set; } = new();
+    public PingMonConfig PingMon
+    {
+        get => _pingMon;
+        set => _pingMon = value ?? new();
+    }
 
     [JsonPropertyName("failover_policy")]
-    public string FailoverPolicy { get; set; } = FailoverPolicyKind.Auto;
+    public string FailoverPolicy
+    {
+        get => _failoverPolicy;
+        set => _failoverPolicy = value ?? FailoverPolicyKind.Auto;
+    }
 
     [JsonPropertyName("enable_windows_toast")]
     public bool EnableWindowsToast { get; set; } = true;
@@ -154,10 +229,18 @@ public sealed class AppConfig
     public bool NotifyOnRecovery { get; set; } = true;
 
     [JsonPropertyName("language")]
-    public string Language { get; set; } = string.Empty;
+    public string Language
+    {
+        get => _language;
+        set => _language = value ?? string.Empty;
+    }
 
     [JsonPropertyName("mode")]
-    public string Mode { get; set; } = LinkMode.Auto;
+    public string Mode
+    {
+        get => _mode;
+        set => _mode = value ?? LinkMode.Auto;
+    }
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }

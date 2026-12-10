@@ -21,11 +21,13 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _isLoading;
     private bool _isSaving;
     private string? _loadError;
+    private string? _adaptersLoadError;
+    private string? _wifiProfilesLoadError;
     private string? _saveError;
     private bool _saveSucceeded;
 
     // General
-    private string _language = string.Empty;
+    private string _language;
     private bool _enableWindowsToast = true;
     private bool _notifyOnRecovery = true;
 
@@ -57,6 +59,7 @@ public sealed class SettingsViewModel : ObservableObject
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
         _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
+        _language = _localizer.ConfiguredLanguage;
 
         WifiPrioritySsids.CollectionChanged += (_, _) => OnEditableCollectionChanged();
         ProbeTargets.CollectionChanged += (_, _) => OnEditableCollectionChanged();
@@ -104,6 +107,18 @@ public sealed class SettingsViewModel : ObservableObject
         private set => SetProperty(ref _loadError, value);
     }
 
+    public string? AdaptersLoadError
+    {
+        get => _adaptersLoadError;
+        private set => SetProperty(ref _adaptersLoadError, value);
+    }
+
+    public string? WifiProfilesLoadError
+    {
+        get => _wifiProfilesLoadError;
+        private set => SetProperty(ref _wifiProfilesLoadError, value);
+    }
+
     public string? SaveError
     {
         get => _saveError;
@@ -122,9 +137,10 @@ public sealed class SettingsViewModel : ObservableObject
         set
         {
             string normalized = value ?? string.Empty;
-            if (SetProperty(ref _language, normalized))
+            bool changed = SetProperty(ref _language, normalized);
+            _localizer.SetLanguage(normalized);
+            if (changed)
             {
-                _localizer.SetLanguage(normalized);
                 NotifyDirtyChanged();
             }
         }
@@ -554,37 +570,88 @@ public sealed class SettingsViewModel : ObservableObject
 
         IsLoading = true;
         LoadError = null;
+        AdaptersLoadError = null;
+        WifiProfilesLoadError = null;
         SaveError = null;
 
         try
         {
-            Task<AppConfig> configTask = _apiClient.GetConfigAsync(ct);
-            Task<IReadOnlyList<AdapterInfo>> adaptersTask = TryGetAdaptersAsync(ct);
-            Task<IReadOnlyList<string>> profilesTask = TryGetWifiProfilesAsync(ct);
+            Task<LoadPartResult<AppConfig>> configTask = FetchPartAsync(() => _apiClient.GetConfigAsync(ct));
+            Task<LoadPartResult<IReadOnlyList<AdapterInfo>>> adaptersTask = FetchPartAsync(() => _apiClient.GetAdaptersAsync(ct));
+            Task<LoadPartResult<IReadOnlyList<string>>> profilesTask = FetchPartAsync(() => _apiClient.GetWifiProfilesAsync(ct));
 
             await Task.WhenAll(configTask, adaptersTask, profilesTask);
 
-            AppConfig loaded = await configTask;
-            IReadOnlyList<AdapterInfo> adapters = await adaptersTask;
-            IReadOnlyList<string> profiles = await profilesTask;
+            LoadPartResult<AppConfig> configResult = await configTask;
+            LoadPartResult<IReadOnlyList<AdapterInfo>> adaptersResult = await adaptersTask;
+            LoadPartResult<IReadOnlyList<string>> profilesResult = await profilesTask;
 
-            _originalConfig = loaded.Clone();
-            _adapters = adapters;
+            if (ct.IsCancellationRequested ||
+                configResult.Error is OperationCanceledException ||
+                adaptersResult.Error is OperationCanceledException ||
+                profilesResult.Error is OperationCanceledException)
+            {
+                return;
+            }
+
+            if (configResult.Error is BackendNotRunningException &&
+                !adaptersResult.Succeeded &&
+                !profilesResult.Succeeded)
+            {
+                IsLoaded = false;
+                LoadError = null; // Handled globally by MainWindow ConnectionInfoBar
+                return;
+            }
 
             _isBatchUpdating = true;
             try
             {
-                AvailableWifiProfiles.Clear();
-                foreach (string profile in profiles)
+                if (profilesResult.Succeeded)
                 {
-                    if (!string.IsNullOrWhiteSpace(profile) && !AvailableWifiProfiles.Contains(profile, StringComparer.Ordinal))
+                    AvailableWifiProfiles.Clear();
+                    foreach (string profile in profilesResult.Value ?? [])
                     {
-                        AvailableWifiProfiles.Add(profile);
+                        if (!string.IsNullOrWhiteSpace(profile) && !AvailableWifiProfiles.Contains(profile, StringComparer.Ordinal))
+                        {
+                            AvailableWifiProfiles.Add(profile);
+                        }
+                    }
+                }
+                else if (profilesResult.Error is not null && profilesResult.Error is not BackendNotRunningException)
+                {
+                    WifiProfilesLoadError = profilesResult.Error.Message;
+                }
+
+                if (adaptersResult.Succeeded)
+                {
+                    _adapters = adaptersResult.Value ?? [];
+                }
+                else if (adaptersResult.Error is not null)
+                {
+                    _adapters = [];
+                    if (adaptersResult.Error is not BackendNotRunningException)
+                    {
+                        AdaptersLoadError = adaptersResult.Error.Message;
                     }
                 }
 
-                ApplyConfigToFields(_originalConfig);
-                Mode = string.IsNullOrWhiteSpace(_originalConfig.Mode) ? LinkMode.Auto : _originalConfig.Mode;
+                if (configResult.Succeeded && configResult.Value is { } loaded)
+                {
+                    _originalConfig = loaded.Clone();
+                    ApplyConfigToFields(_originalConfig);
+                    Mode = string.IsNullOrWhiteSpace(_originalConfig.Mode) ? LinkMode.Auto : _originalConfig.Mode;
+                    IsLoaded = true;
+                }
+                else
+                {
+                    _originalConfig = null;
+                    IsLoaded = false;
+                    if (configResult.Error is not null && configResult.Error is not BackendNotRunningException)
+                    {
+                        LoadError = configResult.Error.Message;
+                    }
+                }
+
                 RebuildAdapterOptions();
             }
             finally
@@ -592,18 +659,8 @@ public sealed class SettingsViewModel : ObservableObject
                 _isBatchUpdating = false;
             }
 
-            IsLoaded = true;
             OnPropertyChanged(nameof(SensitivityPreset));
             NotifyValidationAndDirty();
-        }
-        catch (BackendNotRunningException)
-        {
-            IsLoaded = false;
-            LoadError = null; // Handled globally by MainWindow ConnectionInfoBar
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            LoadError = ex.Message;
         }
         finally
         {
@@ -827,28 +884,22 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
-    private async Task<IReadOnlyList<AdapterInfo>> TryGetAdaptersAsync(CancellationToken ct)
+    private static async Task<LoadPartResult<T>> FetchPartAsync<T>(Func<Task<T>> loader)
     {
         try
         {
-            return await _apiClient.GetAdaptersAsync(ct);
+            T value = await loader();
+            return new LoadPartResult<T>(value, null);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && ex is not BackendNotRunningException)
+        catch (Exception ex)
         {
-            return [];
+            return new LoadPartResult<T>(default, ex);
         }
     }
 
-    private async Task<IReadOnlyList<string>> TryGetWifiProfilesAsync(CancellationToken ct)
+    private readonly record struct LoadPartResult<T>(T? Value, Exception? Error)
     {
-        try
-        {
-            return await _apiClient.GetWifiProfilesAsync(ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException && ex is not BackendNotRunningException)
-        {
-            return [];
-        }
+        public bool Succeeded => Error is null;
     }
 
     private void ApplyConfigToFields(AppConfig cfg)
@@ -856,14 +907,14 @@ public sealed class SettingsViewModel : ObservableObject
         Language = cfg.Language ?? string.Empty;
         EnableWindowsToast = cfg.EnableWindowsToast;
         NotifyOnRecovery = cfg.NotifyOnRecovery;
-        PrimaryAdapter = cfg.PrimaryAdapter;
-        SecondaryAdapter = cfg.SecondaryAdapter;
+        PrimaryAdapter = cfg.PrimaryAdapter ?? string.Empty;
+        SecondaryAdapter = cfg.SecondaryAdapter ?? string.Empty;
         AutoConnectFallbackWifi = cfg.AutoConnectFallbackWifi;
         AutoWifiRoaming = cfg.AutoWifiRoaming;
         FailoverPolicy = cfg.FailoverPolicy;
 
         WifiPrioritySsids.Clear();
-        foreach (string ssid in cfg.WifiPrioritySsids)
+        foreach (string ssid in cfg.WifiPrioritySsids ?? [])
         {
             if (!string.IsNullOrWhiteSpace(ssid))
             {
@@ -872,7 +923,7 @@ public sealed class SettingsViewModel : ObservableObject
         }
 
         ProbeTargets.Clear();
-        foreach (string target in cfg.ProbeTargets)
+        foreach (string target in cfg.ProbeTargets ?? [])
         {
             if (!string.IsNullOrWhiteSpace(target))
             {
@@ -924,6 +975,7 @@ public sealed class SettingsViewModel : ObservableObject
     {
         bool primaryMissing = false;
         bool secondaryMissing = false;
+        bool canDetectMissing = IsLoaded && string.IsNullOrEmpty(AdaptersLoadError);
 
         PrimaryAdapterOptions.Clear();
         SecondaryAdapterOptions.Clear();
@@ -931,19 +983,37 @@ public sealed class SettingsViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(_primaryAdapter) &&
             !_adapters.Any(a => string.Equals(a.Name, _primaryAdapter, StringComparison.OrdinalIgnoreCase)))
         {
-            primaryMissing = true;
-            PrimaryAdapterOptions.Add(AdapterOption.CreateMissing(
-                _primaryAdapter,
-                isEnabled: !string.Equals(_primaryAdapter, _secondaryAdapter, StringComparison.OrdinalIgnoreCase)));
+            if (canDetectMissing)
+            {
+                primaryMissing = true;
+                PrimaryAdapterOptions.Add(AdapterOption.CreateMissing(
+                    _primaryAdapter,
+                    isEnabled: !string.Equals(_primaryAdapter, _secondaryAdapter, StringComparison.OrdinalIgnoreCase)));
+            }
+            else if (!string.IsNullOrEmpty(AdaptersLoadError) && IsLoaded)
+            {
+                PrimaryAdapterOptions.Add(AdapterOption.FromAdapterInfo(
+                    new AdapterInfo { Name = _primaryAdapter },
+                    isEnabled: !string.Equals(_primaryAdapter, _secondaryAdapter, StringComparison.OrdinalIgnoreCase)));
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(_secondaryAdapter) &&
             !_adapters.Any(a => string.Equals(a.Name, _secondaryAdapter, StringComparison.OrdinalIgnoreCase)))
         {
-            secondaryMissing = true;
-            SecondaryAdapterOptions.Add(AdapterOption.CreateMissing(
-                _secondaryAdapter,
-                isEnabled: !string.Equals(_secondaryAdapter, _primaryAdapter, StringComparison.OrdinalIgnoreCase)));
+            if (canDetectMissing)
+            {
+                secondaryMissing = true;
+                SecondaryAdapterOptions.Add(AdapterOption.CreateMissing(
+                    _secondaryAdapter,
+                    isEnabled: !string.Equals(_secondaryAdapter, _primaryAdapter, StringComparison.OrdinalIgnoreCase)));
+            }
+            else if (!string.IsNullOrEmpty(AdaptersLoadError) && IsLoaded)
+            {
+                SecondaryAdapterOptions.Add(AdapterOption.FromAdapterInfo(
+                    new AdapterInfo { Name = _secondaryAdapter },
+                    isEnabled: !string.Equals(_secondaryAdapter, _primaryAdapter, StringComparison.OrdinalIgnoreCase)));
+            }
         }
 
         foreach (AdapterInfo adapter in _adapters)
@@ -976,8 +1046,8 @@ public sealed class SettingsViewModel : ObservableObject
                _autoConnectFallbackWifi != _originalConfig.AutoConnectFallbackWifi ||
                _autoWifiRoaming != _originalConfig.AutoWifiRoaming ||
                !string.Equals(_failoverPolicy, _originalConfig.FailoverPolicy, StringComparison.Ordinal) ||
-               !WifiPrioritySsids.SequenceEqual(_originalConfig.WifiPrioritySsids, StringComparer.Ordinal) ||
-               !ProbeTargets.SequenceEqual(_originalConfig.ProbeTargets, StringComparer.Ordinal) ||
+               !WifiPrioritySsids.SequenceEqual(_originalConfig.WifiPrioritySsids ?? [], StringComparer.Ordinal) ||
+               !ProbeTargets.SequenceEqual(_originalConfig.ProbeTargets ?? [], StringComparer.Ordinal) ||
                !EqualsDouble(_probeIntervalMs, _originalConfig.ProbeIntervalMs) ||
                !EqualsDouble(_probeTimeoutMs, _originalConfig.ProbeTimeoutMs) ||
                !EqualsDouble(_failoverThreshold, _originalConfig.FailoverThreshold) ||
