@@ -57,6 +57,11 @@ public partial class App : Application
             case LaunchAction.ShowMainWindow:
             default:
                 Services.WindowManager.ShowMainWindow(options.Page);
+                if (isInitialLaunch)
+                {
+                    Services.WidgetHost.RestoreIfWasOpen();
+                }
+
                 break;
         }
     }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using TsundereRoute.UI.Core.Models;
+using TsundereRoute.UI.Core.Widget;
 
 namespace TsundereRoute.UI.Core.Services;
 
@@ -10,6 +11,7 @@ public sealed class WindowStateStore
         WriteIndented = true
     };
 
+    private readonly object _sync = new();
     private readonly string _filePath;
 
     public WindowStateStore(string? filePath = null)
@@ -20,6 +22,53 @@ public sealed class WindowStateStore
     }
 
     public WindowBoundsState? Load()
+    {
+        lock (_sync)
+        {
+            return LoadCore();
+        }
+    }
+
+    public void Save(WindowBoundsState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+
+        lock (_sync)
+        {
+            WindowBoundsState toWrite = state;
+            if (toWrite.Widget is null)
+            {
+                WindowBoundsState? existing = LoadCore();
+                if (existing?.Widget is not null)
+                {
+                    toWrite = toWrite with { Widget = existing.Widget };
+                }
+            }
+
+            WriteCore(toWrite);
+        }
+    }
+
+    public WidgetWindowState? LoadWidgetState()
+    {
+        lock (_sync)
+        {
+            return LoadCore()?.Widget;
+        }
+    }
+
+    public void SaveWidgetState(WidgetWindowState widgetState)
+    {
+        ArgumentNullException.ThrowIfNull(widgetState);
+
+        lock (_sync)
+        {
+            WindowBoundsState existing = LoadCore() ?? new WindowBoundsState();
+            WriteCore(existing with { Widget = widgetState });
+        }
+    }
+
+    private WindowBoundsState? LoadCore()
     {
         try
         {
@@ -37,7 +86,7 @@ public sealed class WindowStateStore
         }
     }
 
-    public void Save(WindowBoundsState state)
+    private void WriteCore(WindowBoundsState state)
     {
         try
         {
@@ -48,7 +97,9 @@ public sealed class WindowStateStore
             }
 
             string json = JsonSerializer.Serialize(state, JsonOptions);
-            File.WriteAllText(_filePath, json);
+            string tempPath = _filePath + ".tmp";
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, _filePath, overwrite: true);
         }
         catch (Exception)
         {

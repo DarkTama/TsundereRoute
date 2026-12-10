@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using TsundereRoute.UI.Core.Widget;
 
 namespace TsundereRoute.UI.Core.Models;
 
@@ -18,4 +19,8 @@ public sealed record WindowBoundsState
 
     [JsonPropertyName("is_maximized")]
     public bool IsMaximized { get; init; }
+
+    [JsonPropertyName("widget")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WidgetWindowState? Widget { get; init; }
 }
