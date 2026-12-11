@@ -81,13 +81,7 @@ internal static class LatencyReportImage
             // One more pass so shapes and the logo are on the composition tree.
             await Task.Delay(100);
 
-            RenderTargetBitmap bitmap = new();
-            await bitmap.RenderAsync(view);
-            if (bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
-            {
-                throw new InvalidOperationException("Nothing was rendered.");
-            }
-
+            RenderTargetBitmap bitmap = await RenderBitmapWithRetryAsync(view);
             byte[] pixels = (await bitmap.GetPixelsAsync()).ToArray();
             return await EncodeAsync(pixels, (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight);
         }
@@ -95,6 +89,36 @@ internal static class LatencyReportImage
         {
             host.Children.Remove(view);
         }
+    }
+
+    private static async Task<RenderTargetBitmap> RenderBitmapWithRetryAsync(FrameworkElement view)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                RenderTargetBitmap bitmap = new();
+                await bitmap.RenderAsync(view);
+                if (bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0)
+                {
+                    return bitmap;
+                }
+
+                if (attempt == 1)
+                {
+                    throw new InvalidOperationException("Nothing was rendered.");
+                }
+            }
+            catch when (attempt == 0)
+            {
+                // First RenderAsync can fail before the visual tree finishes composing; wait one more frame and retry.
+            }
+
+            await Task.Delay(100);
+            view.UpdateLayout();
+        }
+
+        throw new InvalidOperationException("Nothing was rendered.");
     }
 
     private static async Task<InMemoryRandomAccessStream> EncodeAsync(byte[] pixels, uint width, uint height)

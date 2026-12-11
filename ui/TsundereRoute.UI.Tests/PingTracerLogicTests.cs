@@ -1,6 +1,7 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.PingTracer;
@@ -630,5 +631,58 @@ public sealed class PingTracerLogicTests
         Assert.Equal("VPN aktif: CloudflareWARP", PingVpnMarkers.FormatMarkerLabel(on, id));
         Assert.Equal("VPN mati", PingVpnMarkers.FormatMarkerLabel(off, id));
         Assert.Equal("VPN: CloudflareWARP \u2192 Tailscale", PingVpnMarkers.FormatMarkerLabel(sw, id));
+    }
+
+    [Fact]
+    public void ImageExport_FormatExceptionMessage_FallsBackToTypeAndHResultWhenEmpty()
+    {
+        COMException emptyCom = new(string.Empty, unchecked((int)0x800401D0));
+        COMException whitespaceCom = new("   \t ", unchecked((int)0x80004005));
+        InvalidOperationException normal = new("disk full");
+
+        Assert.Equal("COMException (0x800401D0)", ImageExportHelpers.FormatExceptionMessage(emptyCom));
+        Assert.Equal("COMException (0x80004005)", ImageExportHelpers.FormatExceptionMessage(whitespaceCom));
+        Assert.Equal("disk full", ImageExportHelpers.FormatExceptionMessage(normal));
+    }
+
+    [Fact]
+    public async Task ImageExport_RetryOnComException_RetriesUpToLimitAndRethrowsLast()
+    {
+        int calls = 0;
+        List<int> delays = [];
+        await ImageExportHelpers.RetryOnComExceptionAsync(
+            () =>
+            {
+                calls++;
+                if (calls < 4)
+                {
+                    throw new COMException(string.Empty, unchecked((int)0x800401D0));
+                }
+            },
+            maxRetries: 5,
+            delayMs: 100,
+            delayAsync: ms =>
+            {
+                delays.Add(ms);
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(4, calls);
+        Assert.Equal([100, 100, 100], delays);
+
+        int failCalls = 0;
+        COMException last = Assert.Throws<COMException>(() =>
+            ImageExportHelpers.RetryOnComExceptionAsync(
+                () =>
+                {
+                    failCalls++;
+                    throw new COMException(string.Empty, unchecked((int)(0x800401D0 + failCalls)));
+                },
+                maxRetries: 5,
+                delayMs: 100,
+                delayAsync: _ => Task.CompletedTask).GetAwaiter().GetResult());
+
+        Assert.Equal(6, failCalls);
+        Assert.Equal(unchecked((int)0x800401D6), last.HResult);
     }
 }

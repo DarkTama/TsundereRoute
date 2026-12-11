@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -756,12 +757,15 @@ public sealed partial class PingTracerPage : Page
     {
         await ExportImageAsync(async (png, _) =>
         {
-            DataPackage package = new();
-            package.SetBitmap(RandomAccessStreamReference.CreateFromStream(png));
-            Clipboard.SetContent(package);
-            // Keeps the image available after the app closes, and before the stream goes away.
-            Clipboard.Flush();
-            await Task.CompletedTask;
+            await ImageExportHelpers.RetryOnComExceptionAsync(() =>
+            {
+                png.Seek(0);
+                DataPackage package = new();
+                package.SetBitmap(RandomAccessStreamReference.CreateFromStream(png));
+                Clipboard.SetContent(package);
+                // Keeps the image available after the app closes, and before the stream goes away.
+                Clipboard.Flush();
+            });
             return "PingTracer.Image.Copied";
         });
     }
@@ -867,7 +871,11 @@ public sealed partial class PingTracerPage : Page
         }
         catch (Exception ex)
         {
-            ShowError(string.Format(CultureInfo.CurrentCulture, loc["PingTracer.Image.Failed"], ex.Message));
+            Debug.WriteLine(ImageExportHelpers.FormatExceptionDiagnostic(ex));
+            ShowError(string.Format(
+                CultureInfo.CurrentCulture,
+                loc["PingTracer.Image.Failed"],
+                ImageExportHelpers.FormatExceptionMessage(ex)));
         }
         finally
         {
