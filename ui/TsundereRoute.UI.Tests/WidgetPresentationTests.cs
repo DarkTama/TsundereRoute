@@ -189,4 +189,43 @@ public sealed class WidgetPresentationTests
         Assert.Equal(" \u00B7 tidak ada balasan 12 dtk", WidgetPresentation.FormatAlertSuffix(12, id));
         Assert.Equal("+2 lainnya", WidgetPresentation.FormatAlertOverflow(2, id));
     }
+
+    [Fact]
+    public void MapVpnIndicator_ShowsOnlyWhenConnectedAndActiveLinkInVpnFallback()
+    {
+        Localizer en = new(osCultureProvider: () => new CultureInfo("en-US"));
+        Localizer id = new(osCultureProvider: () => new CultureInfo("id-ID"));
+
+        SummarySnapshot secondaryActive = new() { ActiveLink = ActiveLinkKind.Secondary };
+        SummarySnapshot primaryActive = new() { ActiveLink = ActiveLinkKind.Primary };
+        EngineStatus vpnOnSecondary = new()
+        {
+            Primary = new InterfaceStats { ProbeMode = "direct", VpnDetected = string.Empty },
+            Secondary = new InterfaceStats { ProbeMode = "vpn_fallback", VpnDetected = "vpn kantor" }
+        };
+
+        WidgetVpnIndicator visible = WidgetPresentation.MapVpnIndicator(secondaryActive, vpnOnSecondary, ConnectionState.Connected, en);
+        Assert.True(visible.IsVisible);
+        Assert.Equal("VPN: vpn kantor", visible.TooltipText);
+
+        WidgetVpnIndicator visibleId = WidgetPresentation.MapVpnIndicator(secondaryActive, vpnOnSecondary, ConnectionState.Connected, id);
+        Assert.True(visibleId.IsVisible);
+        Assert.Equal("VPN: vpn kantor", visibleId.TooltipText);
+
+        // Target link is primary (direct), even though secondary is in vpn_fallback -> hidden
+        WidgetVpnIndicator primaryDirect = WidgetPresentation.MapVpnIndicator(primaryActive, vpnOnSecondary, ConnectionState.Connected, en);
+        Assert.False(primaryDirect.IsVisible);
+        Assert.Equal(string.Empty, primaryDirect.TooltipText);
+
+        // Offline -> hidden
+        WidgetVpnIndicator offline = WidgetPresentation.MapVpnIndicator(secondaryActive, vpnOnSecondary, ConnectionState.BackendNotRunning, en);
+        Assert.False(offline.IsVisible);
+
+        // Empty VpnDetected -> hidden
+        EngineStatus emptyVpn = new()
+        {
+            Secondary = new InterfaceStats { ProbeMode = "vpn_fallback", VpnDetected = " " }
+        };
+        Assert.False(WidgetPresentation.MapVpnIndicator(secondaryActive, emptyVpn, ConnectionState.Connected, en).IsVisible);
+    }
 }

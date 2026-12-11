@@ -375,6 +375,7 @@ public static class StringCatalog
         ["Widget.Alert.NoReply"] = "{0} \u00B7 no reply {1} s",
         ["Widget.Alert.NoReplySuffix"] = " \u00B7 no reply {0} s",
         ["Widget.Alert.MoreCount"] = "+{0} more",
+        ["Widget.VpnTooltip"] = "VPN: {0}",
 
         ["Nav.Traceroute"] = "Traceroute",
         ["Traceroute.Title"] = "Traceroute / MTR",
@@ -837,6 +838,7 @@ public static class StringCatalog
         ["Widget.Alert.NoReply"] = "{0} \u00B7 tidak ada balasan {1} dtk",
         ["Widget.Alert.NoReplySuffix"] = " \u00B7 tidak ada balasan {0} dtk",
         ["Widget.Alert.MoreCount"] = "+{0} lainnya",
+        ["Widget.VpnTooltip"] = "VPN: {0}",
 
         ["Nav.Traceroute"] = "Traceroute",
         ["Traceroute.Title"] = "Traceroute / MTR",

@@ -1,4 +1,5 @@
 using System.Globalization;
+using TsundereRoute.UI.Core.Dashboard;
 using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 
@@ -26,6 +27,8 @@ public sealed record WidgetVisualMapping(
     bool IsAmberAccent,
     string EffectiveProbeState,
     bool IsFailoverActive);
+
+public sealed record WidgetVpnIndicator(bool IsVisible, string TooltipText);
 
 public static class WidgetPresentation
 {
@@ -204,6 +207,28 @@ public static class WidgetPresentation
             WidgetBadgeKind.AwaitingChoice => localizer["Widget.Badge.AwaitingChoice"],
             _ => null
         };
+
+    public static WidgetVpnIndicator MapVpnIndicator(
+        SummarySnapshot? summary,
+        EngineStatus? status,
+        ConnectionState connectionState,
+        ILocalizer localizer)
+    {
+        ArgumentNullException.ThrowIfNull(localizer);
+
+        if (connectionState != ConnectionState.Connected || summary is null || status is null)
+        {
+            return new WidgetVpnIndicator(false, string.Empty);
+        }
+
+        InterfaceStats? activeStats = DashboardFormatting.GetActiveLinkStats(summary, status);
+        if (!DashboardFormatting.ShouldShowVpnBadge(activeStats))
+        {
+            return new WidgetVpnIndicator(false, string.Empty);
+        }
+
+        return new WidgetVpnIndicator(true, localizer.Format("Widget.VpnTooltip", activeStats!.VpnDetected.Trim()));
+    }
 
     public static string FormatLatencyNumber(double? latencyMs, CultureInfo? culture = null)
     {

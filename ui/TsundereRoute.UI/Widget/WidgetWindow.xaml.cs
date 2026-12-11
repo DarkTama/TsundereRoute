@@ -41,6 +41,7 @@ public sealed partial class WidgetWindow : Window
     private readonly ObservableCollection<WidgetPinnedRowViewModel> _pinnedRows = [];
     private readonly ObservableCollection<WidgetAlertRowViewModel> _alertRows = [];
     private readonly SseClient _pingMonSse;
+    private readonly SseClient _eventsSse;
     private readonly DispatcherQueueTimer _summarySampleTimer;
     private readonly DispatcherQueueTimer _sparklineTimer;
     private readonly CancellationTokenSource _lifetimeCts = new();
@@ -83,6 +84,8 @@ public sealed partial class WidgetWindow : Window
     private long _lastSparklineRenderTicks;
     private XamlRoot? _subscribedXamlRoot;
     private bool _usesSolidFallback;
+    private EngineStatus? _lastEngineStatus;
+    private bool _isFetchingEngineStatus;
 
     public WidgetWindow(AppServices services, WidgetWindowState? initialState)
     {
@@ -111,6 +114,10 @@ public sealed partial class WidgetWindow : Window
         _pingMonSse = _services.CreateSseClient("/api/pingmon/stream");
         _pingMonSse.EventReceived += OnPingMonEventReceived;
         _pingMonSse.Disconnected += OnPingMonDisconnected;
+
+        _eventsSse = _services.CreateSseClient("/api/events");
+        _eventsSse.Connected += OnEngineEventsConnected;
+        _eventsSse.EventReceived += OnEngineEventReceived;
 
         DispatcherQueue queue = DispatcherQueue.GetForCurrentThread();
         _summarySampleTimer = queue.CreateTimer();
@@ -149,11 +156,17 @@ public sealed partial class WidgetWindow : Window
         else
         {
             _pingMonSse.Start();
+            _eventsSse.Start();
         }
 #else
         _pingMonSse.Start();
+        _eventsSse.Start();
 #endif
         _ = LoadHighPingThresholdAsync();
+        if (_services.SummaryStore.IsConnected)
+        {
+            _ = FetchEngineStatusAsync();
+        }
     }
 
     private void OnHighPingLimitSaved(object? sender, int limitMs) => ApplyHighPingLimit(limitMs);
@@ -872,9 +885,17 @@ public sealed partial class WidgetWindow : Window
             return;
         }
 
-        if (!_services.SummaryStore.IsConnected && _isPingMonRunning)
+        if (!_services.SummaryStore.IsConnected)
         {
-            ResetPingMonState();
+            _lastEngineStatus = null;
+            if (_isPingMonRunning)
+            {
+                ResetPingMonState();
+            }
+        }
+        else if (_lastEngineStatus is null)
+        {
+            _ = FetchEngineStatusAsync();
         }
 
         if (!_isPingMonRunning && _services.SummaryStore.Summary is { LatencyMs: > 0 } summary)
@@ -930,6 +951,87 @@ public sealed partial class WidgetWindow : Window
 
         UpdateLatencyDisplay();
         RequestSparklineRepaint();
+    }
+
+    private void OnEngineEventsConnected(object? sender, SseConnectedEventArgs e)
+    {
+        if (_isClosed || !e.IsReconnect)
+        {
+            return;
+        }
+
+        _services.UiDispatcher.TryEnqueue(() => _ = FetchEngineStatusAsync());
+    }
+
+    private void OnEngineEventReceived(object? sender, SseEvent sseEvent)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        EngineStatus? parsed = null;
+        if (!string.IsNullOrWhiteSpace(sseEvent.Data))
+        {
+            try
+            {
+                parsed = JsonSerializer.Deserialize<EngineStatus>(sseEvent.Data, JsonOptions);
+            }
+            catch (JsonException)
+            {
+                parsed = null;
+            }
+        }
+
+        _services.UiDispatcher.TryEnqueue(() =>
+        {
+            if (_isClosed)
+            {
+                return;
+            }
+
+            if (parsed is not null)
+            {
+                _lastEngineStatus = parsed;
+                RefreshUi();
+            }
+            else
+            {
+                _ = FetchEngineStatusAsync();
+            }
+        });
+    }
+
+    private async Task FetchEngineStatusAsync()
+    {
+        if (_isClosed || _isFetchingEngineStatus)
+        {
+            return;
+        }
+
+        _isFetchingEngineStatus = true;
+        try
+        {
+            EngineStatus status = await _services.ApiClient.GetStatusAsync(_lifetimeCts.Token);
+            if (!_isClosed)
+            {
+                _lastEngineStatus = status;
+                RefreshUi();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ApiException)
+        {
+        }
+        catch (BackendNotRunningException)
+        {
+        }
+        finally
+        {
+            _isFetchingEngineStatus = false;
+        }
     }
 
     private void OnPingMonEventReceived(object? sender, SseEvent sseEvent)
@@ -1330,6 +1432,20 @@ public sealed partial class WidgetWindow : Window
         else
         {
             StatusBadge.Visibility = Visibility.Collapsed;
+        }
+
+        WidgetVpnIndicator vpnIndicator = WidgetPresentation.MapVpnIndicator(summary, _lastEngineStatus, connState, loc);
+        if (vpnIndicator.IsVisible)
+        {
+            ToolTipService.SetToolTip(VpnShieldBadge, vpnIndicator.TooltipText);
+            AutomationProperties.SetName(VpnShieldBadge, vpnIndicator.TooltipText);
+            VpnShieldBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ToolTipService.SetToolTip(VpnShieldBadge, null);
+            AutomationProperties.SetName(VpnShieldBadge, string.Empty);
+            VpnShieldBadge.Visibility = Visibility.Collapsed;
         }
 
         // Mute text subtly when offline while preserving native ThemeResource foreground bindings
@@ -1795,6 +1911,10 @@ public sealed partial class WidgetWindow : Window
         _pingMonSse.EventReceived -= OnPingMonEventReceived;
         _pingMonSse.Disconnected -= OnPingMonDisconnected;
         _pingMonSse.Dispose();
+
+        _eventsSse.Connected -= OnEngineEventsConnected;
+        _eventsSse.EventReceived -= OnEngineEventReceived;
+        _eventsSse.Dispose();
 
         _services.Localizer.LanguageChanged -= OnLanguageChanged;
         _services.HighPingLimitSaved -= OnHighPingLimitSaved;

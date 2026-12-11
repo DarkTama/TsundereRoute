@@ -129,6 +129,21 @@
                     VerticalAlignment="Center">
 
                     <Border
+                        x:Name="VpnShieldBadge"
+                        Visibility="Collapsed"
+                        Width="16"
+                        Height="16"
+                        Background="Transparent"
+                        VerticalAlignment="Center">
+                        <FontIcon
+                            Glyph="&#xE83D;"
+                            FontSize="11"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center" />
+                    </Border>
+
+                    <Border
                         x:Name="StatusBadge"
                         Visibility="Collapsed"
                         CornerRadius="4"
