@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -186,6 +188,13 @@ func TestWifiRoamingTrigger(t *testing.T) {
 			return "Office_WiFi", "connected", nil
 		},
 	)
+	wifiMgr.SetNetworkScanner(func(iface string) ([]wifi.VisibleNetwork, error) {
+		return []wifi.VisibleNetwork{
+			{SSID: "Office_WiFi", SignalPercent: 75, HasProfile: true, Connected: true},
+			{SSID: "Home_WiFi", SignalPercent: 80, HasProfile: true},
+			{SSID: "My_Phone_Hotspot", SignalPercent: 70, HasProfile: true},
+		}, nil
+	})
 	wifiMgr.SetConnectHandler(func(profile, ssid, iface string) error {
 		mu.Lock()
 		defer mu.Unlock()
@@ -248,6 +257,12 @@ func TestWifiRoamingCooldown(t *testing.T) {
 			return "Office_WiFi", "connected", nil
 		},
 	)
+	wifiMgr.SetNetworkScanner(func(iface string) ([]wifi.VisibleNetwork, error) {
+		return []wifi.VisibleNetwork{
+			{SSID: "Office_WiFi", SignalPercent: 80, HasProfile: true, Connected: true},
+			{SSID: "Home_WiFi", SignalPercent: 75, HasProfile: true},
+		}, nil
+	})
 	wifiMgr.SetConnectHandler(func(profile, ssid, iface string) error {
 		mu.Lock()
 		defer mu.Unlock()
@@ -311,6 +326,12 @@ func TestWifiFailbackOnPrimaryRecovery(t *testing.T) {
 			return "Home_WiFi", "connected", nil // Currently on fallback
 		},
 	)
+	wifiMgr.SetNetworkScanner(func(iface string) ([]wifi.VisibleNetwork, error) {
+		return []wifi.VisibleNetwork{
+			{SSID: "Office_WiFi", SignalPercent: 70, HasProfile: true},
+			{SSID: "Home_WiFi", SignalPercent: 85, HasProfile: true, Connected: true},
+		}, nil
+	})
 	wifiMgr.SetConnectHandler(func(profile, ssid, iface string) error {
 		mu.Lock()
 		defer mu.Unlock()
@@ -510,6 +531,12 @@ func TestEngineAskFirstWifiRoaming(t *testing.T) {
 			return "Home_WiFi", "connected", nil
 		},
 	)
+	wifiMgr.SetNetworkScanner(func(iface string) ([]wifi.VisibleNetwork, error) {
+		return []wifi.VisibleNetwork{
+			{SSID: "Home_WiFi", SignalPercent: 80, HasProfile: true, Connected: true},
+			{SSID: "Hotspot_Fallback", SignalPercent: 65, HasProfile: true},
+		}, nil
+	})
 	wifiMgr.SetConnectHandler(func(profile, ssid, iface string) error {
 		mu.Lock()
 		connectCalled = true
@@ -847,5 +874,349 @@ func TestEngineOutageHistoryTracking(t *testing.T) {
 	}
 	if len(days2) != 1 || len(days2[0].Links) != 1 || days2[0].Links[0].RTOCount != 1 {
 		t.Fatalf("expected 1 link with 1 RTO for wifi-only, got %+v", days2)
+	}
+}
+
+func TestWifiRoamingCandidateSelectionTable(t *testing.T) {
+	tests := []struct {
+		name        string
+		priority    []string
+		current     string
+		profiles    []string
+		visible     []wifi.VisibleNetwork
+		scanErr     error
+		preSkip     []string
+		wantTarget  string
+	}{
+		{
+			name:     "skips current, out-of-range, weak signal, no-profile, picks lower entry",
+			priority: []string{"CurrentNet", "OutOfRangeNet", "WeakNet", "NoProfileNet", "GoodFallback"},
+			current:  "CurrentNet",
+			profiles: []string{"CurrentNet", "OutOfRangeNet", "WeakNet", "GoodFallback"},
+			visible: []wifi.VisibleNetwork{
+				{SSID: "CurrentNet", SignalPercent: 90, HasProfile: true, Connected: true},
+				{SSID: "WeakNet", SignalPercent: 29, HasProfile: true},
+				{SSID: "NoProfileNet", SignalPercent: 85, HasProfile: false},
+				{SSID: "GoodFallback", SignalPercent: 30, HasProfile: true},
+			},
+			wantTarget: "GoodFallback",
+		},
+		{
+			name:     "skips skip-listed candidate and falls through",
+			priority: []string{"CurrentNet", "FailedRecent", "BackupNet"},
+			current:  "CurrentNet",
+			profiles: []string{"CurrentNet", "FailedRecent", "BackupNet"},
+			visible: []wifi.VisibleNetwork{
+				{SSID: "CurrentNet", SignalPercent: 80, HasProfile: true, Connected: true},
+				{SSID: "FailedRecent", SignalPercent: 95, HasProfile: true},
+				{SSID: "BackupNet", SignalPercent: 60, HasProfile: true},
+			},
+			preSkip:    []string{"FailedRecent"},
+			wantTarget: "BackupNet",
+		},
+		{
+			name:       "none eligible returns empty without connect",
+			priority:   []string{"CurrentNet", "OutOfRange", "Weak"},
+			current:    "CurrentNet",
+			profiles:   []string{"CurrentNet", "OutOfRange", "Weak"},
+			visible:    []wifi.VisibleNetwork{{SSID: "Weak", SignalPercent: 20, HasProfile: true}},
+			wantTarget: "",
+		},
+		{
+			name:       "unknown visibility falls back to profile order while honoring skip list",
+			priority:   []string{"CurrentNet", "SkippedNet", "FallbackProfile"},
+			current:    "CurrentNet",
+			profiles:   []string{"CurrentNet", "SkippedNet", "FallbackProfile"},
+			scanErr:    errors.New("location denied"),
+			preSkip:    []string{"SkippedNet"},
+			wantTarget: "FallbackProfile",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.AutoWifiRoaming = true
+			cfg.WifiPrioritySSIDs = tc.priority
+			cfg.WifiRoamCooldownSec = 0
+
+			now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+			wifiMgr := wifi.NewWifiManager()
+			wifiMgr.SetFetchers(
+				func() ([]string, error) { return tc.profiles, nil },
+				func(string) (string, string, error) { return tc.current, "connected", nil },
+			)
+			wifiMgr.SetNetworkScanner(func(string) ([]wifi.VisibleNetwork, error) {
+				if tc.scanErr != nil {
+					return nil, tc.scanErr
+				}
+				return tc.visible, nil
+			})
+
+			connectCh := make(chan string, 1)
+			wifiMgr.SetConnectHandler(func(profile, _, _ string) error {
+				connectCh <- profile
+				return nil
+			})
+
+			eng := NewEngine(cfg, nil, wifiMgr, probe.NewProber(cfg, nil))
+			eng.nowFn = func() time.Time { return now }
+			for _, s := range tc.preSkip {
+				eng.wifiSkipUntil[s] = now.Add(2 * time.Minute)
+			}
+
+			eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+				cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateDown, ConsecutiveFailures: 5},
+				cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateDown, ConsecutiveFailures: 5},
+			})
+
+			if tc.wantTarget == "" {
+				select {
+				case got := <-connectCh:
+					t.Fatalf("expected no connect call, got %q", got)
+				case <-time.After(40 * time.Millisecond):
+				}
+				return
+			}
+
+			select {
+			case got := <-connectCh:
+				if got != tc.wantTarget {
+					t.Fatalf("connected to %q, want %q", got, tc.wantTarget)
+				}
+			case <-time.After(1 * time.Second):
+				t.Fatalf("timed out waiting for connect to %q", tc.wantTarget)
+			}
+		})
+	}
+}
+
+func TestWifiRoamingConnectFailureSkipListAndRetry(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.AutoWifiRoaming = true
+	cfg.WifiPrioritySSIDs = []string{"Current", "FlakyAP", "StableAP"}
+	cfg.WifiRoamCooldownSec = 10
+
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	wifiMgr := wifi.NewWifiManager()
+	wifiMgr.SetFetchers(
+		func() ([]string, error) { return cfg.WifiPrioritySSIDs, nil },
+		func(string) (string, string, error) { return "Current", "connected", nil },
+	)
+	wifiMgr.SetNetworkScanner(func(string) ([]wifi.VisibleNetwork, error) {
+		return []wifi.VisibleNetwork{
+			{SSID: "Current", SignalPercent: 70, HasProfile: true, Connected: true},
+			{SSID: "FlakyAP", SignalPercent: 85, HasProfile: true},
+			{SSID: "StableAP", SignalPercent: 60, HasProfile: true},
+		}, nil
+	})
+
+	attemptCh := make(chan string, 4)
+	wifiMgr.SetConnectHandler(func(profile, _, _ string) error {
+		attemptCh <- profile
+		if profile == "FlakyAP" {
+			return errors.New("association timeout")
+		}
+		return nil
+	})
+
+	eng := NewEngine(cfg, nil, wifiMgr, probe.NewProber(cfg, nil))
+	eng.nowFn = func() time.Time { return now }
+
+	downStats := map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateDown, ConsecutiveFailures: 5},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateDown, ConsecutiveFailures: 5},
+	}
+
+	// Attempt 1 tries FlakyAP and fails -> skip-listed for 2 minutes + warn event added.
+	eng.handleProbeCycle(downStats)
+	if got := <-attemptCh; got != "FlakyAP" {
+		t.Fatalf("first attempt = %q, want FlakyAP", got)
+	}
+
+	deadline := time.Now().Add(1 * time.Second)
+	var sawFailEvent bool
+	for time.Now().Before(deadline) {
+		for _, ev := range eng.GetStatus().RecentEvents {
+			if ev.Level == "warn" && ev.Title == "Wi-Fi Roaming Failed" &&
+				strings.Contains(ev.Message, "FlakyAP") && strings.Contains(ev.Message, "association timeout") {
+				sawFailEvent = true
+				break
+			}
+		}
+		if sawFailEvent {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !sawFailEvent {
+		t.Fatalf("expected warn event 'Wi-Fi Roaming Failed' with SSID and error")
+	}
+
+	// Advance 30s (cooldown elapsed, still within 2-minute skip): should fall through to StableAP.
+	now = now.Add(30 * time.Second)
+	eng.handleProbeCycle(downStats)
+	if got := <-attemptCh; got != "StableAP" {
+		t.Fatalf("second attempt = %q, want StableAP", got)
+	}
+
+	// Advance 2 more minutes (> 2m skip expiry): FlakyAP is eligible again.
+	now = now.Add(2 * time.Minute)
+	eng.handleProbeCycle(downStats)
+	if got := <-attemptCh; got != "FlakyAP" {
+		t.Fatalf("third attempt after skip expiry = %q, want FlakyAP", got)
+	}
+}
+
+func TestTriggerFallbackWifiUsesVisibilityAndSkipList(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.AutoWifiRoaming = false
+	cfg.AutoConnectFallbackWifi = true
+	cfg.WifiPrioritySSIDs = []string{"OutOfRange", "WeakAP", "FailAP", "GoodAP"}
+
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	wifiMgr := wifi.NewWifiManager()
+	wifiMgr.SetFetchers(
+		func() ([]string, error) { return cfg.WifiPrioritySSIDs, nil },
+		func(string) (string, string, error) { return "", "disconnected", nil },
+	)
+	wifiMgr.SetNetworkScanner(func(string) ([]wifi.VisibleNetwork, error) {
+		return []wifi.VisibleNetwork{
+			{SSID: "WeakAP", SignalPercent: 25, HasProfile: true},
+			{SSID: "FailAP", SignalPercent: 75, HasProfile: true},
+			{SSID: "GoodAP", SignalPercent: 55, HasProfile: true},
+		}, nil
+	})
+
+	var tried []string
+	wifiMgr.SetConnectHandler(func(profile, _, _ string) error {
+		tried = append(tried, profile)
+		if profile == "FailAP" {
+			return errors.New("auth failed")
+		}
+		return nil
+	})
+
+	eng := NewEngine(cfg, nil, wifiMgr, probe.NewProber(cfg, nil))
+	eng.nowFn = func() time.Time { return now }
+
+	// First call picks FailAP (skips OutOfRange and WeakAP), fails, puts FailAP on 2m skip list.
+	eng.TriggerFallbackWifi()
+	if len(tried) != 1 || tried[0] != "FailAP" {
+		t.Fatalf("first trigger tried %v, want [FailAP]", tried)
+	}
+
+	// After 35s trigger cooldown (> 30s) but < 2m skip: falls through to GoodAP.
+	now = now.Add(35 * time.Second)
+	eng.TriggerFallbackWifi()
+	if len(tried) != 2 || tried[1] != "GoodAP" {
+		t.Fatalf("second trigger tried %v, want [FailAP, GoodAP]", tried)
+	}
+}
+
+func TestWifiFailbackVisibilityGuardAndWifiOnlyNoFailback(t *testing.T) {
+	tests := []struct {
+		name         string
+		wifiOnly     bool
+		visible      []wifi.VisibleNetwork
+		scanErr      error
+		wantFailback bool
+	}{
+		{
+			name:         "stays on working SSID when top SSID is out of range",
+			visible:      []wifi.VisibleNetwork{{SSID: "BackupAP", SignalPercent: 80, HasProfile: true, Connected: true}},
+			wantFailback: false,
+		},
+		{
+			name: "stays on working SSID when top SSID signal is below 50 percent",
+			visible: []wifi.VisibleNetwork{
+				{SSID: "TopAP", SignalPercent: 49, HasProfile: true},
+				{SSID: "BackupAP", SignalPercent: 80, HasProfile: true, Connected: true},
+			},
+			wantFailback: false,
+		},
+		{
+			name: "fails back when top SSID signal is at least 50 percent",
+			visible: []wifi.VisibleNetwork{
+				{SSID: "TopAP", SignalPercent: 50, HasProfile: true},
+				{SSID: "BackupAP", SignalPercent: 80, HasProfile: true, Connected: true},
+			},
+			wantFailback: true,
+		},
+		{
+			name:         "unknown visibility keeps legacy failback behavior",
+			scanErr:      errors.New("scan failed"),
+			wantFailback: true,
+		},
+		{
+			name:     "wifi-only mode never fails back from healthy current Wi-Fi",
+			wifiOnly: true,
+			visible: []wifi.VisibleNetwork{
+				{SSID: "TopAP", SignalPercent: 95, HasProfile: true},
+				{SSID: "BackupAP", SignalPercent: 80, HasProfile: true, Connected: true},
+			},
+			wantFailback: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			if tc.wifiOnly {
+				cfg.PrimaryAdapter = ""
+			}
+			cfg.AutoWifiRoaming = true
+			cfg.WifiPrioritySSIDs = []string{"TopAP", "BackupAP"}
+			cfg.WifiRoamCooldownSec = 0
+			cfg.RecoveryThreshold = 1
+
+			wifiMgr := wifi.NewWifiManager()
+			wifiMgr.SetFetchers(
+				func() ([]string, error) { return cfg.WifiPrioritySSIDs, nil },
+				func(string) (string, string, error) { return "BackupAP", "connected", nil },
+			)
+			wifiMgr.SetNetworkScanner(func(string) ([]wifi.VisibleNetwork, error) {
+				if tc.scanErr != nil {
+					return nil, tc.scanErr
+				}
+				return tc.visible, nil
+			})
+
+			connectCh := make(chan string, 1)
+			wifiMgr.SetConnectHandler(func(profile, _, _ string) error {
+				connectCh <- profile
+				return nil
+			})
+
+			eng := NewEngine(cfg, nil, wifiMgr, probe.NewProber(cfg, nil))
+			eng.roamingActive = true
+			eng.activeLink = LinkSecondary
+
+			stats := map[string]*probe.InterfaceStats{
+				cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 3},
+			}
+			if !tc.wifiOnly {
+				stats[cfg.PrimaryAdapter] = &probe.InterfaceStats{ConfiguredName: cfg.PrimaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 3}
+			}
+
+			eng.handleProbeCycle(stats)
+
+			if tc.wantFailback {
+				select {
+				case got := <-connectCh:
+					if got != "TopAP" {
+						t.Fatalf("failback connected to %q, want TopAP", got)
+					}
+				case <-time.After(1 * time.Second):
+					t.Fatal("expected failback connect to TopAP")
+				}
+			} else {
+				select {
+				case got := <-connectCh:
+					t.Fatalf("unexpected failback connect to %q", got)
+				case <-time.After(40 * time.Millisecond):
+				}
+			}
+		})
 	}
 }
