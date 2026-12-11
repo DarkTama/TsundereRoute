@@ -184,6 +184,14 @@ func (w *WifiManager) ScanVisibleNetworks(iface string) ([]VisibleNetwork, error
 	w.cachedNetworks = deduped
 	w.cachedNetworksIface = iface
 	w.lastNetworkScan = w.now()
+	if w.ssidFetcher == nil && !w.lastSSIDCheck.IsZero() {
+		for _, n := range deduped {
+			if n.Connected && n.SSID != w.cachedSSID {
+				w.lastSSIDCheck = time.Time{}
+				break
+			}
+		}
+	}
 	out := append([]VisibleNetwork(nil), deduped...)
 	w.mu.Unlock()
 	return out, nil
@@ -444,10 +452,19 @@ func (w *WifiManager) Connect(profileName string, ssid string, iface string) err
 	ch := w.connectHandler
 	if ch != nil {
 		w.lastSSIDCheck = time.Time{}
+		w.lastNetworkScan = time.Time{}
 		w.mu.Unlock()
-		return ch(profileName, ssid, iface)
+		err := ch(profileName, ssid, iface)
+		w.mu.Lock()
+		w.lastSSIDCheck = time.Time{}
+		w.lastNetworkScan = time.Time{}
+		w.mu.Unlock()
+		return err
 	}
 	defer w.mu.Unlock()
+
+	w.lastSSIDCheck = time.Time{}
+	w.lastNetworkScan = time.Time{}
 
 	if runtime.GOOS != "windows" {
 		return nil
@@ -463,13 +480,12 @@ func (w *WifiManager) Connect(profileName string, ssid string, iface string) err
 
 	cmd := sysexec.Command("netsh", args...)
 	out, err := cmd.CombinedOutput()
+	w.lastSSIDCheck = time.Time{}
+	w.lastNetworkScan = time.Time{}
 	if err != nil {
 		return fmt.Errorf("failed to connect Wi-Fi (%s): %w", strings.TrimSpace(string(out)), err)
 	}
 
-	// Invalidate caches so next check queries immediately
-	w.lastSSIDCheck = time.Time{}
-	w.lastNetworkScan = time.Time{}
 	return nil
 }
 

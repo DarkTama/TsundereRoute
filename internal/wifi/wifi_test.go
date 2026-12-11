@@ -257,3 +257,46 @@ func TestScanVisibleNetworksCachingAndThrottle(t *testing.T) {
 		t.Fatalf("expected ErrVisibilityDenied, got %v", err)
 	}
 }
+
+func TestConnectInvalidatesSSIDAndScanCachesEvenOnError(t *testing.T) {
+	mgr := NewWifiManager()
+	ssidCalls := 0
+	currentSSID := "PT DAK 5G v2"
+	mgr.SetFetchers(nil, func(string) (string, string, error) {
+		ssidCalls++
+		return currentSSID, "connected", nil
+	})
+
+	scanCalls := 0
+	mgr.SetNetworkScanner(func(string) ([]VisibleNetwork, error) {
+		scanCalls++
+		return []VisibleNetwork{{SSID: currentSSID, SignalPercent: 80, Connected: true}}, nil
+	})
+
+	// Populate both caches
+	gotSSID, _, err := mgr.GetCurrentSSID("Wi-Fi")
+	if err != nil || gotSSID != "PT DAK 5G v2" || ssidCalls != 1 {
+		t.Fatalf("initial GetCurrentSSID = (%q, %v), calls=%d", gotSSID, err, ssidCalls)
+	}
+	if _, err := mgr.ScanVisibleNetworks("Wi-Fi"); err != nil || scanCalls != 1 {
+		t.Fatalf("initial ScanVisibleNetworks err=%v calls=%d", err, scanCalls)
+	}
+
+	// Simulate a failed Connect attempt where Windows actually switched SSIDs
+	mgr.SetConnectHandler(func(string, string, string) error {
+		currentSSID = "PT DAK 5G"
+		return errors.New("connect aborted")
+	})
+
+	if err := mgr.Connect("PT DAK 5G", "", "Wi-Fi"); err == nil {
+		t.Fatalf("expected Connect error")
+	}
+
+	gotSSID, _, err = mgr.GetCurrentSSID("Wi-Fi")
+	if err != nil || gotSSID != "PT DAK 5G" || ssidCalls != 2 {
+		t.Fatalf("expected cache invalidated after failed Connect, got (%q, %v), calls=%d", gotSSID, err, ssidCalls)
+	}
+	if _, err := mgr.ScanVisibleNetworks("Wi-Fi"); err != nil || scanCalls != 2 {
+		t.Fatalf("expected scan cache invalidated after Connect, err=%v calls=%d", err, scanCalls)
+	}
+}

@@ -276,9 +276,8 @@ func (e *Engine) ExecuteAction(cmd, ssid string) error {
 		e.addEventLocked("warn", "Wi-Fi Roaming Executed", fmt.Sprintf("Connecting to Wi-Fi profile: %s per user action", target))
 		if e.wifiMgr != nil {
 			go func(t, iface string) {
-				if err := e.wifiMgr.Connect(t, "", iface); err != nil {
-					e.handleWifiConnectFailure(t, err)
-				}
+				err := e.wifiMgr.Connect(t, "", iface)
+				e.finishWifiConnect(t, iface, err)
 			}(target, cfg.SecondaryAdapter)
 		}
 
@@ -453,6 +452,24 @@ func (e *Engine) isWifiSkippedLocked(ssid string, now time.Time) bool {
 		return false
 	}
 	return true
+}
+
+func (e *Engine) finishWifiConnect(ssid, iface string, err error) {
+	if err != nil {
+		e.handleWifiConnectFailure(ssid, err)
+		return
+	}
+	if e.wifiMgr == nil {
+		return
+	}
+	active := ""
+	if cur, status, curErr := e.wifiMgr.GetCurrentSSID(iface); curErr == nil && status == "connected" {
+		active = cur
+	}
+	e.mu.Lock()
+	e.cachedActiveSSID = active
+	e.notifySubscribersLocked()
+	e.mu.Unlock()
 }
 
 func (e *Engine) handleWifiConnectFailure(ssid string, err error) {
@@ -643,9 +660,8 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 	e.addEventLocked("warn", "Wi-Fi Roaming", msg)
 
 	go func(target, iface string) {
-		if err := e.wifiMgr.Connect(target, "", iface); err != nil {
-			e.handleWifiConnectFailure(target, err)
-		}
+		err := e.wifiMgr.Connect(target, "", iface)
+		e.finishWifiConnect(target, iface, err)
 	}(targetSSID, cfg.SecondaryAdapter)
 
 	return true
@@ -698,9 +714,8 @@ func (e *Engine) checkWifiFailbackLocked(cfg *config.Config) {
 		e.addEventLocked("success", "Wi-Fi Failback", msg)
 
 		go func(target, iface string) {
-			if err := e.wifiMgr.Connect(target, "", iface); err != nil {
-				e.handleWifiConnectFailure(target, err)
-			}
+			err := e.wifiMgr.Connect(target, "", iface)
+			e.finishWifiConnect(target, iface, err)
 		}(preferredSSID, cfg.SecondaryAdapter)
 	}
 }
