@@ -28,4 +28,14 @@ public sealed record WindowBoundsState
     [JsonPropertyName("update")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public UpdateState? Update { get; init; }
+
+    [JsonPropertyName("ping_tracer")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PingTracerUiState? PingTracer { get; init; }
+}
+
+public sealed record PingTracerUiState
+{
+    [JsonPropertyName("show_wifi_signal")]
+    public bool ShowWifiSignal { get; init; } = true;
 }

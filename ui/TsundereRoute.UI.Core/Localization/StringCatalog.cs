@@ -366,7 +366,11 @@ public static class StringCatalog
         ["Widget.Menu.StartPingTracer"] = "Start Ping Tracer",
         ["Widget.Alert.NoReply"] = "{0} \u00B7 no reply {1} s",
         ["Widget.Alert.NoReplySuffix"] = " \u00B7 no reply {0} s",
-        ["Widget.Alert.MoreCount"] = "+{0} more"
+        ["Widget.Alert.MoreCount"] = "+{0} more",
+        ["PingTracer.Chart.ShowWifiSignal"] = "Show Wi-Fi signal",
+        ["PingTracer.Chart.WifiSignal"] = "Wi-Fi signal",
+        ["PingTracer.Chart.WifiSignalValue"] = "Wi-Fi signal ({0}%)",
+        ["PingTracer.Chart.WifiSignalTooltip"] = "{0} \u00B7 Wi-Fi signal: {1}%"
     };
 
     public static readonly IReadOnlyDictionary<string, string> Indonesian = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -733,6 +737,10 @@ public static class StringCatalog
         ["Widget.Menu.StartPingTracer"] = "Mulai Ping Tracer",
         ["Widget.Alert.NoReply"] = "{0} \u00B7 tidak ada balasan {1} dtk",
         ["Widget.Alert.NoReplySuffix"] = " \u00B7 tidak ada balasan {0} dtk",
-        ["Widget.Alert.MoreCount"] = "+{0} lainnya"
+        ["Widget.Alert.MoreCount"] = "+{0} lainnya",
+        ["PingTracer.Chart.ShowWifiSignal"] = "Tampilkan sinyal Wi-Fi",
+        ["PingTracer.Chart.WifiSignal"] = "Sinyal Wi-Fi",
+        ["PingTracer.Chart.WifiSignalValue"] = "Sinyal Wi-Fi ({0}%)",
+        ["PingTracer.Chart.WifiSignalTooltip"] = "{0} \u00B7 Sinyal Wi-Fi: {1}%"
     };
 }

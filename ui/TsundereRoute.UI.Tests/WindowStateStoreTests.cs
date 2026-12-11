@@ -130,6 +130,30 @@ public sealed class WindowStateStoreTests : IDisposable
         Assert.Null(loaded.IgnoredTargetIds);
     }
 
+    [Fact]
+    public void SaveAndSavePingTracerState_PreserveEachOtherAndDefaultToShowWifiSignal()
+    {
+        WindowStateStore store = new(_statePath);
+        Assert.True(store.LoadPingTracerState().ShowWifiSignal);
+
+        store.SavePingTracerState(new PingTracerUiState { ShowWifiSignal = false });
+        store.Save(new WindowBoundsState
+        {
+            X = 50,
+            Y = 60,
+            Width = 900,
+            Height = 600,
+            IsMaximized = false
+        });
+
+        Assert.False(store.LoadPingTracerState().ShowWifiSignal);
+        WindowBoundsState? bounds = store.Load();
+        Assert.NotNull(bounds);
+        Assert.Equal(50, bounds.X);
+        Assert.NotNull(bounds.PingTracer);
+        Assert.False(bounds.PingTracer.ShowWifiSignal);
+    }
+
     public void Dispose()
     {
         try

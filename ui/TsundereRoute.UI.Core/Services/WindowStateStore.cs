@@ -37,13 +37,14 @@ public sealed class WindowStateStore
         lock (_sync)
         {
             WindowBoundsState toWrite = state;
-            if (toWrite.Widget is null || toWrite.Update is null)
+            if (toWrite.Widget is null || toWrite.Update is null || toWrite.PingTracer is null)
             {
                 WindowBoundsState? existing = LoadCore();
                 toWrite = toWrite with
                 {
                     Widget = toWrite.Widget ?? existing?.Widget,
-                    Update = toWrite.Update ?? existing?.Update
+                    Update = toWrite.Update ?? existing?.Update,
+                    PingTracer = toWrite.PingTracer ?? existing?.PingTracer
                 };
             }
 
@@ -86,6 +87,25 @@ public sealed class WindowStateStore
         {
             WindowBoundsState existing = LoadCore() ?? new WindowBoundsState();
             WriteCore(existing with { Update = change(existing.Update ?? new UpdateState()) });
+        }
+    }
+
+    public PingTracerUiState LoadPingTracerState()
+    {
+        lock (_sync)
+        {
+            return LoadCore()?.PingTracer ?? new PingTracerUiState();
+        }
+    }
+
+    public void SavePingTracerState(PingTracerUiState pingTracerState)
+    {
+        ArgumentNullException.ThrowIfNull(pingTracerState);
+
+        lock (_sync)
+        {
+            WindowBoundsState existing = LoadCore() ?? new WindowBoundsState();
+            WriteCore(existing with { PingTracer = pingTracerState });
         }
     }
 

@@ -357,4 +357,102 @@ public sealed class PingTracerLogicTests
         Assert.Equal("8.8.8.8", table.Rows[0].Id);
         Assert.Equal(0, table.Rows[0].ColorIndex);
     }
+
+    [Fact]
+    public void SamplePoint_FromWire_ParsesOptionalWifiSignal()
+    {
+        PingSamplePoint? three = PingSamplePoint.FromWire([1000, 12.5, PingSampleStatus.Ok]);
+        Assert.NotNull(three);
+        Assert.Null(three.Value.WifiSignalPercent);
+
+        PingSamplePoint? four = PingSamplePoint.FromWire([2000, 14.0, PingSampleStatus.Ok, 76]);
+        Assert.NotNull(four);
+        Assert.Equal(76, four.Value.WifiSignalPercent);
+
+        PingSamplePoint? clamped = PingSamplePoint.FromWire([3000, -1, PingSampleStatus.Timeout, 130]);
+        Assert.NotNull(clamped);
+        Assert.Equal(100, clamped.Value.WifiSignalPercent);
+
+        PingSamplePoint? nan = PingSamplePoint.FromWire([4000, 10.0, PingSampleStatus.Ok, double.NaN]);
+        Assert.NotNull(nan);
+        Assert.Null(nan.Value.WifiSignalPercent);
+    }
+
+    [Theory]
+    [InlineData(0.0, 8.0, 200.0, 208.0)]
+    [InlineData(100.0, 8.0, 200.0, 8.0)]
+    [InlineData(50.0, 8.0, 200.0, 108.0)]
+    [InlineData(-10.0, 8.0, 200.0, 208.0)]
+    [InlineData(140.0, 8.0, 200.0, 8.0)]
+    public void WifiSignal_MapY_ScalesZeroToHundredPercent(double pct, double padding, double height, double expectedY)
+    {
+        double y = WifiSignalSeries.MapY(pct, padding, height);
+        Assert.Equal(expectedY, y, 3);
+    }
+
+    [Fact]
+    public void WifiSignal_ExtractSegments_MergesTargetsAndSplitsDisconnectGaps()
+    {
+        PingSamplePoint[] targetA =
+        [
+            new(1000, 10, PingSampleStatus.Ok, 82),
+            new(2000, 11, PingSampleStatus.Ok, 78),
+            new(3000, 15, PingSampleStatus.Ok, null), // Wi-Fi disconnected
+            new(4000, 12, PingSampleStatus.Ok, 64),
+            new(5000, 13, PingSampleStatus.Ok, 66)
+        ];
+        PingSamplePoint[] targetB =
+        [
+            new(1004, 20, PingSampleStatus.Ok, 82),
+            new(2006, 21, PingSampleStatus.Ok, 78),
+            new(3005, 25, PingSampleStatus.Ok, null),
+            new(4004, 22, PingSampleStatus.Ok, 64),
+            new(5005, 23, PingSampleStatus.Ok, 66)
+        ];
+
+        IReadOnlyList<IReadOnlyList<WifiSignalPoint>> segments =
+            WifiSignalSeries.ExtractSegments([targetA, targetB], 1000, 5500, intervalMs: 1000);
+
+        Assert.Equal(2, segments.Count);
+        Assert.Equal(2, segments[0].Count);
+        Assert.Equal(82, segments[0][0].SignalPercent);
+        Assert.Equal(78, segments[0][1].SignalPercent);
+
+        Assert.Equal(2, segments[1].Count);
+        Assert.Equal(64, segments[1][0].SignalPercent);
+        Assert.Equal(66, segments[1][1].SignalPercent);
+        Assert.Equal(66, WifiSignalSeries.LatestValue(segments));
+
+        WifiSignalPoint? near = WifiSignalSeries.FindNearestPoint(segments, 4150, maxDistanceMs: 500);
+        Assert.NotNull(near);
+        Assert.Equal(64, near.Value.SignalPercent);
+
+        WifiSignalPoint? far = WifiSignalSeries.FindNearestPoint(segments, 3000, maxDistanceMs: 200);
+        Assert.Null(far);
+    }
+
+    [Fact]
+    public void WifiSignal_ExtractSegments_NoWifiData_ReturnsEmpty()
+    {
+        PingSamplePoint[] target =
+        [
+            new(1000, 10, PingSampleStatus.Ok),
+            new(2000, 12, PingSampleStatus.Ok)
+        ];
+
+        IReadOnlyList<IReadOnlyList<WifiSignalPoint>> segments =
+            WifiSignalSeries.ExtractSegments([target], 1000, 3000, intervalMs: 1000);
+
+        Assert.Empty(segments);
+        Assert.Null(WifiSignalSeries.LatestValue(segments));
+    }
+
+    [Fact]
+    public void WifiSignal_PaletteColorHasReadableContrast()
+    {
+        RgbColor lightCardBg = new(243, 243, 243);
+        RgbColor darkCardBg = new(44, 44, 44);
+        Assert.True(PingChartPalette.GetContrastRatio(PingChartPalette.WifiSignal(false), lightCardBg) >= 3.0);
+        Assert.True(PingChartPalette.GetContrastRatio(PingChartPalette.WifiSignal(true), darkCardBg) >= 3.0);
+    }
 }

@@ -31,7 +31,8 @@ internal static class LatencyReportImage
         SolidColorBrush Line,
         SolidColorBrush Chip,
         SolidColorBrush Critical,
-        Brush Caution);
+        Brush Caution,
+        SolidColorBrush WifiSignal);
 
     private static SolidColorBrush Hex(uint rgb) =>
         new(Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
@@ -40,9 +41,10 @@ internal static class LatencyReportImage
     {
         SolidColorBrush critical = new(PingLatencyChart.ToColor(PingChartPalette.Critical(isDark)));
         Brush caution = StatusVisualHelper.GetHighPingBrush();
+        SolidColorBrush wifiSignal = new(PingLatencyChart.ToColor(PingChartPalette.WifiSignal(isDark)));
         return isDark
-            ? new(Hex(0x202020), Hex(0x272727), Hex(0xFFFFFF), Hex(0xB8B8B8), Hex(0x383838), Hex(0x3A3A3A), Hex(0x2C2C2C), critical, caution)
-            : new(Hex(0xFFFFFF), Hex(0xFAFAFA), Hex(0x1A1A1A), Hex(0x5C5C5C), Hex(0xE8E8E8), Hex(0xE0E0E0), Hex(0xF4F4F4), critical, caution);
+            ? new(Hex(0x202020), Hex(0x272727), Hex(0xFFFFFF), Hex(0xB8B8B8), Hex(0x383838), Hex(0x3A3A3A), Hex(0x2C2C2C), critical, caution, wifiSignal)
+            : new(Hex(0xFFFFFF), Hex(0xFAFAFA), Hex(0x1A1A1A), Hex(0x5C5C5C), Hex(0xE8E8E8), Hex(0xE0E0E0), Hex(0xF4F4F4), critical, caution, wifiSignal);
     }
 
     /// <param name="host">An off-screen canvas in the live tree; XAML only renders attached elements.</param>
@@ -157,6 +159,15 @@ internal static class LatencyReportImage
                 p));
         }
 
+        bool hasWifi = scene.WifiSignalSegments is { Count: > 0 };
+        if (hasWifi && !string.IsNullOrEmpty(report.WifiSignalLegend))
+        {
+            legend.Children.Add(LegendItem(
+                PingLatencyChart.CreateDashedMarker(p.WifiSignal),
+                report.WifiSignalLegend,
+                p));
+        }
+
         legend.Children.Add(LegendItem(
             new Rectangle { Width = 10, Height = 10, Fill = p.Caution, Opacity = 0.5 },
             report.AboveLimitLegend,
@@ -166,10 +177,14 @@ internal static class LatencyReportImage
         legend.Children.Add(LegendItem(cross, report.RtoLegend, p));
         page.Children.Add(legend);
 
-        double plotWidth = ImageWidth - 2 * Margin - YAxisWidth;
+        double rightAxisWidth = hasWifi ? 44 : 0;
+        double plotWidth = ImageWidth - 2 * Margin - YAxisWidth - rightAxisWidth;
         Canvas yAxis = new() { Width = 50, Height = ChartHeight, HorizontalAlignment = HorizontalAlignment.Left };
         Canvas plot = new() { Width = plotWidth, Height = ChartHeight };
         Canvas xAxis = new() { Width = plotWidth, Height = 20 };
+        Canvas? rightYAxis = hasWifi
+            ? new Canvas { Width = 38, Height = ChartHeight, HorizontalAlignment = HorizontalAlignment.Right }
+            : null;
         PingChartRenderer.Draw(
             plot,
             yAxis,
@@ -177,13 +192,20 @@ internal static class LatencyReportImage
             plotWidth,
             ChartHeight,
             scene,
-            new PingChartStyle(p.Grid, p.Muted, p.Critical, p.Caution, p.Plot, 13, ScaleText: false));
+            new PingChartStyle(p.Grid, p.Muted, p.Critical, p.Caution, p.Plot, 13, ScaleText: false, WifiSignal: p.WifiSignal),
+            rightYAxis);
 
-        Grid chart = Columns(new GridLength(YAxisWidth), new GridLength(plotWidth));
+        Grid chart = hasWifi
+            ? Columns(new GridLength(YAxisWidth), new GridLength(plotWidth), new GridLength(rightAxisWidth))
+            : Columns(new GridLength(YAxisWidth), new GridLength(plotWidth));
         chart.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         chart.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Add(chart, yAxis, 0);
         Add(chart, new Border { Background = p.Plot, Child = plot }, 1);
+        if (rightYAxis is not null)
+        {
+            Add(chart, rightYAxis, 2);
+        }
         Grid.SetRow(xAxis, 1);
         Add(chart, xAxis, 1);
         page.Children.Add(chart);
