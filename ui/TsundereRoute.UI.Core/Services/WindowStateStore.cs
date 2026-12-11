@@ -37,13 +37,14 @@ public sealed class WindowStateStore
         lock (_sync)
         {
             WindowBoundsState toWrite = state;
-            if (toWrite.Widget is null || toWrite.Update is null)
+            if (toWrite.Widget is null || toWrite.Update is null || toWrite.Traceroute is null)
             {
                 WindowBoundsState? existing = LoadCore();
                 toWrite = toWrite with
                 {
                     Widget = toWrite.Widget ?? existing?.Widget,
-                    Update = toWrite.Update ?? existing?.Update
+                    Update = toWrite.Update ?? existing?.Update,
+                    Traceroute = toWrite.Traceroute ?? existing?.Traceroute
                 };
             }
 
@@ -86,6 +87,66 @@ public sealed class WindowStateStore
         {
             WindowBoundsState existing = LoadCore() ?? new WindowBoundsState();
             WriteCore(existing with { Update = change(existing.Update ?? new UpdateState()) });
+        }
+    }
+
+    public TracerouteState LoadTracerouteState()
+    {
+        lock (_sync)
+        {
+            return LoadCore()?.Traceroute ?? new TracerouteState();
+        }
+    }
+
+    public void SaveTracerouteState(TracerouteState tracerouteState)
+    {
+        ArgumentNullException.ThrowIfNull(tracerouteState);
+
+        lock (_sync)
+        {
+            WindowBoundsState existing = LoadCore() ?? new WindowBoundsState();
+            WriteCore(existing with { Traceroute = tracerouteState });
+        }
+    }
+
+    public TracerouteState RecordTracerouteTarget(string target, int maxHops)
+    {
+        string trimmed = target?.Trim() ?? string.Empty;
+        int normalizedMaxHops = Math.Clamp(maxHops, 1, 64);
+
+        lock (_sync)
+        {
+            WindowBoundsState existing = LoadCore() ?? new WindowBoundsState();
+            TracerouteState current = existing.Traceroute ?? new TracerouteState();
+
+            List<string> updated = [];
+            if (!string.IsNullOrEmpty(trimmed))
+            {
+                updated.Add(trimmed);
+            }
+
+            foreach (string item in current.RecentTargets)
+            {
+                if (string.IsNullOrWhiteSpace(item) ||
+                    string.Equals(item, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                updated.Add(item);
+                if (updated.Count >= TracerouteState.MaxRecentTargets)
+                {
+                    break;
+                }
+            }
+
+            TracerouteState next = new()
+            {
+                RecentTargets = updated,
+                MaxHops = normalizedMaxHops
+            };
+            WriteCore(existing with { Traceroute = next });
+            return next;
         }
     }
 
