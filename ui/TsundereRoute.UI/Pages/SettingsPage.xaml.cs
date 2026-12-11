@@ -518,6 +518,12 @@ public sealed partial class SettingsPage : Page
         try
         {
             PopulateAdapterComboBox(PrimaryAdapterComboBox, _viewModel.PrimaryAdapterOptions, _viewModel.PrimaryAdapter);
+            var noPrimary = new ComboBoxItem { Tag = string.Empty, Content = _services.Localizer["Settings.PrimaryAdapterNone"] };
+            PrimaryAdapterComboBox.Items.Insert(0, noPrimary);
+            if (_viewModel.IsLoaded && string.IsNullOrEmpty(_viewModel.PrimaryAdapter))
+            {
+                PrimaryAdapterComboBox.SelectedItem = noPrimary;
+            }
             PopulateAdapterComboBox(SecondaryAdapterComboBox, _viewModel.SecondaryAdapterOptions, _viewModel.SecondaryAdapter);
             ShowAllAdaptersCheckBox.IsChecked = _viewModel.ShowAllAdapters;
         }
@@ -620,6 +626,9 @@ public sealed partial class SettingsPage : Page
         }
 
         var loc = _services.Localizer;
+
+        // Routing mode only means something with two adapters.
+        ModeCard.Visibility = string.IsNullOrEmpty(_viewModel.PrimaryAdapter) ? Visibility.Collapsed : Visibility.Visible;
 
         // Adapter missing warnings
         if (_viewModel.PrimaryAdapterMissing)

@@ -1000,7 +1000,7 @@ func (e *Engine) Summary() Summary {
 // stateCategory picks the quote category that describes sum ("" while unknown).
 func stateCategory(sum Summary) i18n.Category {
 	down := func(s probe.ProbeState) bool { return s == probe.StateDown || s == probe.StateDisconnected }
-	if (sum.WifiOnly || down(sum.PrimaryState)) && down(sum.SecondaryState) {
+	if down(sum.PrimaryState) && down(sum.SecondaryState) {
 		return i18n.QuoteBothDown
 	}
 	switch sum.Mode {

@@ -61,18 +61,22 @@ public sealed class TrayController : IDisposable
             ModeItem(loc.Format("Tray.Mode.Secondary", summary?.SecondaryName ?? string.Empty), LinkMode.ForceSecondary)
         };
 
+        // Without a primary adapter there is nothing to switch between.
+        TrayMenuItem[] modeSection = summary?.WifiOnly == true
+            ? Array.Empty<TrayMenuItem>()
+            : new TrayMenuItem[] { new(loc["Tray.Mode"], Children: modes), TrayMenuItem.Separator };
+
         // Arrays, not collection expressions: CsWinRT1032 rejects those here.
-        return new TrayMenuItem[]
+        var head = new TrayMenuItem[]
         {
             new(Present().Status, Enabled: false),
             TrayMenuItem.Separator,
             new(loc["Tray.Open"], () => _services.WindowManager.ShowMainWindow()),
             new(loc["Tray.Widget"], _services.WindowManager.ToggleWidget),
             TrayMenuItem.Separator,
-            new(loc["Tray.Mode"], Children: modes),
-            TrayMenuItem.Separator,
-            new(loc["Tray.Quit"], PostQuit)
         };
+        var tail = new TrayMenuItem[] { new(loc["Tray.Quit"], PostQuit) };
+        return head.Concat(modeSection).Concat(tail).ToArray();
     }
 
     private async Task SetModeAsync(string mode)

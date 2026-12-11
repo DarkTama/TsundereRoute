@@ -204,6 +204,7 @@
 
                     <!-- Mode Segmented Control -->
                     <Border
+                        x:Name="ModeSectionCard"
                         Grid.Row="1"
                         Grid.ColumnSpan="2"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"

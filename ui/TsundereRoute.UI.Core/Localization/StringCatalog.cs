@@ -40,6 +40,7 @@ public static class StringCatalog
         ["Dashboard.LinksHeading"] = "Monitored links",
         ["Dashboard.PrimaryLink"] = "Primary",
         ["Dashboard.SecondaryLink"] = "Secondary",
+        ["Dashboard.WifiLink"] = "Wi-Fi",
         ["Dashboard.WaitingIdle"] = "Waiting for live status from the backend. Not that I am rushing you or anything.",
         ["Dashboard.NoActiveLink"] = "None",
         ["Dashboard.LatencyUnit"] = "ms",
@@ -183,7 +184,8 @@ public static class StringCatalog
 
         ["Settings.Section.Connections"] = "Connections",
         ["Settings.PrimaryAdapterLabel"] = "Primary adapter",
-        ["Settings.PrimaryAdapterDescription"] = "Preferred connection used whenever it is healthy.",
+        ["Settings.PrimaryAdapterDescription"] = "Preferred connection used whenever it is healthy. Choose None if this PC only uses Wi-Fi.",
+        ["Settings.PrimaryAdapterNone"] = "None (Wi-Fi only)",
         ["Settings.SecondaryAdapterLabel"] = "Secondary adapter",
         ["Settings.SecondaryAdapterDescription"] = "Fallback connection used when the primary link fails.",
         ["Settings.AdapterNotFoundSuffix"] = " (not found)",
@@ -273,7 +275,6 @@ public static class StringCatalog
         ["Settings.LeaveDialog.Leave"] = "Leave",
         ["Settings.LeaveDialog.Stay"] = "Stay",
 
-        ["Settings.Error.PrimaryAdapterRequired"] = "Select a primary adapter.",
         ["Settings.Error.SecondaryAdapterRequired"] = "Select a secondary adapter.",
         ["Settings.Error.AdaptersMustDiffer"] = "Primary and secondary adapters must be different.",
         ["Settings.Error.WifiSsidEmpty"] = "Enter or select an SSID first.",
@@ -407,6 +408,7 @@ public static class StringCatalog
         ["Dashboard.LinksHeading"] = "Jalur yang dipantau",
         ["Dashboard.PrimaryLink"] = "Utama",
         ["Dashboard.SecondaryLink"] = "Cadangan",
+        ["Dashboard.WifiLink"] = "Wi-Fi",
         ["Dashboard.WaitingIdle"] = "Menunggu status langsung dari backend. Bukannya aku tidak sabar atau apa, ya.",
         ["Dashboard.NoActiveLink"] = "Tidak ada",
         ["Dashboard.LatencyUnit"] = "ms",
@@ -550,7 +552,8 @@ public static class StringCatalog
 
         ["Settings.Section.Connections"] = "Koneksi",
         ["Settings.PrimaryAdapterLabel"] = "Adapter utama",
-        ["Settings.PrimaryAdapterDescription"] = "Koneksi pilihan yang dipakai selama kondisinya normal.",
+        ["Settings.PrimaryAdapterDescription"] = "Koneksi pilihan yang dipakai selama kondisinya normal. Pilih Tidak ada kalau PC ini hanya pakai Wi-Fi.",
+        ["Settings.PrimaryAdapterNone"] = "Tidak ada (hanya Wi-Fi)",
         ["Settings.SecondaryAdapterLabel"] = "Adapter cadangan",
         ["Settings.SecondaryAdapterDescription"] = "Koneksi cadangan yang dipakai saat jalur utama bermasalah.",
         ["Settings.AdapterNotFoundSuffix"] = " (tidak ditemukan)",
@@ -640,7 +643,6 @@ public static class StringCatalog
         ["Settings.LeaveDialog.Leave"] = "Keluar",
         ["Settings.LeaveDialog.Stay"] = "Tetap di sini",
 
-        ["Settings.Error.PrimaryAdapterRequired"] = "Pilih adapter utama.",
         ["Settings.Error.SecondaryAdapterRequired"] = "Pilih adapter cadangan.",
         ["Settings.Error.AdaptersMustDiffer"] = "Adapter utama dan cadangan harus berbeda.",
         ["Settings.Error.WifiSsidEmpty"] = "Ketik atau pilih SSID terlebih dahulu.",

@@ -10,6 +10,7 @@ public static class DashboardFormatting
         ArgumentNullException.ThrowIfNull(localizer);
 
         if (summary is null ||
+            summary.WifiOnly ||
             !string.Equals(summary.ActiveLink, ActiveLinkKind.Secondary, StringComparison.OrdinalIgnoreCase))
         {
             return string.Empty;

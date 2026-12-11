@@ -92,6 +92,7 @@ public sealed partial class DashboardPage : Page
     private bool? _isHeroStacked;
     private bool? _isModeStacked;
     private bool? _isLinksStacked;
+    private bool _isWifiOnly;
     private bool? _isWideLayout;
 
     public DashboardPage()
@@ -206,18 +207,7 @@ public sealed partial class DashboardPage : Page
         if (_isLinksStacked != stackLinks)
         {
             _isLinksStacked = stackLinks;
-            if (stackLinks)
-            {
-                LinksSecondColumn.Width = new GridLength(0);
-                Grid.SetRow(SecondaryLinkCard, 1);
-                Grid.SetColumn(SecondaryLinkCard, 0);
-            }
-            else
-            {
-                LinksSecondColumn.Width = new GridLength(1, GridUnitType.Star);
-                Grid.SetRow(SecondaryLinkCard, 0);
-                Grid.SetColumn(SecondaryLinkCard, 1);
-            }
+            PlaceSecondaryLinkCard();
         }
 
         bool wide = width >= WideLayoutThreshold;
@@ -251,6 +241,15 @@ public sealed partial class DashboardPage : Page
                 Grid.SetColumnSpan(EventsCard, 2);
             }
         }
+    }
+
+    private void PlaceSecondaryLinkCard()
+    {
+        bool stacked = _isLinksStacked == true;
+        LinksSecondColumn.Width = stacked ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        Grid.SetRow(SecondaryLinkCard, stacked && !_isWifiOnly ? 1 : 0);
+        Grid.SetColumn(SecondaryLinkCard, stacked || _isWifiOnly ? 0 : 1);
+        Grid.SetColumnSpan(SecondaryLinkCard, _isWifiOnly ? 2 : 1);
     }
 
     private void StartEventsSse()
@@ -484,7 +483,7 @@ public sealed partial class DashboardPage : Page
         };
 
         HeroAdapterNameText.Text = activeName;
-        Brush stateBrush = StatusVisualHelper.GetStateBrush(activeState, isFailoverActive: isSecondary);
+        Brush stateBrush = StatusVisualHelper.GetStateBrush(activeState, isFailoverActive: isSecondary && !summary.WifiOnly);
         HeroStateDot.Fill = stateBrush;
         HeroStateText.Text = StatusVisualHelper.GetLocalizedState(loc, activeState);
         HeroStateText.Foreground = stateBrush;
@@ -587,6 +586,13 @@ public sealed partial class DashboardPage : Page
         bool primaryActive = string.Equals(summary.ActiveLink, ActiveLinkKind.Primary, StringComparison.OrdinalIgnoreCase);
         bool secondaryActive = string.Equals(summary.ActiveLink, ActiveLinkKind.Secondary, StringComparison.OrdinalIgnoreCase);
 
+        _isWifiOnly = summary.WifiOnly;
+        Visibility primaryVisibility = _isWifiOnly ? Visibility.Collapsed : Visibility.Visible;
+        PrimaryLinkCard.Visibility = primaryVisibility;
+        ModeSectionCard.Visibility = primaryVisibility;
+        SecondaryRoleLabelText.Text = loc[_isWifiOnly ? "Dashboard.WifiLink" : "Dashboard.SecondaryLink"];
+        PlaceSecondaryLinkCard();
+
         PrimaryNameText.Text = string.IsNullOrWhiteSpace(summary.PrimaryName)
             ? loc["Dashboard.PrimaryLink"]
             : summary.PrimaryName;
@@ -606,7 +612,7 @@ public sealed partial class DashboardPage : Page
             ? loc["Dashboard.SecondaryLink"]
             : summary.SecondaryName;
         SecondaryStateText.Text = StatusVisualHelper.GetLocalizedState(loc, summary.SecondaryState);
-        SecondaryStateDot.Fill = StatusVisualHelper.GetStateBrush(summary.SecondaryState, isFailoverActive: secondaryActive);
+        SecondaryStateDot.Fill = StatusVisualHelper.GetStateBrush(summary.SecondaryState, isFailoverActive: secondaryActive && !summary.WifiOnly);
         SecondaryActiveBadgeText.Text = secondaryActive ? loc["Dashboard.Link.ActiveBadge"] : loc["Dashboard.Link.StandbyBadge"];
 
         InterfaceStats? sStats = _lastStatus?.Secondary;

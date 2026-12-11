@@ -96,6 +96,7 @@ This is a cheap snapshot built from `engine.Summary()`. Add json tags to that st
 - `quote` is the Dashboard line for the current state, in the user's language; `""` when `tsundere_quotes` is off or the state is still unknown. It only changes when the state category changes: both links down, forced primary, forced secondary, degraded (the active link is degraded or down) or healthy. Right after the mode changes back to `auto` it is an auto-mode line, until the next category change.
 - `active_ssid` is `""` when the active link is not Wi-Fi or the SSID is unknown.
 - `active_ssid` must come from a cached value, not a fresh netsh call per request.
+- Wi-Fi-only mode (`primary_adapter` is `""`): the extra field `wifi_only: true` is present (it is omitted otherwise), `primary_name` and `primary_state` are `""`, `mode` is `auto`, `active_link` is `secondary`, `/api/status` has `primary: null`, and forcing a link answers `409`. `POST /api/config` keeps the current primary when `primary_adapter` is omitted.
 
 ### `GET /api/summary/stream` (SSE)
 - `event: summary`, `data:` the same object as `GET /api/summary`.

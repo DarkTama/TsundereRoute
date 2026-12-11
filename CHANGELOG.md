@@ -7,6 +7,14 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Wi-Fi-only mode for PCs without an Ethernet port: choose "None (Wi-Fi only)" as the primary adapter. A fresh install on such a PC selects it automatically; saved settings are not changed.
+
+### Fixed
+
+- A configured adapter that does not exist no longer causes "Metric Initialization Error" and "Metric Apply Error" events.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

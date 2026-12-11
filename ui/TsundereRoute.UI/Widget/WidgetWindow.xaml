@@ -388,7 +388,7 @@
                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                 <!-- Primary link row -->
-                <Grid>
+                <Grid x:Name="PrimaryLinkRow">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
