@@ -166,11 +166,11 @@ func TestServerAPIEndpoints(t *testing.T) {
 	if recPmHist.Code != http.StatusOK {
 		t.Fatalf("expected history 200, got %d: %s", recPmHist.Code, recPmHist.Body.String())
 	}
-	var hist [][3]float64
+	var hist pingmon.HistoryData
 	if err := json.NewDecoder(recPmHist.Body).Decode(&hist); err != nil {
 		t.Fatalf("failed to decode history: %v", err)
 	}
-	if len(hist) == 0 {
+	if len(hist.Samples) == 0 {
 		t.Fatalf("expected history samples for 1.1.1.1, got 0")
 	}
 
@@ -960,21 +960,21 @@ func TestPingMonWifiSignalAPIAndStream(t *testing.T) {
 		t.Fatalf("expected status.wifi_signal_percent=64, got %v", statusBody["wifi_signal_percent"])
 	}
 
-	// 2. /api/pingmon/history returns 4-element tuple [t, rtt, status, 64].
+	// 2. /api/pingmon/history returns 4-element tuple [t, rtt, status, 64] inside samples + vpn_changes.
 	recHist := httptest.NewRecorder()
 	handler.ServeHTTP(recHist, authedReq(http.MethodGet, "/api/pingmon/history?target=1.1.1.1", testToken, nil))
 	if recHist.Code != http.StatusOK {
 		t.Fatalf("history HTTP %d", recHist.Code)
 	}
-	var hist [][]float64
+	var hist pingmon.HistoryData
 	if err := json.Unmarshal(recHist.Body.Bytes(), &hist); err != nil {
 		t.Fatalf("decode history: %v", err)
 	}
-	if len(hist) == 0 || len(hist[0]) != 4 || hist[0][3] != 64 {
-		t.Fatalf("expected 4-element history tuple with signal 64, got %v", hist)
+	if len(hist.Samples) == 0 || len(hist.Samples[0]) != 4 || hist.Samples[0][3] != 64 {
+		t.Fatalf("expected 4-element history tuple with signal 64, got %v", hist.Samples)
 	}
 
-	// 3. /api/pingmon/export.csv appends wifi_signal_percent column at the end.
+	// 3. /api/pingmon/export.csv appends wifi_signal_percent and vpn columns at the end.
 	recCSV := httptest.NewRecorder()
 	handler.ServeHTTP(recCSV, authedReq(http.MethodGet, "/api/pingmon/export.csv", testToken, nil))
 	if recCSV.Code != http.StatusOK {
@@ -984,11 +984,11 @@ func TestPingMonWifiSignalAPIAndStream(t *testing.T) {
 	if len(csvLines) < 2 {
 		t.Fatalf("expected header + rows in CSV, got:\n%s", recCSV.Body.String())
 	}
-	if !strings.HasSuffix(strings.TrimSpace(csvLines[0]), ",wifi_signal_percent") {
-		t.Fatalf("expected CSV header to end with wifi_signal_percent, got %q", csvLines[0])
+	if !strings.HasSuffix(strings.TrimSpace(csvLines[0]), ",wifi_signal_percent,vpn") {
+		t.Fatalf("expected CSV header to end with wifi_signal_percent,vpn, got %q", csvLines[0])
 	}
-	if !strings.HasSuffix(strings.TrimSpace(csvLines[1]), ",64") {
-		t.Fatalf("expected CSV row to end with ,64, got %q", csvLines[1])
+	if !strings.HasSuffix(strings.TrimSpace(csvLines[1]), ",64,") {
+		t.Fatalf("expected CSV row to end with ,64,, got %q", csvLines[1])
 	}
 
 	// 4. /api/pingmon/stream initial snapshot carries status.wifi_signal_percent.
@@ -1036,12 +1036,109 @@ func TestPingMonWifiSignalAPIAndStream(t *testing.T) {
 
 	recHistOff := httptest.NewRecorder()
 	handler.ServeHTTP(recHistOff, authedReq(http.MethodGet, "/api/pingmon/history?target=1.1.1.1", testToken, nil))
-	var histOff [][]float64
+	var histOff pingmon.HistoryData
 	if err := json.Unmarshal(recHistOff.Body.Bytes(), &histOff); err != nil {
 		t.Fatalf("decode history off: %v", err)
 	}
-	if len(histOff) == 0 || len(histOff[0]) != 3 {
-		t.Fatalf("expected 3-element tuple when disconnected, got %v", histOff)
+	if len(histOff.Samples) == 0 || len(histOff.Samples[0]) != 3 {
+		t.Fatalf("expected 3-element tuple when disconnected, got %v", histOff.Samples)
+	}
+}
+
+func TestPingMonVPNApiAndStream(t *testing.T) {
+	const testToken = "test-secret-token"
+	cfg := config.DefaultConfig()
+	metrics := routing.NewMetricManager(cfg.PrimaryAdapter, cfg.SecondaryAdapter)
+	prober := probe.NewProber(cfg, metrics)
+	eng := engine.NewEngine(cfg, metrics, nil, prober, notify.NewMockNotifier())
+
+	var vpnActive atomic.Value
+	vpnActive.Store("CloudflareWARP")
+
+	pmon := pingmon.New(pingmon.Deps{
+		Pinger: icmp.PingerFunc(func(src, dst net.IP, ttl int, timeout time.Duration) icmp.Result {
+			return icmp.Result{Status: icmp.StatusOK, RTT: 9.0}
+		}),
+		VPN: func() string {
+			v, _ := vpnActive.Load().(string)
+			return v
+		},
+	})
+	pmon.Apply(config.PingMonConfig{
+		IntervalMs:     100,
+		TimeoutMs:      100,
+		Source:         "auto",
+		RetentionMin:   10,
+		StatsWindowSec: 60,
+		LogMode:        config.LogOff,
+		ActivePreset:   "test",
+		Presets:        []config.PingPreset{{Name: "test", Targets: []string{"1.1.1.1"}}},
+	})
+	pmon.Start()
+	defer pmon.Stop()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if h, ok := pmon.History("1.1.1.1", 0); ok && len(h) > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	srv := NewServer(cfg, filepath.Join(t.TempDir(), "tsundereroute.json"), eng, nil, pmon, WithToken(testToken))
+	handler := srv.Handler()
+
+	recHist := httptest.NewRecorder()
+	handler.ServeHTTP(recHist, authedReq(http.MethodGet, "/api/pingmon/history?target=1.1.1.1", testToken, nil))
+	var hist pingmon.HistoryData
+	if err := json.Unmarshal(recHist.Body.Bytes(), &hist); err != nil {
+		t.Fatalf("decode history: %v", err)
+	}
+	if len(hist.VPNChanges) != 1 || hist.VPNChanges[0].VPN != "CloudflareWARP" {
+		t.Fatalf("expected initial vpn_changes [CloudflareWARP], got %+v", hist.VPNChanges)
+	}
+
+	recCSV := httptest.NewRecorder()
+	handler.ServeHTTP(recCSV, authedReq(http.MethodGet, "/api/pingmon/export.csv", testToken, nil))
+	csvLines := strings.Split(strings.TrimSpace(recCSV.Body.String()), "\n")
+	if len(csvLines) < 2 || !strings.HasSuffix(strings.TrimSpace(csvLines[1]), ",CloudflareWARP") {
+		t.Fatalf("expected CSV row to end with CloudflareWARP, got %v", csvLines)
+	}
+
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+	reqStream, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/pingmon/stream", nil)
+	reqStream.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := ts.Client().Do(reqStream)
+	if err != nil {
+		t.Fatalf("stream GET failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	buf := make([]byte, 4096)
+	n, _ := resp.Body.Read(buf)
+	if strings.Contains(string(buf[:n]), `"vpn_changes"`) {
+		t.Fatalf("expected initial snapshot to omit vpn_changes, got %s", string(buf[:n]))
+	}
+
+	// Trigger transition after stream open and observe vpn_changes in delta.
+	vpnActive.Store("Tailscale")
+	pmon.Stop()
+	pmon.Start()
+	streamDeadline := time.Now().Add(3 * time.Second)
+	var sawChange bool
+	for time.Now().Before(streamDeadline) {
+		n, err := resp.Body.Read(buf)
+		if n > 0 && strings.Contains(string(buf[:n]), `"vpn_changes"`) && strings.Contains(string(buf[:n]), `"Tailscale"`) {
+			sawChange = true
+			break
+		}
+		if err != nil {
+			break
+		}
+	}
+	if !sawChange {
+		t.Fatalf("expected SSE delta to emit vpn_changes for Tailscale")
 	}
 }
 

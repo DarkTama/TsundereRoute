@@ -223,7 +223,7 @@ public sealed class DashboardLogicTests
         public Task<WifiConnectResponse> ConnectWifiAsync(string? profile, string? ssid = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<ClearEventsResponse> ClearEventsAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<PingMonStatus> GetPingMonStatusAsync(CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<IReadOnlyList<double[]>> GetPingMonHistoryAsync(string target, long? sinceMs = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<PingMonHistoryResponse> GetPingMonHistoryAsync(string target, long? sinceMs = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<PingMonStatus> StartPingMonAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<PingMonStatus> StopPingMonAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<PingMonConfig> GetPingMonConfigAsync(CancellationToken ct = default) => throw new NotImplementedException();

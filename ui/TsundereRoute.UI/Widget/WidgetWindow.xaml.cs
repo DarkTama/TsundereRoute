@@ -1265,11 +1265,12 @@ public sealed partial class WidgetWindow : Window
         try
         {
             long sinceMs = Math.Max(0, nowMs - 60_000);
-            IReadOnlyList<double[]> history = await _services.ApiClient
+            PingMonHistoryResponse history = await _services.ApiClient
                 .GetPingMonHistoryAsync(targetId, sinceMs, _lifetimeCts.Token)
                 .ConfigureAwait(false);
+            IReadOnlyList<double[]> samples = history.Samples;
 
-            if (history.Count == 0)
+            if (samples.Count == 0)
             {
                 return;
             }
@@ -1283,13 +1284,13 @@ public sealed partial class WidgetWindow : Window
                 }
 
                 // Only seed if live deltas haven't already advanced past history.
-                int startIdx = Math.Max(0, history.Count - LatencyRingBuffer.DefaultCapacity);
+                int startIdx = Math.Max(0, samples.Count - LatencyRingBuffer.DefaultCapacity);
                 if (_lastPingMonSampleTsMs == 0)
                 {
                     _ringBuffer.Clear();
-                    for (int i = startIdx; i < history.Count; i++)
+                    for (int i = startIdx; i < samples.Count; i++)
                     {
-                        AppendPingMonTriple(history[i]);
+                        AppendPingMonTriple(samples[i]);
                     }
 
                     if (!_latestLatencyMs.HasValue && !_isPrimaryTargetTimedOut && _ringBuffer.LatestValid.HasValue)

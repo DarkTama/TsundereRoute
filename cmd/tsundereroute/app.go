@@ -105,6 +105,17 @@ func startBackend(spec backendSpec) (*backend, error) {
 		return cmp.Or(c.PrimaryAdapter, c.SecondaryAdapter) // Wi-Fi-only: the Wi-Fi gateway
 	})
 	deps.WifiSignal = pingmon.WifiSignalFromManager(wifiMgr)
+	deps.VPN = func() string {
+		c := cfg.Clone()
+		adapter := c.PrimaryAdapter
+		if eng.Summary().ActiveLink == engine.LinkSecondary && c.SecondaryAdapter != "" {
+			adapter = c.SecondaryAdapter
+		}
+		if st := prober.GetStats(adapter); st != nil && st.VPNDetected != "" {
+			return st.VPNDetected
+		}
+		return ""
+	}
 	if spec.pingLogDirLocked {
 		deps.NewLog = func(o pingmon.LogOptions) *pingmon.LogWriter {
 			o.Dir = ""

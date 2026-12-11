@@ -35,7 +35,8 @@ internal static class LatencyReportImage
         Brush Caution,
         SolidColorBrush WifiSignal,
         SolidColorBrush WifiWarning,
-        SolidColorBrush WifiCritical);
+        SolidColorBrush WifiCritical,
+        SolidColorBrush VpnMarker);
 
     private static SolidColorBrush Hex(uint rgb) =>
         new(Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
@@ -46,9 +47,10 @@ internal static class LatencyReportImage
         Brush caution = StatusVisualHelper.GetHighPingBrush();
         SolidColorBrush wifiSignal = new(PingLatencyChart.ToColor(PingChartPalette.WifiSignal(isDark)));
         SolidColorBrush wifiWarning = isDark ? Hex(0xFCE100) : Hex(0x9D5D00);
+        SolidColorBrush vpnMarker = isDark ? Hex(0x60A5FA) : Hex(0x2563EB);
         return isDark
-            ? new(Hex(0x202020), Hex(0x272727), Hex(0xFFFFFF), Hex(0xB8B8B8), Hex(0x383838), Hex(0x3A3A3A), Hex(0x2C2C2C), critical, caution, wifiSignal, wifiWarning, critical)
-            : new(Hex(0xFFFFFF), Hex(0xFAFAFA), Hex(0x1A1A1A), Hex(0x5C5C5C), Hex(0xE8E8E8), Hex(0xE0E0E0), Hex(0xF4F4F4), critical, caution, wifiSignal, wifiWarning, critical);
+            ? new(Hex(0x202020), Hex(0x272727), Hex(0xFFFFFF), Hex(0xB8B8B8), Hex(0x383838), Hex(0x3A3A3A), Hex(0x2C2C2C), critical, caution, wifiSignal, wifiWarning, critical, vpnMarker)
+            : new(Hex(0xFFFFFF), Hex(0xFAFAFA), Hex(0x1A1A1A), Hex(0x5C5C5C), Hex(0xE8E8E8), Hex(0xE0E0E0), Hex(0xF4F4F4), critical, caution, wifiSignal, wifiWarning, critical, vpnMarker);
     }
 
     /// <param name="host">An off-screen canvas in the live tree; XAML only renders attached elements.</param>
@@ -195,7 +197,10 @@ internal static class LatencyReportImage
             ScaleText: false,
             WifiSignal: p.WifiSignal,
             WifiSignalWarning: p.WifiWarning,
-            WifiSignalCritical: p.WifiCritical);
+            WifiSignalCritical: p.WifiCritical,
+            VpnMarker: p.VpnMarker,
+            VpnOffMarker: p.Muted,
+            VpnTint: p.VpnMarker);
         PingChartRenderer.Draw(
             plot,
             yAxis,

@@ -33,7 +33,9 @@ type Deps struct {
 	// WifiSignal returns the connected Wi-Fi signal quality (0-100) and whether
 	// a Wi-Fi connection is active.
 	WifiSignal func() (percent int, connected bool, err error)
-	Now        func() time.Time
+	// VPN returns the currently active VPN adapter name, or "" if none.
+	VPN func() string
+	Now func() time.Time
 }
 
 const (
@@ -85,6 +87,8 @@ type Monitor struct {
 	lastWifiSampleAt time.Time
 	lastWifiPct      uint8
 	lastWifiOK       bool
+	lastVPNSampleAt  time.Time
+	lastVPNName      string
 }
 
 // New creates an idle Monitor.
@@ -232,6 +236,8 @@ func (m *Monitor) startLocked() {
 	m.lastWifiSampleAt = time.Time{}
 	m.lastWifiPct = 0
 	m.lastWifiOK = false
+	m.lastVPNSampleAt = time.Time{}
+	m.lastVPNName = ""
 	m.sigMu.Unlock()
 
 	for _, t := range ts {
@@ -369,6 +375,7 @@ func (t *target) run(ctx context.Context, c config.PingMonConfig) {
 			smp.WifiSignal = pct
 			smp.HasWifi = true
 		}
+		smp.VPN = t.mon.sampleVPN(start, interval)
 		switch {
 		case ip == nil:
 			code := uint32(CodeResolveFailed)
@@ -465,8 +472,31 @@ func (t *target) record(s Sample, ip net.IP, srcLabel string) {
 			RTT:           s.RTT,
 			WifiSignal:    s.WifiSignal,
 			HasWifiSignal: s.HasWifi,
+			VPN:           s.VPN,
 		})
 	}
+}
+
+func (m *Monitor) sampleVPN(now time.Time, interval time.Duration) string {
+	if m.deps.VPN == nil {
+		return ""
+	}
+	period := interval
+	if period < minWifiSamplePeriod {
+		period = minWifiSamplePeriod
+	}
+
+	m.sigMu.Lock()
+	defer m.sigMu.Unlock()
+
+	if !m.lastVPNSampleAt.IsZero() && now.Sub(m.lastVPNSampleAt) >= 0 && now.Sub(m.lastVPNSampleAt) < period {
+		return m.lastVPNName
+	}
+
+	name := strings.TrimSpace(m.deps.VPN())
+	m.lastVPNSampleAt = now
+	m.lastVPNName = name
+	return name
 }
 
 func (m *Monitor) sampleWifiSignal(now time.Time, interval time.Duration) (uint8, bool) {
@@ -597,6 +627,18 @@ func (m *Monitor) Status() Status {
 	return st
 }
 
+// VPNChange records the active VPN adapter name (or "" when none) at timestamp T (unix ms).
+type VPNChange struct {
+	T   int64  `json:"t"`
+	VPN string `json:"vpn"`
+}
+
+// HistoryData holds compact sample tuples and VPN state transitions for a target window.
+type HistoryData struct {
+	Samples    [][]float64 `json:"samples"`
+	VPNChanges []VPNChange `json:"vpn_changes"`
+}
+
 // History returns samples of one target newer than since (unix ms), oldest
 // first, as compact tuples [t_ms, rtt_ms or -1, status_code] (with optional
 // 4th element wifi_signal_percent when connected).
@@ -609,6 +651,41 @@ func (m *Monitor) History(id string, since int64) ([][]float64, bool) {
 	ss := t.ring.Since(since)
 	t.mu.RUnlock()
 	return compact(ss), true
+}
+
+// HistoryWithVPN returns compact sample tuples and VPN state transitions for one target
+// newer than since (unix ms).
+func (m *Monitor) HistoryWithVPN(id string, since int64) (HistoryData, bool) {
+	t := m.target(id)
+	if t == nil {
+		return HistoryData{}, false
+	}
+	t.mu.RLock()
+	ss := t.ring.Since(since)
+	t.mu.RUnlock()
+	samples := compact(ss)
+	if samples == nil {
+		samples = [][]float64{}
+	}
+	return HistoryData{
+		Samples:    samples,
+		VPNChanges: extractWindowVPNChanges(ss),
+	}, true
+}
+
+func extractWindowVPNChanges(ss []Sample) []VPNChange {
+	if len(ss) == 0 {
+		return []VPNChange{}
+	}
+	out := []VPNChange{{T: ss[0].T, VPN: ss[0].VPN}}
+	prev := ss[0].VPN
+	for i := 1; i < len(ss); i++ {
+		if ss[i].VPN != prev {
+			out = append(out, VPNChange{T: ss[i].T, VPN: ss[i].VPN})
+			prev = ss[i].VPN
+		}
+	}
+	return out
 }
 
 func compact(ss []Sample) [][]float64 {
@@ -630,10 +707,19 @@ func compact(ss []Sample) [][]float64 {
 // Delta returns new compact samples per target since the cursors map and
 // advances the cursors. Used by the SSE stream.
 func (m *Monitor) Delta(cursors map[string]int64) map[string][][]float64 {
+	raw := m.collectDeltaSamples(cursors)
+	out := map[string][][]float64{}
+	for id, ss := range raw {
+		out[id] = compact(ss)
+	}
+	return out
+}
+
+func (m *Monitor) collectDeltaSamples(cursors map[string]int64) map[string][]Sample {
 	m.mu.RLock()
 	ts := append([]*target(nil), m.targets...)
 	m.mu.RUnlock()
-	out := map[string][][]float64{}
+	out := map[string][]Sample{}
 	for _, t := range ts {
 		cur, ok := cursors[t.id]
 		t.mu.RLock()
@@ -650,10 +736,71 @@ func (m *Monitor) Delta(cursors map[string]int64) map[string][][]float64 {
 		t.mu.RUnlock()
 		if len(ss) > 0 {
 			cursors[t.id] = ss[len(ss)-1].T
-			out[t.id] = compact(ss)
+			out[t.id] = ss
 		}
 	}
 	return out
+}
+
+// DeltaTracker tracks per-target sample cursors and the last emitted VPN state across SSE ticks.
+type DeltaTracker struct {
+	mon     *Monitor
+	cursors map[string]int64
+	lastVPN string
+}
+
+// NewDeltaTracker seeds cursors at the latest samples of existing targets and
+// initializes the baseline VPN state.
+func (m *Monitor) NewDeltaTracker() *DeltaTracker {
+	cursors := make(map[string]int64)
+	_ = m.collectDeltaSamples(cursors)
+
+	m.mu.RLock()
+	ts := append([]*target(nil), m.targets...)
+	m.mu.RUnlock()
+
+	var latestT int64 = -1
+	var latestVPN string
+	for _, t := range ts {
+		t.mu.RLock()
+		if n := t.ring.Len(); n > 0 {
+			s := t.ring.At(n - 1)
+			if s.T >= latestT {
+				latestT = s.T
+				latestVPN = s.VPN
+			}
+		}
+		t.mu.RUnlock()
+	}
+	return &DeltaTracker{
+		mon:     m,
+		cursors: cursors,
+		lastVPN: latestVPN,
+	}
+}
+
+// Next returns new compact sample tuples since the previous call and any VPN
+// transitions that occurred in chronological order.
+func (dt *DeltaTracker) Next() (map[string][][]float64, []VPNChange) {
+	raw := dt.mon.collectDeltaSamples(dt.cursors)
+	out := make(map[string][][]float64, len(raw))
+	var ordered []Sample
+	for id, ss := range raw {
+		out[id] = compact(ss)
+		ordered = append(ordered, ss...)
+	}
+	if len(ordered) == 0 {
+		return out, nil
+	}
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].T < ordered[j].T })
+	var changes []VPNChange
+	for _, s := range ordered {
+		if s.VPN != dt.lastVPN {
+			changes = append(changes, VPNChange{T: s.T, VPN: s.VPN})
+			dt.lastVPN = s.VPN
+		}
+	}
+	return out, changes
 }
 
 // ExportRows returns every in-memory sample of all targets as CSV rows
@@ -685,6 +832,7 @@ func (m *Monitor) ExportRows() [][]string {
 				RTT:           s.RTT,
 				WifiSignal:    s.WifiSignal,
 				HasWifiSignal: s.HasWifi,
+				VPN:           s.VPN,
 			}
 			rows = append(rows, row{s.T, e.record()})
 		}

@@ -21,6 +21,8 @@ public sealed partial class PingLatencyChart : UserControl
     private IReadOnlyList<ChartTargetSeries> _series = Array.Empty<ChartTargetSeries>();
     private IReadOnlyList<IReadOnlyList<WifiSignalPoint>> _wifiSignalSegments = Array.Empty<IReadOnlyList<WifiSignalPoint>>();
     private int? _currentWifiSignalPercent;
+    private IReadOnlyList<PingVpnMarker> _vpnMarkers = Array.Empty<PingVpnMarker>();
+    private IReadOnlyList<PingVpnSpan> _vpnSpans = Array.Empty<PingVpnSpan>();
     private IReadOnlyList<PingChartHit> _hits = Array.Empty<PingChartHit>();
     private long _windowMs = 5L * 60L * 1000L;
     private long _nowMs;
@@ -49,7 +51,9 @@ public sealed partial class PingLatencyChart : UserControl
         double highPingMs,
         ILocalizer localizer,
         IReadOnlyList<IReadOnlyList<WifiSignalPoint>>? wifiSignalSegments = null,
-        int? currentWifiSignalPercent = null)
+        int? currentWifiSignalPercent = null,
+        IReadOnlyList<PingVpnMarker>? vpnMarkers = null,
+        IReadOnlyList<PingVpnSpan>? vpnSpans = null)
     {
         _series = series;
         _windowMs = Math.Max(1000L, windowMs);
@@ -59,6 +63,8 @@ public sealed partial class PingLatencyChart : UserControl
         _localizer = localizer;
         _wifiSignalSegments = wifiSignalSegments ?? Array.Empty<IReadOnlyList<WifiSignalPoint>>();
         _currentWifiSignalPercent = currentWifiSignalPercent;
+        _vpnMarkers = vpnMarkers ?? Array.Empty<PingVpnMarker>();
+        _vpnSpans = vpnSpans ?? Array.Empty<PingVpnSpan>();
         Render();
     }
 
@@ -132,6 +138,13 @@ public sealed partial class PingLatencyChart : UserControl
         double height = PlotCanvas.ActualHeight;
         if (width >= 10 && height >= 10)
         {
+            IReadOnlyList<PingChartVpnMarker> chartVpnMarkers = _vpnMarkers
+                .Select(m => new PingChartVpnMarker(m.TimestampMs, PingVpnMarkers.FormatMarkerLabel(m, _localizer), m.Kind))
+                .ToArray();
+            Brush vpnBrush = new SolidColorBrush(isDark ? Color.FromArgb(255, 96, 165, 250) : Color.FromArgb(255, 37, 99, 235));
+            Brush vpnTint = new SolidColorBrush(isDark ? Color.FromArgb(255, 96, 165, 250) : Color.FromArgb(255, 37, 99, 235));
+            Brush vpnOffBrush = Resource("TextFillColorSecondaryBrush");
+
             PingChartScene scene = new(
                 _series,
                 _nowMs - _windowMs,
@@ -141,7 +154,9 @@ public sealed partial class PingLatencyChart : UserControl
                 string.Format(CultureInfo.CurrentCulture, _localizer["PingTracer.Chart.Limit"], _highPingMs),
                 CultureInfo.CurrentCulture,
                 _wifiSignalSegments,
-                latestWifiPct);
+                latestWifiPct,
+                chartVpnMarkers,
+                _vpnSpans);
             PingChartStyle style = new(
                 Resource("DividerStrokeColorDefaultBrush"),
                 Resource("TextFillColorSecondaryBrush"),
@@ -151,7 +166,10 @@ public sealed partial class PingLatencyChart : UserControl
                 12,
                 WifiSignal: wifiBrush,
                 WifiSignalWarning: wifiWarning,
-                WifiSignalCritical: wifiCritical);
+                WifiSignalCritical: wifiCritical,
+                VpnMarker: vpnBrush,
+                VpnOffMarker: vpnOffBrush,
+                VpnTint: vpnTint);
             _hits = PingChartRenderer.Draw(PlotCanvas, YAxisCanvas, XAxisCanvas, width, height, scene, style);
 
             if (showWifiLane)

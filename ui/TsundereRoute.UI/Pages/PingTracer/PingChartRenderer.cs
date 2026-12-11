@@ -15,6 +15,11 @@ public sealed record ChartTargetSeries(
     Color Color,
     IReadOnlyList<PingSamplePoint> Samples);
 
+internal sealed record PingChartVpnMarker(
+    long TimestampMs,
+    string Label,
+    PingVpnMarkerKind Kind);
+
 internal sealed record PingChartScene(
     IReadOnlyList<ChartTargetSeries> Series,
     long StartMs,
@@ -24,7 +29,9 @@ internal sealed record PingChartScene(
     string LimitLabel,
     CultureInfo Culture,
     IReadOnlyList<IReadOnlyList<WifiSignalPoint>>? WifiSignalSegments = null,
-    int? CurrentWifiSignalPercent = null);
+    int? CurrentWifiSignalPercent = null,
+    IReadOnlyList<PingChartVpnMarker>? VpnMarkers = null,
+    IReadOnlyList<PingVpnSpan>? VpnSpans = null);
 
 internal sealed record PingChartStyle(
     Brush Grid,
@@ -36,7 +43,10 @@ internal sealed record PingChartStyle(
     bool ScaleText = true,
     Brush? WifiSignal = null,
     Brush? WifiSignalWarning = null,
-    Brush? WifiSignalCritical = null);
+    Brush? WifiSignalCritical = null,
+    Brush? VpnMarker = null,
+    Brush? VpnOffMarker = null,
+    Brush? VpnTint = null);
 
 /// <summary>The dashed bridge of one lost span, for the hover tooltip.</summary>
 internal sealed record PingChartHit(string Host, int Seconds, Point From, Point To);
@@ -89,6 +99,8 @@ internal static class PingChartRenderer
         double Y(double ms) => VerticalPadding + (1.0 - Math.Clamp(ms / yMax, 0.0, 1.0)) * plotHeight;
 
         double limitY = Y(scene.HighPingMs);
+        DrawVpnSpans(plot, height, scene, style, X);
+
         Rectangle aboveFill = new()
         {
             Width = width,
@@ -260,7 +272,134 @@ internal static class PingChartRenderer
         Canvas.SetTop(limitHost, Math.Max(0, limitY - style.FontSize - 8));
         plot.Children.Add(limitHost);
 
+        DrawVpnMarkers(plot, width, height, scene, style, X);
+
         return hits;
+    }
+
+    private static void DrawVpnSpans(
+        Canvas plot,
+        double height,
+        PingChartScene scene,
+        PingChartStyle style,
+        Func<long, double> mapX)
+    {
+        if (scene.VpnSpans is not { Count: > 0 } spans || style.VpnTint is null)
+        {
+            return;
+        }
+
+        foreach (PingVpnSpan span in spans)
+        {
+            double x1 = mapX(span.StartMs);
+            double x2 = mapX(span.EndMs);
+            double w = x2 - x1;
+            if (w < 1.0)
+            {
+                continue;
+            }
+
+            Rectangle tint = new()
+            {
+                Width = w,
+                Height = height,
+                Fill = style.VpnTint,
+                Opacity = 0.06
+            };
+            Canvas.SetLeft(tint, x1);
+            plot.Children.Add(tint);
+        }
+    }
+
+    private static void DrawVpnMarkers(
+        Canvas plot,
+        double width,
+        double height,
+        PingChartScene scene,
+        PingChartStyle style,
+        Func<long, double> mapX)
+    {
+        if (scene.VpnMarkers is not { Count: > 0 } markers)
+        {
+            return;
+        }
+
+        double fontSize = Math.Max(10.0, style.FontSize - 1.0);
+        double pillHeight = fontSize + 6.0;
+        double lastRightRow0 = double.NegativeInfinity;
+        double lastRightRow1 = double.NegativeInfinity;
+
+        foreach (PingChartVpnMarker marker in markers)
+        {
+            if (marker.TimestampMs < scene.StartMs || marker.TimestampMs > scene.EndMs)
+            {
+                continue;
+            }
+
+            double x = mapX(marker.TimestampMs);
+            Brush stroke = marker.Kind == PingVpnMarkerKind.Disconnected
+                ? (style.VpnOffMarker ?? style.Text)
+                : (style.VpnMarker ?? style.WifiSignal ?? style.Text);
+
+            plot.Children.Add(new Line
+            {
+                X1 = x,
+                Y1 = 0,
+                X2 = x,
+                Y2 = height,
+                Stroke = stroke,
+                StrokeThickness = 1.2,
+                StrokeDashArray = new DoubleCollection { 4, 3 },
+                Opacity = 0.85
+            });
+
+            if (string.IsNullOrWhiteSpace(marker.Label))
+            {
+                continue;
+            }
+
+            TextBlock labelText = new()
+            {
+                Text = marker.Label,
+                FontSize = fontSize,
+                IsTextScaleFactorEnabled = style.ScaleText,
+                Foreground = stroke
+            };
+            Border pill = new()
+            {
+                Background = style.LabelBackground,
+                BorderBrush = stroke,
+                BorderThickness = new Thickness(0.8),
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(5, 1, 5, 1),
+                Child = labelText
+            };
+            pill.Measure(new Size(width, height));
+            double pillW = pill.DesiredSize.Width;
+
+            double left = Math.Clamp(x + 4.0, 4.0, Math.Max(4.0, width - pillW - 4.0));
+            double top = 4.0;
+            if (left < lastRightRow0 + 4.0)
+            {
+                if (left >= lastRightRow1 + 4.0)
+                {
+                    top = 4.0 + pillHeight + 3.0;
+                    lastRightRow1 = left + pillW;
+                }
+                else
+                {
+                    lastRightRow0 = left + pillW;
+                }
+            }
+            else
+            {
+                lastRightRow0 = left + pillW;
+            }
+
+            Canvas.SetLeft(pill, left);
+            Canvas.SetTop(pill, top);
+            plot.Children.Add(pill);
+        }
     }
 
     public static void DrawWifiSignalLane(

@@ -24,7 +24,7 @@ public interface IApiClient
     Task<ClearEventsResponse> ClearEventsAsync(CancellationToken ct = default);
 
     Task<PingMonStatus> GetPingMonStatusAsync(CancellationToken ct = default);
-    Task<IReadOnlyList<double[]>> GetPingMonHistoryAsync(string target, long? sinceMs = null, CancellationToken ct = default);
+    Task<PingMonHistoryResponse> GetPingMonHistoryAsync(string target, long? sinceMs = null, CancellationToken ct = default);
     Task<PingMonStatus> StartPingMonAsync(CancellationToken ct = default);
     Task<PingMonStatus> StopPingMonAsync(CancellationToken ct = default);
     Task<PingMonConfig> GetPingMonConfigAsync(CancellationToken ct = default);
@@ -104,7 +104,7 @@ public sealed class ApiClient : IApiClient
     public Task<PingMonStatus> GetPingMonStatusAsync(CancellationToken ct = default) =>
         SendJsonAsync<PingMonStatus>(HttpMethod.Get, "/api/pingmon/status", body: null, ct);
 
-    public async Task<IReadOnlyList<double[]>> GetPingMonHistoryAsync(string target, long? sinceMs = null, CancellationToken ct = default)
+    public async Task<PingMonHistoryResponse> GetPingMonHistoryAsync(string target, long? sinceMs = null, CancellationToken ct = default)
     {
         string path = $"/api/pingmon/history?target={Uri.EscapeDataString(target)}";
         if (sinceMs.HasValue)
@@ -112,7 +112,7 @@ public sealed class ApiClient : IApiClient
             path += $"&since={sinceMs.Value}";
         }
 
-        return await SendJsonAsync<List<double[]>>(HttpMethod.Get, path, body: null, ct).ConfigureAwait(false);
+        return await SendJsonAsync<PingMonHistoryResponse>(HttpMethod.Get, path, body: null, ct).ConfigureAwait(false);
     }
 
     public Task<PingMonStatus> StartPingMonAsync(CancellationToken ct = default) =>

@@ -446,6 +446,9 @@ public static class StringCatalog
         ["PingTracer.Chart.WifiSignal"] = "Wi-Fi signal",
         ["PingTracer.Chart.WifiSignalValue"] = "Wi-Fi signal ({0}%)",
         ["PingTracer.Chart.WifiSignalTooltip"] = "{0} \u00B7 Wi-Fi signal: {1}%",
+        ["PingTracer.Chart.VpnOn"] = "VPN on: {0}",
+        ["PingTracer.Chart.VpnOff"] = "VPN off",
+        ["PingTracer.Chart.VpnSwitch"] = "VPN: {0} \u2192 {1}",
 
         ["Settings.HoldFullscreenLabel"] = "Hold notifications while a game is full screen",
         ["Settings.HoldFullscreenDescription"] = "Queue notifications during full-screen games and show one summary afterward.",
@@ -909,6 +912,9 @@ public static class StringCatalog
         ["PingTracer.Chart.WifiSignal"] = "Sinyal Wi-Fi",
         ["PingTracer.Chart.WifiSignalValue"] = "Sinyal Wi-Fi ({0}%)",
         ["PingTracer.Chart.WifiSignalTooltip"] = "{0} \u00B7 Sinyal Wi-Fi: {1}%",
+        ["PingTracer.Chart.VpnOn"] = "VPN aktif: {0}",
+        ["PingTracer.Chart.VpnOff"] = "VPN mati",
+        ["PingTracer.Chart.VpnSwitch"] = "VPN: {0} \u2192 {1}",
 
         ["Settings.HoldFullscreenLabel"] = "Tahan notifikasi saat game layar penuh",
         ["Settings.HoldFullscreenDescription"] = "Simpan notifikasi selama game layar penuh dan tampilkan satu ringkasan setelahnya.",

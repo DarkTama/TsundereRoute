@@ -3,6 +3,7 @@ package pingmon
 import (
 	"errors"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -413,8 +414,8 @@ func TestMonitorWifiSignalInHistoryDeltaStatusAndCSV(t *testing.T) {
 	}
 
 	rows := m.ExportRows()
-	if len(rows) == 0 || len(rows[0]) != 7 || rows[0][6] != "76" {
-		t.Fatalf("expected export row with trailing column '76', got %v", rows)
+	if len(rows) == 0 || len(rows[0]) != 8 || rows[0][6] != "76" || rows[0][7] != "" {
+		t.Fatalf("expected export row with signal '76' and empty vpn, got %v", rows)
 	}
 
 	// Now test when Wi-Fi is disconnected: Status field omitted, tuples length 3, CSV column empty.
@@ -435,8 +436,134 @@ func TestMonitorWifiSignalInHistoryDeltaStatusAndCSV(t *testing.T) {
 		t.Fatalf("expected 3-element history tuple without Wi-Fi, got %v", histOff)
 	}
 	rowsOff := m.ExportRows()
-	if len(rowsOff) == 0 || len(rowsOff[0]) != 7 || rowsOff[0][6] != "" {
-		t.Fatalf("expected empty wifi_signal_percent CSV column when disconnected, got %v", rowsOff)
+	if len(rowsOff) == 0 || len(rowsOff[0]) != 8 || rowsOff[0][6] != "" || rowsOff[0][7] != "" {
+		t.Fatalf("expected empty wifi_signal_percent and vpn CSV columns when disconnected, got %v", rowsOff)
+	}
+}
+
+func TestMonitorVPNHistoryTransitionsAndDelta(t *testing.T) {
+	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	curNow := now
+	curVPN := ""
+	var pingCalls atomic.Int32
+
+	d := Deps{
+		Pinger: icmp.PingerFunc(func(src, dst net.IP, ttl int, timeout time.Duration) icmp.Result {
+			pingCalls.Add(1)
+			return icmp.Result{Status: icmp.StatusOK, RTT: 10.0}
+		}),
+		VPN: func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			return curVPN
+		},
+		Now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return curNow
+		},
+	}
+
+	m := New(d)
+	m.Apply(config.PingMonConfig{
+		IntervalMs:     100,
+		TimeoutMs:      100,
+		Source:         "auto",
+		RetentionMin:   10,
+		StatsWindowSec: 60,
+		LogMode:        config.LogOff,
+		ActivePreset:   "test",
+		Presets:        []config.PingPreset{{Name: "test", Targets: []string{"1.1.1.1"}}},
+	})
+
+	// Seed deterministic samples directly across two runs? Let's test HistoryWithVPN and DeltaTracker
+	// cleanly via samples stored in ring + live Monitor sampling.
+	m.Start()
+	for pingCalls.Load() < 1 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	tracker := m.NewDeltaTracker()
+
+	// Unchanged VPN ("") -> DeltaTracker returns empty changes on next sample.
+	mu.Lock()
+	curNow = curNow.Add(2 * time.Second)
+	mu.Unlock()
+	before := pingCalls.Load()
+	for pingCalls.Load() == before {
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, changesSame := tracker.Next()
+	if len(changesSame) != 0 {
+		m.Stop()
+		t.Fatalf("expected no vpn_changes when VPN remained empty, got %+v", changesSame)
+	}
+
+	// Switch to CloudflareWARP -> DeltaTracker emits one change.
+	mu.Lock()
+	curVPN = "CloudflareWARP"
+	curNow = curNow.Add(2 * time.Second)
+	mu.Unlock()
+	before = pingCalls.Load()
+	for pingCalls.Load() == before {
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, changesOn := tracker.Next()
+	if len(changesOn) != 1 || changesOn[0].VPN != "CloudflareWARP" {
+		m.Stop()
+		t.Fatalf("expected 1 transition to CloudflareWARP, got %+v", changesOn)
+	}
+
+	// Subsequent sample while still CloudflareWARP -> omitted.
+	mu.Lock()
+	curNow = curNow.Add(2 * time.Second)
+	mu.Unlock()
+	before = pingCalls.Load()
+	for pingCalls.Load() == before {
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, changesSteady := tracker.Next()
+	if len(changesSteady) != 0 {
+		m.Stop()
+		t.Fatalf("expected no vpn_changes when VPN remained CloudflareWARP, got %+v", changesSteady)
+	}
+
+	// Disconnect VPN ("") -> DeltaTracker emits "" transition.
+	mu.Lock()
+	curVPN = ""
+	curNow = curNow.Add(2 * time.Second)
+	mu.Unlock()
+	before = pingCalls.Load()
+	for pingCalls.Load() == before {
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, changesOff := tracker.Next()
+	m.Stop()
+	if len(changesOff) != 1 || changesOff[0].VPN != "" {
+		t.Fatalf("expected 1 transition to empty VPN, got %+v", changesOff)
+	}
+
+	hd, ok := m.HistoryWithVPN("1.1.1.1", 0)
+	if !ok || len(hd.Samples) < 4 {
+		t.Fatalf("expected HistoryWithVPN samples >= 4, got ok=%v len=%d", ok, len(hd.Samples))
+	}
+	if len(hd.VPNChanges) < 3 {
+		t.Fatalf("expected initial state + on + off in vpn_changes, got %+v", hd.VPNChanges)
+	}
+	if hd.VPNChanges[0].VPN != "" || hd.VPNChanges[1].VPN != "CloudflareWARP" || hd.VPNChanges[len(hd.VPNChanges)-1].VPN != "" {
+		t.Fatalf("unexpected window vpn_changes sequence: %+v", hd.VPNChanges)
+	}
+
+	rows := m.ExportRows()
+	foundWARP := false
+	for _, r := range rows {
+		if len(r) == 8 && r[7] == "CloudflareWARP" {
+			foundWARP = true
+			break
+		}
+	}
+	if !foundWARP {
+		t.Fatalf("expected ExportRows to include CloudflareWARP in trailing column, got %v", rows)
 	}
 }
 

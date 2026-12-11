@@ -73,6 +73,7 @@ public sealed partial class PingTracerPage : Page
     private static readonly long[] WindowOptionsMs = [60_000L, 300_000L, 900_000L];
 
     private readonly PingSeriesBuffer _seriesBuffer = new();
+    private readonly PingVpnTransitionBuffer _vpnTransitions = new();
     private readonly PingStatsTableModel<PingStatsRow> _statsTable;
     private readonly Dictionary<int, SolidColorBrush> _swatchBrushes = [];
     private readonly HashSet<string> _historyLoadedTargets = new(StringComparer.Ordinal);
@@ -333,6 +334,7 @@ public sealed partial class PingTracerPage : Page
             _seriesBuffer.AppendDelta(targetId, samples, trimCutoff);
         }
 
+        _vpnTransitions.AppendChanges(payload.VpnChanges, trimCutoff);
         _seriesBuffer.TrimOlderThan(trimCutoff);
         ApplyStatusAndEnsureHistory(payload.Status);
     }
@@ -353,6 +355,10 @@ public sealed partial class PingTracerPage : Page
         }
 
         _seriesBuffer.RemoveMissingTargets(activeIds);
+        if (activeIds.Count == 0)
+        {
+            _vpnTransitions.Clear();
+        }
 
         SyncStatusControls();
         RenderChartAndTable();
@@ -368,12 +374,13 @@ public sealed partial class PingTracerPage : Page
         try
         {
             long sinceMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - PingSeriesBuffer.MaxRetentionMs;
-            IReadOnlyList<double[]> history = await _services.ApiClient.GetPingMonHistoryAsync(
+            PingMonHistoryResponse history = await _services.ApiClient.GetPingMonHistoryAsync(
                 targetId,
                 sinceMs,
                 _pageCts.Token);
 
-            _seriesBuffer.ReplaceHistory(targetId, history, sinceMs);
+            _seriesBuffer.ReplaceHistory(targetId, history.Samples, sinceMs);
+            _vpnTransitions.MergeHistory(history.VpnChanges, sinceMs);
             RenderChartAndTable();
         }
         catch (OperationCanceledException)
@@ -622,6 +629,9 @@ public sealed partial class PingTracerPage : Page
         IReadOnlyList<IReadOnlyList<WifiSignalPoint>> chartWifiSegments =
             hasWifiData && _showWifiSignal ? allWifiSegments : [];
         int? chartLiveWifi = hasWifiData && _showWifiSignal ? liveWifiSignal : null;
+        IReadOnlyList<PingVpnChange> vpnChanges = _vpnTransitions.GetChanges();
+        IReadOnlyList<PingVpnMarker> vpnMarkers = PingVpnMarkers.ComputeMarkers(vpnChanges, IntervalMs, sinceMs, nowMs);
+        IReadOnlyList<PingVpnSpan> vpnSpans = PingVpnMarkers.ComputeSpans(vpnChanges, IntervalMs, sinceMs, nowMs);
 
         LatencyChart.UpdateData(
             chartSeries,
@@ -631,7 +641,9 @@ public sealed partial class PingTracerPage : Page
             HighPingLimitMs,
             loc,
             chartWifiSegments,
-            chartLiveWifi);
+            chartLiveWifi,
+            vpnMarkers,
+            vpnSpans);
 
         RenderSummaryAndEvents(ToTargetSamples(chartSeries), sinceMs, nowMs);
     }
@@ -826,6 +838,12 @@ public sealed partial class PingTracerPage : Page
             IReadOnlyList<IReadOnlyList<WifiSignalPoint>> reportWifiSegments = _showWifiSignal
                 ? WifiSignalSeries.ExtractSegments(series.Select(s => s.Samples), sinceMs, nowMs, IntervalMs)
                 : [];
+            IReadOnlyList<PingVpnChange> vpnChanges = _vpnTransitions.GetChanges();
+            IReadOnlyList<PingChartVpnMarker> reportVpnMarkers = PingVpnMarkers
+                .ComputeMarkers(vpnChanges, IntervalMs, sinceMs, nowMs)
+                .Select(m => new PingChartVpnMarker(m.TimestampMs, PingVpnMarkers.FormatMarkerLabel(m, loc), m.Kind))
+                .ToArray();
+            IReadOnlyList<PingVpnSpan> reportVpnSpans = PingVpnMarkers.ComputeSpans(vpnChanges, IntervalMs, sinceMs, nowMs);
             PingChartScene scene = new(
                 series,
                 sinceMs,
@@ -835,7 +853,9 @@ public sealed partial class PingTracerPage : Page
                 string.Format(culture, loc["PingTracer.Chart.Limit"], HighPingLimitMs),
                 culture,
                 reportWifiSegments,
-                _showWifiSignal ? _currentStatus?.WifiSignalPercent : null);
+                _showWifiSignal ? _currentStatus?.WifiSignalPercent : null,
+                reportVpnMarkers,
+                reportVpnSpans);
 
             using InMemoryRandomAccessStream png =
                 await LatencyReportImage.RenderPngAsync(ReportHost, report, scene, isDark);

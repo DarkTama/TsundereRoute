@@ -905,20 +905,18 @@ func (s *Server) handlePingMonHistory(w http.ResponseWriter, r *http.Request) {
 	if sStr := r.URL.Query().Get("since"); sStr != "" {
 		since, _ = strconv.ParseInt(sStr, 10, 64)
 	}
-	hist, ok := s.pingmon.History(target, since)
+	hist, ok := s.pingmon.HistoryWithVPN(target, since)
 	if !ok {
 		http.Error(w, "target not found", http.StatusNotFound)
 		return
-	}
-	if hist == nil {
-		hist = [][]float64{}
 	}
 	writeJSON(w, http.StatusOK, hist)
 }
 
 type ssePingMonPayload struct {
-	Delta  map[string][][]float64 `json:"delta"`
-	Status pingmon.Status         `json:"status"`
+	Delta      map[string][][]float64 `json:"delta"`
+	Status     pingmon.Status         `json:"status"`
+	VPNChanges []pingmon.VPNChange    `json:"vpn_changes,omitempty"`
 }
 
 func (s *Server) handlePingMonStream(w http.ResponseWriter, r *http.Request) {
@@ -937,9 +935,7 @@ func (s *Server) handlePingMonStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	cursors := make(map[string]int64)
-	// Initial delta seeds cursors
-	_ = s.pingmon.Delta(cursors)
+	tracker := s.pingmon.NewDeltaTracker()
 
 	initialPayload := ssePingMonPayload{
 		Delta:  map[string][][]float64{},
@@ -957,11 +953,12 @@ func (s *Server) handlePingMonStream(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-ticker.C:
-			delta := s.pingmon.Delta(cursors)
+			delta, vpnChanges := tracker.Next()
 			st := s.pingmon.Status()
 			payload := ssePingMonPayload{
-				Delta:  delta,
-				Status: st,
+				Delta:      delta,
+				Status:     st,
+				VPNChanges: vpnChanges,
 			}
 			data, err := json.Marshal(payload)
 			if err == nil {

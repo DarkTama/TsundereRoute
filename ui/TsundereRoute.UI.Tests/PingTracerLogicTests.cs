@@ -1,5 +1,8 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Globalization;
+using TsundereRoute.UI.Core.Localization;
+using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.PingTracer;
 using Xunit;
 
@@ -534,5 +537,98 @@ public sealed class PingTracerLogicTests
         RgbColor darkCardBg = new(44, 44, 44);
         Assert.True(PingChartPalette.GetContrastRatio(PingChartPalette.WifiSignal(false), lightCardBg) >= 3.0);
         Assert.True(PingChartPalette.GetContrastRatio(PingChartPalette.WifiSignal(true), darkCardBg) >= 3.0);
+    }
+
+    [Fact]
+    public void VpnMarkers_ComputeMarkers_EmitsConnectDisconnectAndSwitch()
+    {
+        PingVpnChange[] changes =
+        [
+            new(1_000, string.Empty),
+            new(5_000, "CloudflareWARP"),
+            new(12_000, "Tailscale"),
+            new(20_000, string.Empty)
+        ];
+
+        IReadOnlyList<PingVpnMarker> markers = PingVpnMarkers.ComputeMarkers(changes, intervalMs: 1_000);
+
+        Assert.Equal(3, markers.Count);
+        Assert.Equal(new PingVpnMarker(5_000, string.Empty, "CloudflareWARP", PingVpnMarkerKind.Connected), markers[0]);
+        Assert.Equal(new PingVpnMarker(12_000, "CloudflareWARP", "Tailscale", PingVpnMarkerKind.Switched), markers[1]);
+        Assert.Equal(new PingVpnMarker(20_000, "Tailscale", string.Empty, PingVpnMarkerKind.Disconnected), markers[2]);
+    }
+
+    [Fact]
+    public void VpnMarkers_ComputeMarkers_DebouncesSingleAndTwoSampleBlips()
+    {
+        PingVpnChange[] changes =
+        [
+            new(1_000, string.Empty),
+            new(5_000, "CloudflareWARP"),
+            new(6_000, string.Empty),     // 1-sample blip (reverts after 1s <= 2s) -> ignored
+            new(10_000, "CloudflareWARP"),
+            new(12_000, string.Empty),    // 2-sample blip (reverts after 2s <= 2s) -> ignored
+            new(20_000, "Tailscale"),     // sustained connect
+            new(23_000, string.Empty),    // 1-sample disconnect blip -> ignored
+            new(24_000, "Tailscale"),
+            new(30_000, string.Empty)     // sustained disconnect (10s > 2s)
+        ];
+
+        IReadOnlyList<PingVpnMarker> markers = PingVpnMarkers.ComputeMarkers(changes, intervalMs: 1_000);
+
+        Assert.Equal(2, markers.Count);
+        Assert.Equal(new PingVpnMarker(20_000, string.Empty, "Tailscale", PingVpnMarkerKind.Connected), markers[0]);
+        Assert.Equal(new PingVpnMarker(30_000, "Tailscale", string.Empty, PingVpnMarkerKind.Disconnected), markers[1]);
+    }
+
+    [Fact]
+    public void VpnMarkers_ComputeSpans_And_TransitionBuffer_PreserveBaselineAcrossTrim()
+    {
+        PingVpnTransitionBuffer buffer = new();
+        buffer.MergeHistory(
+        [
+            new(1_000, string.Empty),
+            new(5_000, "CloudflareWARP"),
+            new(12_000, string.Empty)
+        ], trimCutoffMs: 0);
+
+        // Trim older than 8_000: baseline at cutoff should remain CloudflareWARP from 5_000.
+        buffer.AppendChanges([new(18_000, "Tailscale")], trimCutoffMs: 8_000);
+        IReadOnlyList<PingVpnChange> changes = buffer.GetChanges();
+
+        Assert.Equal(3, changes.Count);
+        Assert.Equal(5_000, changes[0].TimestampMs);
+        Assert.Equal("CloudflareWARP", changes[0].Vpn);
+
+        IReadOnlyList<PingVpnMarker> windowMarkers = PingVpnMarkers.ComputeMarkers(changes, 1_000, sinceMs: 8_000, endMs: 25_000);
+        Assert.Equal(2, windowMarkers.Count);
+        Assert.Equal(PingVpnMarkerKind.Disconnected, windowMarkers[0].Kind);
+        Assert.Equal(12_000, windowMarkers[0].TimestampMs);
+        Assert.Equal(PingVpnMarkerKind.Connected, windowMarkers[1].Kind);
+        Assert.Equal(18_000, windowMarkers[1].TimestampMs);
+
+        IReadOnlyList<PingVpnSpan> spans = PingVpnMarkers.ComputeSpans(changes, 1_000, sinceMs: 8_000, endMs: 25_000);
+        Assert.Equal(2, spans.Count);
+        Assert.Equal(new PingVpnSpan(8_000, 12_000, "CloudflareWARP"), spans[0]);
+        Assert.Equal(new PingVpnSpan(18_000, 25_000, "Tailscale"), spans[1]);
+    }
+
+    [Fact]
+    public void VpnMarkers_FormatLabel_LocalizesEnglishAndIndonesian()
+    {
+        Localizer en = new(osCultureProvider: () => new CultureInfo("en-US"));
+        Localizer id = new(osCultureProvider: () => new CultureInfo("id-ID"));
+
+        PingVpnMarker on = new(1_000, string.Empty, "CloudflareWARP", PingVpnMarkerKind.Connected);
+        PingVpnMarker off = new(2_000, "CloudflareWARP", string.Empty, PingVpnMarkerKind.Disconnected);
+        PingVpnMarker sw = new(3_000, "CloudflareWARP", "Tailscale", PingVpnMarkerKind.Switched);
+
+        Assert.Equal("VPN on: CloudflareWARP", PingVpnMarkers.FormatMarkerLabel(on, en));
+        Assert.Equal("VPN off", PingVpnMarkers.FormatMarkerLabel(off, en));
+        Assert.Equal("VPN: CloudflareWARP \u2192 Tailscale", PingVpnMarkers.FormatMarkerLabel(sw, en));
+
+        Assert.Equal("VPN aktif: CloudflareWARP", PingVpnMarkers.FormatMarkerLabel(on, id));
+        Assert.Equal("VPN mati", PingVpnMarkers.FormatMarkerLabel(off, id));
+        Assert.Equal("VPN: CloudflareWARP \u2192 Tailscale", PingVpnMarkers.FormatMarkerLabel(sw, id));
     }
 }
