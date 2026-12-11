@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -95,7 +96,10 @@ func startBackend(spec backendSpec) (*backend, error) {
 		}
 	})
 
-	deps := pingmon.SystemDeps(func() string { return cfg.Clone().PrimaryAdapter })
+	deps := pingmon.SystemDeps(func() string {
+		c := cfg.Clone()
+		return cmp.Or(c.PrimaryAdapter, c.SecondaryAdapter) // Wi-Fi-only: the Wi-Fi gateway
+	})
 	if spec.pingLogDirLocked {
 		deps.NewLog = func(o pingmon.LogOptions) *pingmon.LogWriter {
 			o.Dir = ""

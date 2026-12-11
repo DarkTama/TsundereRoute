@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -491,7 +492,11 @@ func (s *Server) handleMode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.engine.SetMode(m); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		status := http.StatusInternalServerError
+		if errors.Is(err, engine.ErrNoPrimary) {
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 	if err := s.save(); err != nil {
@@ -601,7 +606,11 @@ func (s *Server) handleSwitch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.engine.SetMode(m); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		status := http.StatusInternalServerError
+		if errors.Is(err, engine.ErrNoPrimary) {
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 
@@ -623,6 +632,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		// A client that omits tsundere_quotes or pingmon.high_ping_ms keeps the current value.
 		cur := s.cfg.Clone()
 		newCfg := config.Config{
+			PrimaryAdapter: cur.PrimaryAdapter, // "" must be sent explicitly
 			TsundereQuotes: cur.TsundereQuotes,
 			PingMon:        config.PingMonConfig{HighPingMs: cur.PingMon.HighPingMs},
 		}
@@ -639,6 +649,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if err := s.save(); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
+		}
+
+		// Entering or leaving Wi-Fi-only mode restores or applies route metrics right away.
+		if (cur.PrimaryAdapter == "") != (s.cfg.Clone().PrimaryAdapter == "") {
+			s.engine.Reconfigure()
 		}
 
 		// Without this /api/pingmon/config keeps serving the old section, and the next

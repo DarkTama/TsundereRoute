@@ -815,3 +815,31 @@ func TestSavingConfigUpdatesRunningPingMonSettings(t *testing.T) {
 		t.Fatalf("pingmon high_ping_ms after save = %d, want 250", got)
 	}
 }
+
+func TestWifiOnlyConfigAndModeEndpoints(t *testing.T) {
+	const testToken = "test-secret-token"
+	cfg := config.DefaultConfig()
+	eng := engine.NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil))
+	srv := NewServer(cfg, filepath.Join(t.TempDir(), "tsundereroute.json"), eng, nil, nil, WithToken(testToken))
+	post := func(path string, body any) int {
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, authedReq(http.MethodPost, path, testToken, bytes.NewReader(data)))
+		return rec.Code
+	}
+
+	next := cfg.Clone()
+	next.PrimaryAdapter = ""
+	if code := post("/api/config", next); code != http.StatusOK || cfg.Clone().PrimaryAdapter != "" {
+		t.Fatalf("save without primary: code %d, primary %q", code, cfg.Clone().PrimaryAdapter)
+	}
+	if sum := eng.Summary(); !sum.WifiOnly || sum.ActiveLink != engine.LinkSecondary {
+		t.Fatalf("summary: %+v", sum)
+	}
+	if code := post("/api/mode", map[string]string{"mode": "force_primary"}); code != http.StatusConflict {
+		t.Fatalf("force primary without primary: code %d, want 409", code)
+	}
+}

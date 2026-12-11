@@ -1,19 +1,46 @@
 package routing
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
 
+// ErrAdapterNotFound means the configured name is empty or matches no interface.
+var ErrAdapterNotFound = errors.New("interface not found")
+
+// listAdapters is replaced by tests.
+var listAdapters = GetAdaptersAddressesNative
+
+// HasPhysicalEthernet reports whether the PC has a non-virtual Ethernet adapter,
+// plugged in or not. A failed query counts as yes.
+func HasPhysicalEthernet() bool {
+	adapters, err := listAdapters()
+	if err != nil {
+		return true
+	}
+	for _, a := range adapters {
+		if a.IfType == 6 && !a.IsVirtualOrTunnel { // IF_TYPE_ETHERNET_CSMACD
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveAdapterDetail resolves a configured adapter name to its AdapterDetail
 // using exact match first, then non-virtual prefix/substring match, then fallback.
 func ResolveAdapterDetail(configuredName string) (*AdapterDetail, error) {
-	adapters, err := GetAdaptersAddressesNative()
+	// An empty name would prefix-match the first adapter.
+	target := strings.TrimSpace(configuredName)
+	if target == "" {
+		return nil, fmt.Errorf("interface matching %q not found: %w", configuredName, ErrAdapterNotFound)
+	}
+
+	adapters, err := listAdapters()
 	if err != nil {
 		return nil, fmt.Errorf("failed to query network adapters: %w", err)
 	}
 
-	target := strings.TrimSpace(configuredName)
 	targetLower := strings.ToLower(target)
 
 	// 1. Exact match (case-insensitive) - always has highest priority
@@ -52,7 +79,7 @@ func ResolveAdapterDetail(configuredName string) (*AdapterDetail, error) {
 		}
 	}
 
-	return nil, fmt.Errorf("interface matching %q not found", configuredName)
+	return nil, fmt.Errorf("interface matching %q not found: %w", configuredName, ErrAdapterNotFound)
 }
 
 // ResolveAdapterName returns the friendly name of the resolved adapter.
