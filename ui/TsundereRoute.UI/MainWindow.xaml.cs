@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     {
         ["dashboard"] = typeof(DashboardPage),
         ["pingtracer"] = typeof(PingTracerPage),
+        ["traceroute"] = typeof(TraceroutePage),
         ["settings"] = typeof(SettingsPage),
         ["about"] = typeof(AboutPage)
     };
@@ -187,6 +188,7 @@ public sealed partial class MainWindow : Window
         {
             "dashboard" => NavDashboardItem,
             "pingtracer" => NavPingTracerItem,
+            "traceroute" => NavTracerouteItem,
             "about" => NavAboutItem,
             "settings" => NavView.SettingsItem,
             _ => NavDashboardItem
@@ -282,6 +284,7 @@ public sealed partial class MainWindow : Window
 
         NavDashboardItem.Content = _services.Localizer["Nav.Dashboard"];
         NavPingTracerItem.Content = _services.Localizer["Nav.PingTracer"];
+        NavTracerouteItem.Content = _services.Localizer["Nav.Traceroute"];
         NavAboutItem.Content = _services.Localizer["Nav.About"];
 
         if (NavView.SettingsItem is NavigationViewItem settingsItem)

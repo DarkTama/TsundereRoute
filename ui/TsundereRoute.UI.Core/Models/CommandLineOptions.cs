@@ -117,6 +117,7 @@ public sealed record CommandLineOptions(LaunchAction Action, string? Page = null
         {
             "dashboard" => "dashboard",
             "pingtracer" or "ping-tracer" or "pingmon" => "pingtracer",
+            "traceroute" or "trace" or "mtr" => "traceroute",
             "settings" => "settings",
             "about" => "about",
             _ => null

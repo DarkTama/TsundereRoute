@@ -31,6 +31,10 @@ public interface IApiClient
     Task<PingMonConfig> SavePingMonPresetAsync(string name, IReadOnlyList<string>? targets = null, CancellationToken ct = default);
     Task<PingMonConfig> DeletePingMonPresetAsync(string name, CancellationToken ct = default);
     Task<string> ExportPingMonCsvAsync(CancellationToken ct = default);
+
+    Task<TraceStatus> StartTraceAsync(TraceStartRequest request, CancellationToken ct = default);
+    Task<TraceStatus> StopTraceAsync(CancellationToken ct = default);
+    Task<TraceStatus> GetTraceStatusAsync(CancellationToken ct = default);
 }
 
 public sealed class ApiClient : IApiClient
@@ -139,6 +143,15 @@ public sealed class ApiClient : IApiClient
             .ConfigureAwait(false);
         return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
     }
+
+    public Task<TraceStatus> StartTraceAsync(TraceStartRequest request, CancellationToken ct = default) =>
+        SendJsonAsync<TraceStatus>(HttpMethod.Post, "/api/trace/start", request, ct);
+
+    public Task<TraceStatus> StopTraceAsync(CancellationToken ct = default) =>
+        SendJsonAsync<TraceStatus>(HttpMethod.Post, "/api/trace/stop", body: null, ct);
+
+    public Task<TraceStatus> GetTraceStatusAsync(CancellationToken ct = default) =>
+        SendJsonAsync<TraceStatus>(HttpMethod.Get, "/api/trace/status", body: null, ct);
 
     private async Task<T> SendJsonAsync<T>(HttpMethod method, string relativePath, object? body, CancellationToken ct)
     {

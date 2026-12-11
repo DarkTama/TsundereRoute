@@ -28,4 +28,8 @@ public sealed record WindowBoundsState
     [JsonPropertyName("update")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public UpdateState? Update { get; init; }
+
+    [JsonPropertyName("traceroute")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TracerouteState? Traceroute { get; init; }
 }

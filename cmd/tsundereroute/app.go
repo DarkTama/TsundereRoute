@@ -28,6 +28,7 @@ import (
 	"github.com/DarkTama/TsundereRoute/internal/routing"
 	"github.com/DarkTama/TsundereRoute/internal/securefs"
 	"github.com/DarkTama/TsundereRoute/internal/server"
+	"github.com/DarkTama/TsundereRoute/internal/trace"
 	"github.com/DarkTama/TsundereRoute/internal/userconfig"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
 	"github.com/DarkTama/TsundereRoute/internal/winsvc"
@@ -70,6 +71,7 @@ type backend struct {
 	cfg        *config.Config
 	engine     *engine.Engine
 	pmon       *pingmon.Monitor
+	tracer     *trace.Manager
 	srv        *server.Server
 	runtimeDir string
 	done       chan error
@@ -107,6 +109,7 @@ func startBackend(spec backendSpec) (*backend, error) {
 		}
 	}
 	pmon := pingmon.New(deps)
+	tracer := trace.New(trace.SystemDeps())
 
 	opts := append([]server.Option{
 		server.WithToken(token),
@@ -114,12 +117,14 @@ func startBackend(spec backendSpec) (*backend, error) {
 		server.WithListenAddr(spec.listenAddr),
 		server.WithSaver(spec.save),
 		server.WithNotifications(hub),
+		server.WithTracer(tracer),
 	}, spec.serverOpts...)
 	srv := server.NewServer(cfg, "", eng, wifiMgr, pmon, opts...)
 
 	// Take the port before publishing runtime.json.
 	listener, err := srv.Listen()
 	if err != nil {
+		tracer.Close()
 		pmon.Close()
 		return nil, fmt.Errorf("listen on %s: %w", spec.listenAddr, err)
 	}
@@ -130,6 +135,7 @@ func startBackend(spec backendSpec) (*backend, error) {
 		Version: version,
 	}, spec.secure...); err != nil {
 		_ = listener.Close()
+		tracer.Close()
 		pmon.Close()
 		return nil, fmt.Errorf("write runtime.json to %s: %w", spec.runtimeDir, err)
 	}
@@ -141,7 +147,7 @@ func startBackend(spec backendSpec) (*backend, error) {
 	}
 	eng.Start()
 
-	b := &backend{cfg: cfg, engine: eng, pmon: pmon, srv: srv, runtimeDir: spec.runtimeDir, done: make(chan error, 1)}
+	b := &backend{cfg: cfg, engine: eng, pmon: pmon, tracer: tracer, srv: srv, runtimeDir: spec.runtimeDir, done: make(chan error, 1)}
 	go func() {
 		if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			b.done <- fmt.Errorf("API server: %w", err)
@@ -175,6 +181,7 @@ func (b *backend) Stop() {
 		log.Println("[TsundereRoute] Shutting down and restoring route metrics...")
 		server.RemoveRuntimeFile(b.runtimeDir)
 		b.engine.Stop()
+		b.tracer.Close()
 		b.pmon.Close()
 		_ = b.srv.Close()
 	})

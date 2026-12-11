@@ -147,3 +147,50 @@ The service has no desktop, so it publishes notifications and the UI shows them 
 - Notifications are not replayed: one published while no UI is connected is lost.
 - `enable_windows_toast`, `toast_cooldown_sec` and `notify_on_recovery` are applied by the backend.
 - In `auto` mode, the recovery notification (primary is back) must not offer a "switch back to cable" button, because auto mode switches back by itself.
+
+## Traceroute / MTR
+
+### `POST /api/trace/start`
+Starts an MTR trace across the selected adapters (one trace runs at a time; a new start replaces any running trace).
+- Request: `{"target": "1.1.1.1", "adapters": ["Ethernet", "Wi-Fi"], "max_hops": 30}`
+  - `target` (required): hostname or IPv4 address (IPv6 rejected with `400`).
+  - `adapters` (optional): adapter names to bind; if omitted or empty, defaults to all connected non-virtual IPv4 adapters (falling back to any connected IPv4 adapter).
+  - `max_hops` (optional, default `30`): valid range `1`..`64`.
+- Response: `200` with the `/api/trace/status` payload.
+
+### `POST /api/trace/stop`
+Stops the active trace while retaining the last collected hops and verdicts.
+- Response: `200` with the `/api/trace/status` payload (`running: false`).
+
+### `GET /api/trace/status`
+Returns the current or most recent trace snapshot:
+```json
+{
+  "running": true,
+  "gen": 12,
+  "target": "1.1.1.1",
+  "target_ip": "1.1.1.1",
+  "max_hops": 30,
+  "started_at_ms": 1700000000000,
+  "updated_at_ms": 1700000020000,
+  "sessions": [
+    {
+      "adapter": "Ethernet",
+      "source_ip": "192.168.1.10",
+      "rounds": 20,
+      "reached": true,
+      "verdict": {"kind": "healthy"},
+      "hops": [
+        {"hop": 1, "address": "192.168.1.1", "sent": 20, "received": 20, "loss_pct": 0, "last_ms": 1.2, "avg_ms": 1.3, "best_ms": 0.9, "worst_ms": 2.1, "jitter_ms": 0.3}
+      ]
+    }
+  ]
+}
+```
+- `verdict.kind`: `collecting` (fewer than 20 rounds) | `healthy` | `local_network` (`hop: 1`) | `isp_or_beyond` (`hop: N`) | `destination_unanswered`.
+- Unanswered hops have `address: "*"`, `received: 0`, `loss_pct: 100`, and `-1` for latency/jitter fields.
+
+### `GET /api/trace/stream` (SSE)
+- `event: snapshot`, `data:` the same object as `GET /api/trace/status`.
+- Sends one snapshot immediately on connect, then on each completed round / state change, plus `: ping\n\n` every 15 s.
+- If no stream subscriber is connected for 60 s while a trace is running, the backend automatically stops the trace.

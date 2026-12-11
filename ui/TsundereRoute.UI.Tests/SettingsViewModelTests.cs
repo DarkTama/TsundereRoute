@@ -607,5 +607,8 @@ public sealed class SettingsViewModelTests
         public Task<PingMonConfig> SavePingMonPresetAsync(string name, IReadOnlyList<string>? targets = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<PingMonConfig> DeletePingMonPresetAsync(string name, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<string> ExportPingMonCsvAsync(CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<TraceStatus> StartTraceAsync(TraceStartRequest request, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<TraceStatus> StopTraceAsync(CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<TraceStatus> GetTraceStatusAsync(CancellationToken ct = default) => throw new NotImplementedException();
     }
 }
