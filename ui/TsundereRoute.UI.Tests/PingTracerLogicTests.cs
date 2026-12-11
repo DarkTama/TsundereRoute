@@ -903,4 +903,35 @@ public sealed class PingTracerLogicTests
             id, CultureInfo.InvariantCulture, TimeZoneInfo.Utc);
         Assert.Contains("+1 kejadian minor", reportId.MinorEventsNote, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void NiceAxis_ComputeRobustScale_HandlesNormalOutlierAndAllHigh()
+    {
+        // 1. No outliers: uses max cleanly without clipping.
+        PingSamplePoint[] normal = Enumerable.Range(0, 20)
+            .Select(i => new PingSamplePoint(i * 1_000L, 120 + (i % 4) * 20, PingSampleStatus.Ok))
+            .ToArray();
+        PingYScale normalScale = PingNiceAxis.ComputeRobustScale(normal, highPingMs: 100);
+        Assert.True(normalScale.YMax >= 180);
+        Assert.False(normalScale.HasOutliers);
+
+        // 2. Single 800 ms spike among ~20 ms samples -> scale stays near limit+headroom, spike flagged clipped.
+        List<PingSamplePoint> withSpike = Enumerable.Range(0, 29)
+            .Select(i => new PingSamplePoint(i * 1_000L, 20.0, PingSampleStatus.Ok))
+            .ToList();
+        withSpike.Add(new PingSamplePoint(29_000L, 800.0, PingSampleStatus.Ok));
+        PingYScale spikeScale = PingNiceAxis.ComputeRobustScale(withSpike, highPingMs: 100);
+        Assert.InRange(spikeScale.YMax, 120.0, 200.0);
+        Assert.True(spikeScale.HasOutliers);
+        Assert.True(PingNiceAxis.IsClipped(800.0, spikeScale.YMax));
+        Assert.False(PingNiceAxis.IsClipped(20.0, spikeScale.YMax));
+
+        // 3. All samples high -> max within 1.5x of p98 -> no clipping.
+        PingSamplePoint[] allHigh = Enumerable.Range(0, 20)
+            .Select(i => new PingSamplePoint(i * 1_000L, 420 + (i % 5) * 20, PingSampleStatus.Ok))
+            .ToArray();
+        PingYScale allHighScale = PingNiceAxis.ComputeRobustScale(allHigh, highPingMs: 100);
+        Assert.True(allHighScale.YMax >= 500);
+        Assert.False(allHighScale.HasOutliers);
+    }
 }

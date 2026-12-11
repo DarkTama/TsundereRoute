@@ -24,6 +24,7 @@ public sealed partial class PingLatencyChart : UserControl
     private IReadOnlyList<PingVpnMarker> _vpnMarkers = Array.Empty<PingVpnMarker>();
     private IReadOnlyList<PingVpnSpan> _vpnSpans = Array.Empty<PingVpnSpan>();
     private IReadOnlyList<PingVpnCluster> _renderedVpnClusters = Array.Empty<PingVpnCluster>();
+    private IReadOnlyList<PingChartSampleHit> _clippedHits = Array.Empty<PingChartSampleHit>();
     private IReadOnlyList<PingChartHit> _hits = Array.Empty<PingChartHit>();
     private long _windowMs = 5L * 60L * 1000L;
     private long _nowMs;
@@ -95,6 +96,7 @@ public sealed partial class PingLatencyChart : UserControl
         XAxisCanvas.Children.Clear();
         LegendPanel.Children.Clear();
         _hits = Array.Empty<PingChartHit>();
+        _clippedHits = Array.Empty<PingChartSampleHit>();
         _renderedVpnClusters = Array.Empty<PingVpnCluster>();
 
         if (_localizer is null)
@@ -172,8 +174,10 @@ public sealed partial class PingLatencyChart : UserControl
                 VpnOffMarker: vpnOffBrush,
                 VpnTint: vpnTint);
             List<PingVpnCluster> clusters = [];
-            _hits = PingChartRenderer.Draw(PlotCanvas, YAxisCanvas, XAxisCanvas, width, height, scene, style, clusters);
+            List<PingChartSampleHit> clipped = [];
+            _hits = PingChartRenderer.Draw(PlotCanvas, YAxisCanvas, XAxisCanvas, width, height, scene, style, clusters, clipped);
             _renderedVpnClusters = clusters;
+            _clippedHits = clipped;
 
             if (showWifiLane)
             {
@@ -235,6 +239,25 @@ public sealed partial class PingLatencyChart : UserControl
                 .Where(h => DistanceToSegment(pointer, h.From, h.To) <= HitDistance)
                 .Select(h => string.Format(CultureInfo.CurrentCulture, _localizer["PingTracer.Chart.Tooltip"], h.Host, h.Seconds))
                 .ToList();
+
+        if (!_pointerInSignalLane && _clippedHits.Count > 0)
+        {
+            foreach (PingChartSampleHit sampleHit in _clippedHits)
+            {
+                double dx = pointer.X - sampleHit.Position.X;
+                double dy = pointer.Y - sampleHit.Position.Y;
+                if (dx * dx + dy * dy <= (HitDistance + 4.0) * (HitDistance + 4.0))
+                {
+                    string clock = PingTimeAxis.FormatClock(sampleHit.TimestampMs, CultureInfo.CurrentCulture);
+                    lines.Add(string.Format(
+                        CultureInfo.CurrentCulture,
+                        _localizer["PingTracer.Chart.SampleTooltip"],
+                        sampleHit.Host,
+                        clock,
+                        sampleHit.LatencyMs.ToString("0.#", CultureInfo.CurrentCulture)));
+                }
+            }
+        }
 
         double plotWidth = PlotCanvas.ActualWidth;
         if (!_pointerInSignalLane && _renderedVpnClusters.Count > 0 && plotWidth >= 10)

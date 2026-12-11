@@ -121,4 +121,49 @@ public static class PingNiceAxis
         double fallbackStep = Math.Ceiling(effectiveMax / 4.0);
         return [0.0, fallbackStep, fallbackStep * 2.0, fallbackStep * 3.0, fallbackStep * 4.0];
     }
+
+    public static PingYScale ComputeRobustScale(
+        IEnumerable<PingSamplePoint> samples,
+        double highPingMs,
+        double percentile = 0.98,
+        double outlierFactor = 1.5,
+        double defaultMaxMs = 100.0)
+    {
+        double limitHeadroom = highPingMs > 0 && !double.IsNaN(highPingMs) && !double.IsInfinity(highPingMs)
+            ? highPingMs * 1.2
+            : defaultMaxMs;
+
+        List<double> values = [];
+        foreach (PingSamplePoint s in samples)
+        {
+            if (s.IsSuccess && s.LatencyMs >= 0 && !double.IsNaN(s.LatencyMs) && !double.IsInfinity(s.LatencyMs))
+            {
+                values.Add(s.LatencyMs);
+            }
+        }
+
+        if (values.Count == 0)
+        {
+            IReadOnlyList<double> emptyTicks = ComputeTicks(limitHeadroom, defaultMaxMs);
+            return new PingYScale(emptyTicks, emptyTicks[^1], false);
+        }
+
+        values.Sort();
+        double absMax = values[^1];
+        int pIdx = (int)Math.Floor(Math.Clamp(percentile, 0.0, 1.0) * (values.Count - 1));
+        double pVal = values[pIdx];
+
+        double robustMax = absMax <= pVal * outlierFactor ? absMax : pVal;
+        double targetMax = Math.Max(robustMax, limitHeadroom);
+        IReadOnlyList<double> ticks = ComputeTicks(targetMax, defaultMaxMs);
+        double yMax = ticks[^1];
+        return new PingYScale(ticks, yMax, absMax > yMax);
+    }
+
+    public static bool IsClipped(double latencyMs, double yMax) => latencyMs > yMax;
 }
+
+public sealed record PingYScale(
+    IReadOnlyList<double> Ticks,
+    double YMax,
+    bool HasOutliers);

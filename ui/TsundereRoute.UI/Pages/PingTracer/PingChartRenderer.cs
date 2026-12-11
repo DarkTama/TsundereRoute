@@ -48,6 +48,9 @@ internal sealed record PingChartStyle(
 /// <summary>The dashed bridge of one lost span, for the hover tooltip.</summary>
 internal sealed record PingChartHit(string Host, int Seconds, Point From, Point To);
 
+/// <summary>An outlier latency sample drawn clipped at the top edge, with its real value for tooltips.</summary>
+internal sealed record PingChartSampleHit(string Host, long TimestampMs, double LatencyMs, Point Position);
+
 /// <summary>Draws the latency plot; shared by the live chart and the exported image.</summary>
 internal static class PingChartRenderer
 {
@@ -63,7 +66,8 @@ internal static class PingChartRenderer
         double height,
         PingChartScene scene,
         PingChartStyle style,
-        IList<PingVpnCluster>? renderedVpnClusters = null)
+        IList<PingVpnCluster>? renderedVpnClusters = null,
+        IList<PingChartSampleHit>? clippedHits = null)
     {
         List<PingChartHit> hits = new();
         long windowMs = Math.Max(1000L, scene.EndMs - scene.StartMs);
@@ -74,23 +78,12 @@ internal static class PingChartRenderer
                 .ToArray()))
             .ToList();
 
-        double maxLatency = 0;
-        bool hasSample = false;
-        foreach ((_, PingSamplePoint[] samples) in series)
-        {
-            foreach (PingSamplePoint sample in samples)
-            {
-                hasSample = true;
-                if (sample.IsSuccess)
-                {
-                    maxLatency = Math.Max(maxLatency, sample.LatencyMs);
-                }
-            }
-        }
-
-        // Keeps the limit line inside the plot.
-        IReadOnlyList<double> ticks = PingNiceAxis.ComputeTicks(Math.Max(maxLatency, scene.HighPingMs * 1.2));
-        double yMax = ticks[ticks.Count - 1];
+        bool hasSample = series.Any(s => s.Samples.Length > 0);
+        PingYScale yScale = PingNiceAxis.ComputeRobustScale(
+            series.SelectMany(s => s.Samples),
+            scene.HighPingMs);
+        IReadOnlyList<double> ticks = yScale.Ticks;
+        double yMax = yScale.YMax;
         double plotHeight = Math.Max(1.0, height - VerticalPadding * 2.0);
 
         double X(long ms) => Math.Clamp((double)(ms - scene.StartMs) / windowMs, 0.0, 1.0) * width;
@@ -199,7 +192,15 @@ internal static class PingChartRenderer
                         plot.Children.Add(segment);
                     }
 
-                    segment.Points.Add(new Point(X(sample.TimestampMs), Y(sample.LatencyMs)));
+                    double x = X(sample.TimestampMs);
+                    double y = Y(sample.LatencyMs);
+                    segment.Points.Add(new Point(x, y));
+
+                    if (PingNiceAxis.IsClipped(sample.LatencyMs, yMax))
+                    {
+                        AddClippedCaret(plot, x, VerticalPadding, brush);
+                        clippedHits?.Add(new PingChartSampleHit(target.DisplayName, sample.TimestampMs, sample.LatencyMs, new Point(x, VerticalPadding)));
+                    }
                 }
             }
 
@@ -503,6 +504,21 @@ internal static class PingChartRenderer
                 StrokeEndLineCap = PenLineCap.Round
             });
         }
+    }
+
+    private static void AddClippedCaret(Canvas canvas, double x, double topY, Brush brush)
+    {
+        Polygon triangle = new()
+        {
+            Fill = brush,
+            Points =
+            {
+                new Point(x, topY),
+                new Point(x - 4.0, topY + 6.5),
+                new Point(x + 4.0, topY + 6.5)
+            }
+        };
+        canvas.Children.Add(triangle);
     }
 
     private static void DrawTimeAxis(
