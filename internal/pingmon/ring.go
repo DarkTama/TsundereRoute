@@ -46,6 +46,7 @@ type Sample struct {
 	Code       uint32
 	WifiSignal uint8 // 0-100 when HasWifi is true
 	HasWifi    bool
+	VPN        string
 }
 
 // Ring is a fixed-capacity, time-ordered sample buffer that overwrites the

@@ -34,8 +34,8 @@ type AdapterDetail struct {
 }
 
 func isVirtualOrTunnelAdapter(name, desc string, ifType uint32) bool {
-	// IF_TYPE_TUNNEL = 131, IF_TYPE_PROP_VIRTUAL = 53
-	if ifType == 131 || ifType == 53 {
+	// IF_TYPE_TUNNEL = 131, IF_TYPE_PROP_VIRTUAL = 53, IF_TYPE_PPP = 23
+	if ifType == 131 || ifType == 53 || ifType == 23 {
 		return true
 	}
 

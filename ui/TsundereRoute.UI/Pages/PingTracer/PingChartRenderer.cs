@@ -13,7 +13,8 @@ public sealed record ChartTargetSeries(
     string Id,
     string DisplayName,
     Color Color,
-    IReadOnlyList<PingSamplePoint> Samples);
+    IReadOnlyList<PingSamplePoint> Samples,
+    bool IsGateway = false);
 
 internal sealed record PingChartScene(
     IReadOnlyList<ChartTargetSeries> Series,
@@ -24,7 +25,10 @@ internal sealed record PingChartScene(
     string LimitLabel,
     CultureInfo Culture,
     IReadOnlyList<IReadOnlyList<WifiSignalPoint>>? WifiSignalSegments = null,
-    int? CurrentWifiSignalPercent = null);
+    int? CurrentWifiSignalPercent = null,
+    IReadOnlyList<PingVpnMarker>? VpnMarkers = null,
+    IReadOnlyList<PingVpnSpan>? VpnSpans = null,
+    Func<PingVpnCluster, string>? FormatVpnClusterLabel = null);
 
 internal sealed record PingChartStyle(
     Brush Grid,
@@ -36,10 +40,16 @@ internal sealed record PingChartStyle(
     bool ScaleText = true,
     Brush? WifiSignal = null,
     Brush? WifiSignalWarning = null,
-    Brush? WifiSignalCritical = null);
+    Brush? WifiSignalCritical = null,
+    Brush? VpnMarker = null,
+    Brush? VpnOffMarker = null,
+    Brush? VpnTint = null);
 
 /// <summary>The dashed bridge of one lost span, for the hover tooltip.</summary>
 internal sealed record PingChartHit(string Host, int Seconds, Point From, Point To);
+
+/// <summary>An outlier latency sample drawn clipped at the top edge, with its real value for tooltips.</summary>
+internal sealed record PingChartSampleHit(string Host, long TimestampMs, double LatencyMs, Point Position);
 
 /// <summary>Draws the latency plot; shared by the live chart and the exported image.</summary>
 internal static class PingChartRenderer
@@ -55,7 +65,9 @@ internal static class PingChartRenderer
         double width,
         double height,
         PingChartScene scene,
-        PingChartStyle style)
+        PingChartStyle style,
+        IList<PingVpnCluster>? renderedVpnClusters = null,
+        IList<PingChartSampleHit>? clippedHits = null)
     {
         List<PingChartHit> hits = new();
         long windowMs = Math.Max(1000L, scene.EndMs - scene.StartMs);
@@ -66,29 +78,20 @@ internal static class PingChartRenderer
                 .ToArray()))
             .ToList();
 
-        double maxLatency = 0;
-        bool hasSample = false;
-        foreach ((_, PingSamplePoint[] samples) in series)
-        {
-            foreach (PingSamplePoint sample in samples)
-            {
-                hasSample = true;
-                if (sample.IsSuccess)
-                {
-                    maxLatency = Math.Max(maxLatency, sample.LatencyMs);
-                }
-            }
-        }
-
-        // Keeps the limit line inside the plot.
-        IReadOnlyList<double> ticks = PingNiceAxis.ComputeTicks(Math.Max(maxLatency, scene.HighPingMs * 1.2));
-        double yMax = ticks[ticks.Count - 1];
+        bool hasSample = series.Any(s => s.Samples.Length > 0);
+        PingYScale yScale = PingNiceAxis.ComputeRobustScale(
+            series.SelectMany(s => s.Samples),
+            scene.HighPingMs);
+        IReadOnlyList<double> ticks = yScale.Ticks;
+        double yMax = yScale.YMax;
         double plotHeight = Math.Max(1.0, height - VerticalPadding * 2.0);
 
         double X(long ms) => Math.Clamp((double)(ms - scene.StartMs) / windowMs, 0.0, 1.0) * width;
         double Y(double ms) => VerticalPadding + (1.0 - Math.Clamp(ms / yMax, 0.0, 1.0)) * plotHeight;
 
         double limitY = Y(scene.HighPingMs);
+        DrawVpnSpans(plot, height, scene, style, X);
+
         Rectangle aboveFill = new()
         {
             Width = width,
@@ -189,7 +192,15 @@ internal static class PingChartRenderer
                         plot.Children.Add(segment);
                     }
 
-                    segment.Points.Add(new Point(X(sample.TimestampMs), Y(sample.LatencyMs)));
+                    double x = X(sample.TimestampMs);
+                    double y = Y(sample.LatencyMs);
+                    segment.Points.Add(new Point(x, y));
+
+                    if (PingNiceAxis.IsClipped(sample.LatencyMs, yMax))
+                    {
+                        AddClippedCaret(plot, x, VerticalPadding, brush);
+                        clippedHits?.Add(new PingChartSampleHit(target.DisplayName, sample.TimestampMs, sample.LatencyMs, new Point(x, VerticalPadding)));
+                    }
                 }
             }
 
@@ -227,7 +238,7 @@ internal static class PingChartRenderer
             }
 
             PingTargetSamples[] targets = series
-                .Select(s => new PingTargetSamples(s.Target.DisplayName, s.Samples))
+                .Select(s => new PingTargetSamples(s.Target.DisplayName, s.Samples, s.Target.IsGateway))
                 .ToArray();
             foreach (PingRtoEvent rto in PingRtoAnalysis.FindEvents(targets, scene.IntervalMs, scene.EndMs))
             {
@@ -260,7 +271,149 @@ internal static class PingChartRenderer
         Canvas.SetTop(limitHost, Math.Max(0, limitY - style.FontSize - 8));
         plot.Children.Add(limitHost);
 
+        DrawVpnMarkers(plot, width, height, scene, style, X, renderedVpnClusters);
+
         return hits;
+    }
+
+    private static void DrawVpnSpans(
+        Canvas plot,
+        double height,
+        PingChartScene scene,
+        PingChartStyle style,
+        Func<long, double> mapX)
+    {
+        if (scene.VpnSpans is not { Count: > 0 } spans || style.VpnTint is null)
+        {
+            return;
+        }
+
+        foreach (PingVpnSpan span in spans)
+        {
+            double x1 = mapX(span.StartMs);
+            double x2 = mapX(span.EndMs);
+            double w = x2 - x1;
+            if (w < 1.0)
+            {
+                continue;
+            }
+
+            Rectangle tint = new()
+            {
+                Width = w,
+                Height = height,
+                Fill = style.VpnTint,
+                Opacity = 0.06
+            };
+            Canvas.SetLeft(tint, x1);
+            plot.Children.Add(tint);
+        }
+    }
+
+    private static void DrawVpnMarkers(
+        Canvas plot,
+        double width,
+        double height,
+        PingChartScene scene,
+        PingChartStyle style,
+        Func<long, double> mapX,
+        IList<PingVpnCluster>? renderedClusters)
+    {
+        if (scene.VpnMarkers is not { Count: > 0 } markers)
+        {
+            return;
+        }
+
+        IReadOnlyList<PingVpnCluster> clusters = PingVpnMarkers.ClusterMarkers(
+            markers,
+            scene.StartMs,
+            scene.EndMs,
+            width,
+            minGapPx: 90.0);
+        if (clusters.Count == 0)
+        {
+            return;
+        }
+
+        if (renderedClusters is not null)
+        {
+            foreach (PingVpnCluster cluster in clusters)
+            {
+                renderedClusters.Add(cluster);
+            }
+        }
+
+        Brush ClusterBrush(PingVpnMarkerKind kind) => kind == PingVpnMarkerKind.Disconnected
+            ? (style.VpnOffMarker ?? style.Text)
+            : (style.VpnMarker ?? style.WifiSignal ?? style.Text);
+
+        foreach (PingVpnCluster cluster in clusters)
+        {
+            double x = mapX(cluster.TimestampMs);
+            plot.Children.Add(new Line
+            {
+                X1 = x,
+                Y1 = 0,
+                X2 = x,
+                Y2 = height,
+                Stroke = ClusterBrush(cluster.VisualKind),
+                StrokeThickness = 1.2,
+                StrokeDashArray = new DoubleCollection { 4, 3 },
+                Opacity = 0.85
+            });
+        }
+
+        if (scene.FormatVpnClusterLabel is null)
+        {
+            return;
+        }
+
+        double fontSize = Math.Max(10.0, style.FontSize - 1.0);
+        double pillHeight = fontSize + 6.0;
+
+        Border BuildPill(string text, Brush brush)
+        {
+            TextBlock labelText = new()
+            {
+                Text = text,
+                FontSize = fontSize,
+                IsTextScaleFactorEnabled = style.ScaleText,
+                Foreground = brush
+            };
+            return new()
+            {
+                Background = style.LabelBackground,
+                BorderBrush = brush,
+                BorderThickness = new Thickness(0.8),
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(5, 1, 5, 1),
+                Child = labelText
+            };
+        }
+
+        double MeasurePillWidth(string text)
+        {
+            Border probe = BuildPill(text, style.Text);
+            probe.Measure(new Size(width, height));
+            return probe.DesiredSize.Width;
+        }
+
+        IReadOnlyList<PingVpnLabelPlacement> placements = PingVpnMarkers.LayoutLabels(
+            clusters,
+            scene.StartMs,
+            scene.EndMs,
+            width,
+            scene.FormatVpnClusterLabel,
+            MeasurePillWidth);
+
+        foreach (PingVpnLabelPlacement placement in placements)
+        {
+            PingVpnCluster cluster = clusters[placement.ClusterIndex];
+            Border pill = BuildPill(placement.Text, ClusterBrush(cluster.VisualKind));
+            Canvas.SetLeft(pill, placement.Left);
+            Canvas.SetTop(pill, 4.0 + placement.Row * (pillHeight + 3.0));
+            plot.Children.Add(pill);
+        }
     }
 
     public static void DrawWifiSignalLane(
@@ -351,6 +504,21 @@ internal static class PingChartRenderer
                 StrokeEndLineCap = PenLineCap.Round
             });
         }
+    }
+
+    private static void AddClippedCaret(Canvas canvas, double x, double topY, Brush brush)
+    {
+        Polygon triangle = new()
+        {
+            Fill = brush,
+            Points =
+            {
+                new Point(x, topY),
+                new Point(x - 4.0, topY + 6.5),
+                new Point(x + 4.0, topY + 6.5)
+            }
+        };
+        canvas.Children.Add(triangle);
     }
 
     private static void DrawTimeAxis(

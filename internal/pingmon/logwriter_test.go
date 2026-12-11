@@ -113,6 +113,7 @@ func TestLogWriterCSVFormat(t *testing.T) {
 		RTT:           8.5,
 		WifiSignal:    78,
 		HasWifiSignal: true,
+		VPN:           "CloudflareWARP",
 	})
 	lw.Log(LogEntry{
 		T:             now.Add(2 * time.Second),
@@ -144,21 +145,21 @@ func TestLogWriterCSVFormat(t *testing.T) {
 	if strings.Join(records[0], ",") != strings.Join(LogHeader, ",") {
 		t.Errorf("header mismatch: %v vs %v", records[0], LogHeader)
 	}
-	if records[0][len(records[0])-1] != "wifi_signal_percent" {
-		t.Errorf("expected last header column wifi_signal_percent, got %q", records[0][len(records[0])-1])
+	if records[0][len(records[0])-1] != "vpn" {
+		t.Errorf("expected last header column vpn, got %q", records[0][len(records[0])-1])
 	}
-	// Row check: no Wi-Fi signal -> empty trailing column
+	// Row check: no Wi-Fi signal, no VPN -> empty trailing columns
 	row := records[1]
-	if row[1] != "example.com" || row[2] != "93.184.216.34" || row[3] != "Ethernet" || row[4] != "ok" || row[5] != "12.35" || row[6] != "" {
-		t.Errorf("unexpected row values without wifi: %v", row)
+	if row[1] != "example.com" || row[2] != "93.184.216.34" || row[3] != "Ethernet" || row[4] != "ok" || row[5] != "12.35" || row[6] != "" || row[7] != "" {
+		t.Errorf("unexpected row values without wifi/vpn: %v", row)
 	}
-	// Row check: connected Wi-Fi signal -> 78
-	if records[2][6] != "78" {
-		t.Errorf("expected wifi_signal_percent 78, got %q", records[2][6])
+	// Row check: connected Wi-Fi signal -> 78, VPN -> CloudflareWARP
+	if records[2][6] != "78" || records[2][7] != "CloudflareWARP" {
+		t.Errorf("expected wifi=78 and vpn=CloudflareWARP, got %v", records[2])
 	}
-	// Row check: connected Wi-Fi signal at 0% -> "0"
-	if records[3][6] != "0" {
-		t.Errorf("expected wifi_signal_percent 0, got %q", records[3][6])
+	// Row check: connected Wi-Fi signal at 0% -> "0", empty VPN -> ""
+	if records[3][6] != "0" || records[3][7] != "" {
+		t.Errorf("expected wifi=0 and empty vpn, got %v", records[3])
 	}
 }
 

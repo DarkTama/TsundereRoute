@@ -16,7 +16,7 @@ import (
 )
 
 // LogHeader is the CSV header shared by the log files and the in-memory export.
-var LogHeader = []string{"timestamp_rfc3339", "target", "ip", "source", "status", "rtt_ms", "wifi_signal_percent"}
+var LogHeader = []string{"timestamp_rfc3339", "target", "ip", "source", "status", "rtt_ms", "wifi_signal_percent", "vpn"}
 
 const (
 	logFilePrefix = "pingtracer-"
@@ -34,6 +34,7 @@ type LogEntry struct {
 	RTT           float32
 	WifiSignal    uint8
 	HasWifiSignal bool
+	VPN           string
 }
 
 func (e LogEntry) record() []string {
@@ -45,7 +46,7 @@ func (e LogEntry) record() []string {
 	if e.HasWifiSignal {
 		wifiSig = strconv.Itoa(int(e.WifiSignal))
 	}
-	return []string{e.T.Format(time.RFC3339Nano), e.Target, e.IP, e.Source, e.Status.String(), rtt, wifiSig}
+	return []string{e.T.Format(time.RFC3339Nano), e.Target, e.IP, e.Source, e.Status.String(), rtt, wifiSig, e.VPN}
 }
 
 // LogOptions configures a LogWriter.

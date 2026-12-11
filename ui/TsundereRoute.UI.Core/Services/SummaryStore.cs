@@ -2,6 +2,7 @@ using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
+using TsundereRoute.UI.Core.PingTracer;
 
 namespace TsundereRoute.UI.Core.Services;
 
@@ -20,6 +21,8 @@ public sealed partial class SummaryStore : ObservableObject, IDisposable
 
     private int _languageSynced;
     private bool _disposed;
+
+    public ActiveLinkTimeline LinkTimeline { get; } = new();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsConnected))]
@@ -64,6 +67,17 @@ public sealed partial class SummaryStore : ObservableObject, IDisposable
     public bool IsUnauthorized => ConnectionState == ConnectionState.Unauthorized;
 
     public bool TsundereQuotesEnabled => _tsundereQuotesEnabled;
+
+    partial void OnSummaryChanged(SummarySnapshot? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        LinkTimeline.Record(nowMs, value.ActiveLink, nowMs - PingSeriesBuffer.MaxRetentionMs);
+    }
 
     public void SetTsundereQuotesEnabled(bool enabled) => _tsundereQuotesEnabled = enabled;
 

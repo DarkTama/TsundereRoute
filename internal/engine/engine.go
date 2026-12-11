@@ -24,6 +24,10 @@ const (
 	ModeAuto           Mode = "auto"
 	ModeForcePrimary   Mode = "force_primary"
 	ModeForceSecondary Mode = "force_secondary"
+
+	minRoamSignalPercent     = 30
+	minFailbackSignalPercent = 50
+	wifiSkipDuration         = 2 * time.Minute
 )
 
 // ActiveLink represents which link is currently active
@@ -94,6 +98,8 @@ type Engine struct {
 	roamingActive    bool
 	fallbackSSID     string
 	cachedActiveSSID string
+	wifiSkipUntil    map[string]time.Time
+	nowFn            func() time.Time
 
 	subscribers  map[chan struct{}]struct{}
 	onModeChange func(Mode)
@@ -124,9 +130,11 @@ func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wi
 		mode:        modeFromConfig(cfg.GetMode()),
 		activeLink:  LinkPrimary,
 		startTime:   time.Now(),
-		events:      make([]Event, 0, 100),
-		maxEvents:   100,
-		subscribers: make(map[chan struct{}]struct{}),
+		events:        make([]Event, 0, 100),
+		maxEvents:     100,
+		wifiSkipUntil: make(map[string]time.Time),
+		nowFn:         time.Now,
+		subscribers:   make(map[chan struct{}]struct{}),
 	}
 
 	if e.mode == ModeForceSecondary {
@@ -268,7 +276,8 @@ func (e *Engine) ExecuteAction(cmd, ssid string) error {
 		e.addEventLocked("warn", "Wi-Fi Roaming Executed", fmt.Sprintf("Connecting to Wi-Fi profile: %s per user action", target))
 		if e.wifiMgr != nil {
 			go func(t, iface string) {
-				_ = e.wifiMgr.Connect(t, "", iface)
+				err := e.wifiMgr.Connect(t, "", iface)
+				e.finishWifiConnect(t, iface, err)
 			}(target, cfg.SecondaryAdapter)
 		}
 
@@ -345,6 +354,7 @@ func (e *Engine) Reconfigure() {
 	e.resetDashboardQuote(false)
 	e.roamingActive = false
 	e.fallbackSSID = ""
+	e.wifiSkipUntil = make(map[string]time.Time)
 	e.addEventLocked("info", "Settings Loaded", fmt.Sprintf("Applied settings in %s mode", e.mode))
 
 	if e.metricMgr != nil {
@@ -425,6 +435,118 @@ func (e *Engine) setMode(m Mode) error {
 	return nil
 }
 
+func (e *Engine) now() time.Time {
+	if e.nowFn != nil {
+		return e.nowFn()
+	}
+	return time.Now()
+}
+
+func (e *Engine) isWifiSkippedLocked(ssid string, now time.Time) bool {
+	until, ok := e.wifiSkipUntil[ssid]
+	if !ok {
+		return false
+	}
+	if !now.Before(until) {
+		delete(e.wifiSkipUntil, ssid)
+		return false
+	}
+	return true
+}
+
+func (e *Engine) finishWifiConnect(ssid, iface string, err error) {
+	if err != nil {
+		e.handleWifiConnectFailure(ssid, err)
+		return
+	}
+	if e.wifiMgr == nil {
+		return
+	}
+	active := ""
+	if cur, status, curErr := e.wifiMgr.GetCurrentSSID(iface); curErr == nil && status == "connected" {
+		active = cur
+	}
+	e.mu.Lock()
+	e.cachedActiveSSID = active
+	e.notifySubscribersLocked()
+	e.mu.Unlock()
+}
+
+func (e *Engine) handleWifiConnectFailure(ssid string, err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.wifiSkipUntil == nil {
+		e.wifiSkipUntil = make(map[string]time.Time)
+	}
+	e.wifiSkipUntil[ssid] = e.now().Add(wifiSkipDuration)
+	if e.fallbackSSID == ssid {
+		e.roamingActive = false
+		e.fallbackSSID = ""
+	}
+	e.addEventLocked("warn", "Wi-Fi Roaming Failed", fmt.Sprintf("Failed to connect to %s: %v", ssid, err))
+	e.notifySubscribersLocked()
+}
+
+type wifiCandidateParams struct {
+	prioritySSIDs      []string
+	currentSSID        string
+	profiles           map[string]bool
+	allowEmptyProfiles bool
+	visible            map[string]wifi.VisibleNetwork
+	visibilityKnown    bool
+	minSignalPercent   int
+	isSkipped          func(ssid string) bool
+}
+
+func selectWifiCandidate(p wifiCandidateParams) string {
+	for _, ssid := range p.prioritySSIDs {
+		if ssid == "" || ssid == p.currentSSID {
+			continue
+		}
+		if p.isSkipped != nil && p.isSkipped(ssid) {
+			continue
+		}
+		if p.visibilityKnown {
+			net, ok := p.visible[ssid]
+			if !ok || net.SignalPercent < p.minSignalPercent {
+				continue
+			}
+			if !net.HasProfile && !p.profiles[ssid] {
+				continue
+			}
+			return ssid
+		}
+		if (p.allowEmptyProfiles && len(p.profiles) == 0) || p.profiles[ssid] {
+			return ssid
+		}
+	}
+	return ""
+}
+
+func (e *Engine) wifiScanContext(iface string) (currentSSID string, profileSet map[string]bool, profErr error, visible map[string]wifi.VisibleNetwork, visibilityKnown bool) {
+	ssid, status, err := e.wifiMgr.GetCurrentSSID(iface)
+	if err == nil && status == "connected" {
+		currentSSID = ssid
+	}
+
+	var profiles []string
+	profiles, profErr = e.wifiMgr.ListProfiles()
+	profileSet = make(map[string]bool, len(profiles))
+	for _, p := range profiles {
+		profileSet[p] = true
+	}
+
+	nets, scanErr := e.wifiMgr.ScanVisibleNetworks(iface)
+	if scanErr == nil {
+		visibilityKnown = true
+		visible = make(map[string]wifi.VisibleNetwork, len(nets))
+		for _, n := range nets {
+			visible[n.SSID] = n
+		}
+	}
+	return currentSSID, profileSet, profErr, visible, visibilityKnown
+}
+
 // TriggerFallbackWifi attempts to connect to configured fallback SSIDs (rate-limited to once per 30s)
 func (e *Engine) TriggerFallbackWifi() {
 	if e.wifiMgr == nil {
@@ -432,32 +554,33 @@ func (e *Engine) TriggerFallbackWifi() {
 	}
 
 	e.mu.Lock()
-	if time.Since(e.lastWifiTrigger) < 30*time.Second {
+	now := e.now()
+	if !e.lastWifiTrigger.IsZero() && now.Sub(e.lastWifiTrigger) < 30*time.Second {
 		e.mu.Unlock()
 		return
 	}
-	e.lastWifiTrigger = time.Now()
+	e.lastWifiTrigger = now
 	e.mu.Unlock()
 
 	cfg := e.cfg.Clone()
-	profiles, err := e.wifiMgr.ListProfiles()
-	if err != nil {
-		e.addEvent("warn", "Wi-Fi Profile Scan Error", fmt.Sprintf("Could not list profiles: %v", err))
+	currentSSID, profileSet, profErr, visible, visibilityKnown := e.wifiScanContext(cfg.SecondaryAdapter)
+	if profErr != nil && !visibilityKnown {
+		e.addEvent("warn", "Wi-Fi Profile Scan Error", fmt.Sprintf("Could not list profiles: %v", profErr))
 		return
 	}
 
-	profileSet := make(map[string]bool)
-	for _, p := range profiles {
-		profileSet[p] = true
-	}
-
-	var targetProfile string
-	for _, ssid := range cfg.WifiPrioritySSIDs {
-		if profileSet[ssid] {
-			targetProfile = ssid
-			break
-		}
-	}
+	e.mu.Lock()
+	now = e.now()
+	targetProfile := selectWifiCandidate(wifiCandidateParams{
+		prioritySSIDs:    cfg.WifiPrioritySSIDs,
+		currentSSID:      currentSSID,
+		profiles:         profileSet,
+		visible:          visible,
+		visibilityKnown:  visibilityKnown,
+		minSignalPercent: minRoamSignalPercent,
+		isSkipped:        func(s string) bool { return e.isWifiSkippedLocked(s, now) },
+	})
+	e.mu.Unlock()
 
 	if targetProfile == "" {
 		return
@@ -465,7 +588,7 @@ func (e *Engine) TriggerFallbackWifi() {
 
 	e.addEvent("info", "Wi-Fi Hotspot Trigger", fmt.Sprintf("Connecting to fallback profile: %s", targetProfile))
 	if err := e.wifiMgr.Connect(targetProfile, "", cfg.SecondaryAdapter); err != nil {
-		e.addEvent("warn", "Wi-Fi Hotspot Failed", fmt.Sprintf("Failed to connect to %s: %v", targetProfile, err))
+		e.handleWifiConnectFailure(targetProfile, err)
 	} else {
 		e.addEvent("success", "Wi-Fi Hotspot Connected", fmt.Sprintf("Triggered connection command for %s", targetProfile))
 	}
@@ -476,29 +599,26 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 		return false
 	}
 
+	now := e.now()
 	cooldown := time.Duration(cfg.WifiRoamCooldownSec) * time.Second
 	if cooldown <= 0 {
 		cooldown = 30 * time.Second
 	}
-	if time.Since(e.lastWifiRoam) < cooldown {
+	if !e.lastWifiRoam.IsZero() && now.Sub(e.lastWifiRoam) < cooldown {
 		return false
 	}
 
-	currentSSID, _, _ := e.wifiMgr.GetCurrentSSID(cfg.SecondaryAdapter)
-	profiles, _ := e.wifiMgr.ListProfiles()
-
-	profileSet := make(map[string]bool)
-	for _, p := range profiles {
-		profileSet[p] = true
-	}
-
-	var targetSSID string
-	for _, ssid := range cfg.WifiPrioritySSIDs {
-		if ssid != currentSSID && (len(profileSet) == 0 || profileSet[ssid]) {
-			targetSSID = ssid
-			break
-		}
-	}
+	currentSSID, profileSet, _, visible, visibilityKnown := e.wifiScanContext(cfg.SecondaryAdapter)
+	targetSSID := selectWifiCandidate(wifiCandidateParams{
+		prioritySSIDs:      cfg.WifiPrioritySSIDs,
+		currentSSID:        currentSSID,
+		profiles:           profileSet,
+		allowEmptyProfiles: true,
+		visible:            visible,
+		visibilityKnown:    visibilityKnown,
+		minSignalPercent:   minRoamSignalPercent,
+		isSkipped:          func(s string) bool { return e.isWifiSkippedLocked(s, now) },
+	})
 
 	if targetSSID == "" {
 		return false
@@ -511,13 +631,13 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 				Target:    targetSSID,
 				Title:     "Wi-Fi Roaming Recommended",
 				Message:   fmt.Sprintf("Current Wi-Fi is unresponsive. Hop to fallback SSID '%s'?", targetSSID),
-				CreatedAt: time.Now(),
+				CreatedAt: now,
 			}
 			e.addEventLocked("warn", "Wi-Fi Roaming Recommended", fmt.Sprintf("Wi-Fi unresponsive. Recommended hopping to SSID: %s", targetSSID))
 
 			if e.canSendToastLocked(cfg) {
 				lang := i18n.Resolve(cfg.Language)
-				e.lastToastTime = time.Now()
+				e.lastToastTime = now
 				_ = e.notifier.Notify(notify.Notification{
 					Kind:         notify.KindWifiRoamAsk,
 					Title:        i18n.T(lang, "notify.roam.title"),
@@ -532,7 +652,7 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 		return true
 	}
 
-	e.lastWifiRoam = time.Now()
+	e.lastWifiRoam = now
 	e.roamingActive = true
 	e.fallbackSSID = targetSSID
 
@@ -540,7 +660,8 @@ func (e *Engine) checkWifiRoamingLocked(cfg *config.Config, sStat *probe.Interfa
 	e.addEventLocked("warn", "Wi-Fi Roaming", msg)
 
 	go func(target, iface string) {
-		_ = e.wifiMgr.Connect(target, "", iface)
+		err := e.wifiMgr.Connect(target, "", iface)
+		e.finishWifiConnect(target, iface, err)
 	}(targetSSID, cfg.SecondaryAdapter)
 
 	return true
@@ -552,38 +673,49 @@ func (e *Engine) checkWifiFailbackLocked(cfg *config.Config) {
 	}
 
 	preferredSSID := cfg.WifiPrioritySSIDs[0]
-	currentSSID, _, _ := e.wifiMgr.GetCurrentSSID(cfg.SecondaryAdapter)
+	currentSSID, profileSet, _, visible, visibilityKnown := e.wifiScanContext(cfg.SecondaryAdapter)
+	if currentSSID == preferredSSID {
+		e.roamingActive = false
+		e.fallbackSSID = ""
+		return
+	}
 
 	// If we're on a fallback SSID (e.g. roamingActive is true or currentSSID != preferredSSID)
-	if e.roamingActive || (currentSSID != "" && currentSSID != preferredSSID) {
+	if e.roamingActive || currentSSID != "" {
+		now := e.now()
 		cooldown := time.Duration(cfg.WifiRoamCooldownSec) * time.Second
 		if cooldown <= 0 {
 			cooldown = 30 * time.Second
 		}
-		if time.Since(e.lastWifiRoam) < cooldown {
+		if !e.lastWifiRoam.IsZero() && now.Sub(e.lastWifiRoam) < cooldown {
 			return
 		}
 
-		profiles, _ := e.wifiMgr.ListProfiles()
-		profileSet := make(map[string]bool)
-		for _, p := range profiles {
-			profileSet[p] = true
-		}
-
-		if len(profileSet) > 0 && !profileSet[preferredSSID] {
+		target := selectWifiCandidate(wifiCandidateParams{
+			prioritySSIDs:      cfg.WifiPrioritySSIDs[:1],
+			currentSSID:        currentSSID,
+			profiles:           profileSet,
+			allowEmptyProfiles: true,
+			visible:            visible,
+			visibilityKnown:    visibilityKnown,
+			minSignalPercent:   minFailbackSignalPercent,
+			isSkipped:          func(s string) bool { return e.isWifiSkippedLocked(s, now) },
+		})
+		if target == "" {
 			return
 		}
 
 		e.roamingActive = false
 		e.fallbackSSID = ""
-		e.lastWifiRoam = time.Now()
+		e.lastWifiRoam = now
 
 		msg := fmt.Sprintf("Primary connection restored. Reconnecting secondary Wi-Fi from '%s' back to preferred SSID '%s'",
 			currentSSID, preferredSSID)
 		e.addEventLocked("success", "Wi-Fi Failback", msg)
 
 		go func(target, iface string) {
-			_ = e.wifiMgr.Connect(target, "", iface)
+			err := e.wifiMgr.Connect(target, "", iface)
+			e.finishWifiConnect(target, iface, err)
 		}(preferredSSID, cfg.SecondaryAdapter)
 	}
 }

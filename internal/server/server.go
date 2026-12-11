@@ -189,6 +189,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/action", s.handleAction)
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/wifi/profiles", s.handleWifiProfiles)
+	mux.HandleFunc("/api/wifi/networks", s.handleWifiNetworks)
 	mux.HandleFunc("/api/wifi/connect", s.handleWifiConnect)
 	mux.HandleFunc("/api/events/clear", s.handleClearEvents)
 	mux.HandleFunc("/api/events", s.handleSSE)
@@ -708,6 +709,54 @@ func (s *Server) handleWifiProfiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, profiles)
 }
 
+type wifiNetworksResponse struct {
+	Networks              []wifi.VisibleNetwork `json:"networks"`
+	VisibilityUnavailable bool                  `json:"visibility_unavailable"`
+	Reason                string                `json:"reason,omitempty"`
+}
+
+func (s *Server) handleWifiNetworks(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+
+	if s.wifiMgr == nil {
+		writeJSON(w, http.StatusOK, wifiNetworksResponse{
+			Networks:              []wifi.VisibleNetwork{},
+			VisibilityUnavailable: true,
+			Reason:                "unavailable",
+		})
+		return
+	}
+
+	iface := ""
+	if s.cfg != nil {
+		iface = s.cfg.Clone().SecondaryAdapter
+	}
+
+	networks, err := s.wifiMgr.ScanVisibleNetworks(iface)
+	if err != nil {
+		reason := "unavailable"
+		if errors.Is(err, wifi.ErrVisibilityDenied) {
+			reason = "location_denied"
+		}
+		writeJSON(w, http.StatusOK, wifiNetworksResponse{
+			Networks:              []wifi.VisibleNetwork{},
+			VisibilityUnavailable: true,
+			Reason:                reason,
+		})
+		return
+	}
+
+	if networks == nil {
+		networks = []wifi.VisibleNetwork{}
+	}
+	writeJSON(w, http.StatusOK, wifiNetworksResponse{
+		Networks: networks,
+	})
+}
+
 type wifiConnectReq struct {
 	Profile string `json:"profile"`
 	SSID    string `json:"ssid"`
@@ -856,20 +905,18 @@ func (s *Server) handlePingMonHistory(w http.ResponseWriter, r *http.Request) {
 	if sStr := r.URL.Query().Get("since"); sStr != "" {
 		since, _ = strconv.ParseInt(sStr, 10, 64)
 	}
-	hist, ok := s.pingmon.History(target, since)
+	hist, ok := s.pingmon.HistoryWithVPN(target, since)
 	if !ok {
 		http.Error(w, "target not found", http.StatusNotFound)
 		return
-	}
-	if hist == nil {
-		hist = [][]float64{}
 	}
 	writeJSON(w, http.StatusOK, hist)
 }
 
 type ssePingMonPayload struct {
-	Delta  map[string][][]float64 `json:"delta"`
-	Status pingmon.Status         `json:"status"`
+	Delta      map[string][][]float64 `json:"delta"`
+	Status     pingmon.Status         `json:"status"`
+	VPNChanges []pingmon.VPNChange    `json:"vpn_changes,omitempty"`
 }
 
 func (s *Server) handlePingMonStream(w http.ResponseWriter, r *http.Request) {
@@ -888,9 +935,7 @@ func (s *Server) handlePingMonStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	cursors := make(map[string]int64)
-	// Initial delta seeds cursors
-	_ = s.pingmon.Delta(cursors)
+	tracker := s.pingmon.NewDeltaTracker()
 
 	initialPayload := ssePingMonPayload{
 		Delta:  map[string][][]float64{},
@@ -908,11 +953,12 @@ func (s *Server) handlePingMonStream(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-ticker.C:
-			delta := s.pingmon.Delta(cursors)
+			delta, vpnChanges := tracker.Next()
 			st := s.pingmon.Status()
 			payload := ssePingMonPayload{
-				Delta:  delta,
-				Status: st,
+				Delta:      delta,
+				Status:     st,
+				VPNChanges: vpnChanges,
 			}
 			data, err := json.Marshal(payload)
 			if err == nil {

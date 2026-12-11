@@ -123,6 +123,21 @@ Lists the network adapters that are up or present, so the UI can show a dropdown
 - Response: `200` with the `/api/summary` body.
 - Calls `engine.SetMode`, which persists the mode to config.
 
+### `GET /api/wifi/networks`
+Returns deduplicated visible Wi-Fi networks for the configured secondary Wi-Fi adapter (best signal per SSID, cached for ~10 s; active `WlanScan` refresh requested at most every 30 s).
+```json
+{
+  "networks": [
+    {"ssid": "Office_WiFi", "signal_percent": 86, "has_profile": true, "connected": true},
+    {"ssid": "Guest_WiFi", "signal_percent": 44, "has_profile": false, "connected": false}
+  ],
+  "visibility_unavailable": false
+}
+```
+- When Wi-Fi visibility cannot be queried, returns `200` with `"networks": []`, `"visibility_unavailable": true`, and `"reason"`:
+  - `"location_denied"` when Windows denies scanning due to Location privacy settings (`ERROR_ACCESS_DENIED`).
+  - `"unavailable"` for other scan failures (WLAN service inactive, missing adapter, non-Windows host).
+
 ### `POST /api/quit`
 - Request: empty body (`Authorization: Bearer <token>` required, no `Origin` header).
 - Response: `200` `{"ok": true}`.
@@ -218,11 +233,14 @@ Returns daily per-link outage counters (`failovers`, `downtime_sec`, `rto_count`
 - History is persisted for 30 days in `outage-history.json` next to `runtime.json` and is not cleared by `POST /api/events/clear`.
 - Empty configured link names (e.g. Wi-Fi-only mode) are omitted.
 
-## Ping Tracer Wi-Fi signal extensions
+## Ping Tracer Wi-Fi signal and VPN extensions
 
 - `GET /api/pingmon/status` and `status` in `GET /api/pingmon/stream`:
   - Optional `wifi_signal_percent` (`int`, `0..100`) on the `Status` object when Ping Tracer is running and a Wi-Fi adapter is connected; omitted when disconnected or stopped.
-- `GET /api/pingmon/history` and `delta` in `GET /api/pingmon/stream`:
-  - Each sample tuple is `[t_ms, rtt_ms, status_code]` when no Wi-Fi connection is active, or `[t_ms, rtt_ms, status_code, wifi_signal_percent]` when connected.
+- `GET /api/pingmon/history`:
+  - Returns `{"samples": [...], "vpn_changes": [{"t": <ms>, "vpn": "<name or empty>"}]}` where `samples` contains `[t_ms, rtt_ms, status_code]` (or `[t_ms, rtt_ms, status_code, wifi_signal_percent]` when connected) and `vpn_changes` starts with the VPN state at the first sample of the window followed by every transition.
+- `GET /api/pingmon/stream`:
+  - `delta` maps target ID to `[t_ms, rtt_ms, status_code, ...]` sample tuples.
+  - Optional `vpn_changes` (`[{"t": <ms>, "vpn": "<name or empty>"}]`) is included on delta messages only when the active VPN changed since the previous delta.
 - Daily CSV log (`pingtracer-YYYY-MM-DD.csv`) and `GET /api/pingmon/export.csv`:
-  - Appends `wifi_signal_percent` as the final column (`0..100`, empty when no Wi-Fi connection is active).
+  - Appends `wifi_signal_percent` (`0..100`, empty when no Wi-Fi connection is active) and `vpn` (active VPN adapter name, empty when none) as trailing columns.

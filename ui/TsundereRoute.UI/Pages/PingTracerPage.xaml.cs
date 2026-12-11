@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -73,6 +74,7 @@ public sealed partial class PingTracerPage : Page
     private static readonly long[] WindowOptionsMs = [60_000L, 300_000L, 900_000L];
 
     private readonly PingSeriesBuffer _seriesBuffer = new();
+    private readonly PingVpnTransitionBuffer _vpnTransitions = new();
     private readonly PingStatsTableModel<PingStatsRow> _statsTable;
     private readonly Dictionary<int, SolidColorBrush> _swatchBrushes = [];
     private readonly HashSet<string> _historyLoadedTargets = new(StringComparer.Ordinal);
@@ -333,6 +335,7 @@ public sealed partial class PingTracerPage : Page
             _seriesBuffer.AppendDelta(targetId, samples, trimCutoff);
         }
 
+        _vpnTransitions.AppendChanges(payload.VpnChanges, trimCutoff);
         _seriesBuffer.TrimOlderThan(trimCutoff);
         ApplyStatusAndEnsureHistory(payload.Status);
     }
@@ -353,6 +356,10 @@ public sealed partial class PingTracerPage : Page
         }
 
         _seriesBuffer.RemoveMissingTargets(activeIds);
+        if (activeIds.Count == 0)
+        {
+            _vpnTransitions.Clear();
+        }
 
         SyncStatusControls();
         RenderChartAndTable();
@@ -368,12 +375,13 @@ public sealed partial class PingTracerPage : Page
         try
         {
             long sinceMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - PingSeriesBuffer.MaxRetentionMs;
-            IReadOnlyList<double[]> history = await _services.ApiClient.GetPingMonHistoryAsync(
+            PingMonHistoryResponse history = await _services.ApiClient.GetPingMonHistoryAsync(
                 targetId,
                 sinceMs,
                 _pageCts.Token);
 
-            _seriesBuffer.ReplaceHistory(targetId, history, sinceMs);
+            _seriesBuffer.ReplaceHistory(targetId, history.Samples, sinceMs);
+            _vpnTransitions.MergeHistory(history.VpnChanges, sinceMs);
             RenderChartAndTable();
         }
         catch (OperationCanceledException)
@@ -405,10 +413,7 @@ public sealed partial class PingTracerPage : Page
 
         if (e.PropertyName == nameof(SummaryStore.Summary))
         {
-            SummaryConnectionText.Text = string.Format(
-                CultureInfo.CurrentCulture,
-                _services.Localizer["PingTracer.Summary.Connection"],
-                LatencyReportBuilder.ConnectionName(_services.SummaryStore.Summary, _services.Localizer));
+            RenderChartAndTable();
         }
 
         if (e.PropertyName == nameof(SummaryStore.IsConnected))
@@ -576,7 +581,7 @@ public sealed partial class PingTracerPage : Page
             IReadOnlyList<PingSamplePoint> windowSamples = _seriesBuffer.GetSamples(target.Id, sinceMs);
 
             string displayName = string.IsNullOrWhiteSpace(target.Display) ? target.Id : target.Display;
-            chartSeries.Add(new ChartTargetSeries(target.Id, displayName, color, windowSamples));
+            chartSeries.Add(new ChartTargetSeries(target.Id, displayName, color, windowSamples, IsGatewayTarget(target)));
 
             ComputedPingStats stats = windowSamples.Count > 0
                 ? PingStatsCalculator.Compute(windowSamples)
@@ -606,22 +611,17 @@ public sealed partial class PingTracerPage : Page
 
         _statsTable.Update(statsSnapshots);
 
-        IReadOnlyList<IReadOnlyList<WifiSignalPoint>> allWifiSegments = WifiSignalSeries.ExtractSegments(
-            chartSeries.Select(s => s.Samples),
-            sinceMs,
-            nowMs,
-            IntervalMs);
         int? liveWifiSignal = _currentStatus?.WifiSignalPercent;
-        bool hasWifiData = allWifiSegments.Count > 0 || liveWifiSignal.HasValue;
+        (IReadOnlyList<IReadOnlyList<WifiSignalPoint>> chartWifiSegments, int? chartLiveWifi, bool canShowWifi) =
+            ResolveWifiOverlay(chartSeries, liveWifiSignal, sinceMs, nowMs);
 
-        ShowWifiSignalCheckBox.Visibility = hasWifiData ? Visibility.Visible : Visibility.Collapsed;
+        ShowWifiSignalCheckBox.Visibility = canShowWifi ? Visibility.Visible : Visibility.Collapsed;
         _suppressSelectionEvents = true;
         ShowWifiSignalCheckBox.IsChecked = _showWifiSignal;
         _suppressSelectionEvents = false;
-
-        IReadOnlyList<IReadOnlyList<WifiSignalPoint>> chartWifiSegments =
-            hasWifiData && _showWifiSignal ? allWifiSegments : [];
-        int? chartLiveWifi = hasWifiData && _showWifiSignal ? liveWifiSignal : null;
+        IReadOnlyList<PingVpnChange> vpnChanges = _vpnTransitions.GetChanges();
+        IReadOnlyList<PingVpnMarker> vpnMarkers = PingVpnMarkers.ComputeMarkers(vpnChanges, IntervalMs, sinceMs, nowMs);
+        IReadOnlyList<PingVpnSpan> vpnSpans = PingVpnMarkers.ComputeSpans(vpnChanges, IntervalMs, sinceMs, nowMs);
 
         LatencyChart.UpdateData(
             chartSeries,
@@ -631,9 +631,43 @@ public sealed partial class PingTracerPage : Page
             HighPingLimitMs,
             loc,
             chartWifiSegments,
-            chartLiveWifi);
+            chartLiveWifi,
+            vpnMarkers,
+            vpnSpans);
 
         RenderSummaryAndEvents(ToTargetSamples(chartSeries), sinceMs, nowMs);
+    }
+
+    private (IReadOnlyList<IReadOnlyList<WifiSignalPoint>> Segments, int? LivePercent, bool CanToggle) ResolveWifiOverlay(
+        IEnumerable<ChartTargetSeries> series,
+        int? liveWifiSignal,
+        long sinceMs,
+        long nowMs)
+    {
+        IReadOnlyList<IReadOnlyList<WifiSignalPoint>> allSegments = WifiSignalSeries.ExtractSegments(
+            series.Select(s => s.Samples),
+            sinceMs,
+            nowMs,
+            IntervalMs);
+        bool hasWifiData = allSegments.Count > 0 || liveWifiSignal.HasValue;
+        SummarySnapshot? summary = _services?.SummaryStore.Summary;
+        ActiveLinkTimeline? timeline = _services?.SummaryStore.LinkTimeline;
+
+        bool wifiInWindow = hasWifiData && (timeline is not null
+            ? timeline.WasSecondaryActiveInWindow(sinceMs, nowMs, summary?.ActiveLink)
+            : WifiSignalSeries.IsTrafficOnWifi(summary));
+
+        bool render = WifiSignalSeries.ShouldRenderWifiLane(
+            hasWifiData,
+            _showWifiSignal,
+            timeline,
+            sinceMs,
+            nowMs,
+            summary);
+
+        return render
+            ? (allSegments, liveWifiSignal, wifiInWindow)
+            : ([], null, wifiInWindow);
     }
 
     private void ShowWifiSignalCheckBox_Click(object sender, RoutedEventArgs e)
@@ -653,8 +687,12 @@ public sealed partial class PingTracerPage : Page
 
     private long IntervalMs => _currentStatus?.IntervalMs > 0 ? _currentStatus.IntervalMs : 1000;
 
+    private static bool IsGatewayTarget(PingMonTargetStatus target) =>
+        string.Equals(target.Id, "gateway", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(target.Name, "gateway", StringComparison.OrdinalIgnoreCase);
+
     private static PingTargetSamples[] ToTargetSamples(IEnumerable<ChartTargetSeries> series) =>
-        series.Select(s => new PingTargetSamples(s.DisplayName, s.Samples)).ToArray();
+        series.Select(s => new PingTargetSamples(s.DisplayName, s.Samples, s.IsGateway)).ToArray();
 
     private void RenderSummaryAndEvents(PingTargetSamples[] targets, long sinceMs, long nowMs)
     {
@@ -668,7 +706,7 @@ public sealed partial class PingTracerPage : Page
         string Text(string key, params object[] args) => string.Format(culture, loc[key], args);
         string Clock(long ms) => PingTimeAxis.FormatClock(ms, culture);
 
-        IReadOnlyList<PingRtoEvent> events = PingRtoAnalysis.FindEvents(targets, IntervalMs, nowMs);
+        PingRtoBreakdown breakdown = PingRtoAnalysis.Analyze(targets, IntervalMs, nowMs);
 
         ChartTitleText.Text = Text("PingTracer.Summary.Title", Clock(sinceMs), Clock(nowMs));
         SummaryDateText.Text = LatencyReportBuilder.LongDate(
@@ -680,13 +718,14 @@ public sealed partial class PingTracerPage : Page
         SummaryLossText.Text = Text(
             "PingTracer.Summary.Loss",
             PingRtoAnalysis.AverageLossPct(targets).ToString("0.0", culture));
-        SummaryRtoText.Text = Text("PingTracer.Summary.Rto", events.Count, events.Sum(ev => ev.Seconds));
-        SummaryRtoText.Foreground = events.Count > 0
+        SummaryRtoText.Text = Text("PingTracer.Summary.Rto", breakdown.AllEvents.Count, breakdown.AllEvents.Sum(ev => ev.Seconds));
+        SummaryRtoText.Foreground = breakdown.AllEvents.Count > 0
             ? CriticalBrush()
             : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
 
-        int first = _showAllEvents ? 0 : Math.Max(0, events.Count - CollapsedEventCount);
-        string[][] rows = events
+        IReadOnlyList<PingRtoEvent> visibleEvents = _showAllEvents ? breakdown.AllEvents : breakdown.SignificantEvents;
+        int first = _showAllEvents ? 0 : Math.Max(0, visibleEvents.Count - CollapsedEventCount);
+        string[][] rows = visibleEvents
             .Skip(first)
             .Select(ev => new[]
             {
@@ -695,13 +734,22 @@ public sealed partial class PingTracerPage : Page
             })
             .ToArray();
 
-        ToggleEventsButton.Visibility = events.Count > CollapsedEventCount ? Visibility.Visible : Visibility.Collapsed;
+        string? emptyNote = !_showAllEvents && visibleEvents.Count == 0 && breakdown.AllEvents.Count > 0
+            ? loc["PingTracer.Events.NoneSignificant"]
+            : null;
+        string? minorNote = !_showAllEvents
+            ? LatencyReportBuilder.FormatMinorEventsNote(breakdown.MinorEventCount, loc, culture)
+            : null;
+
+        ToggleEventsButton.Visibility = (breakdown.MinorEventCount > 0 || breakdown.AllEvents.Count > CollapsedEventCount)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         ToggleEventsButton.Content = _showAllEvents
-            ? loc["PingTracer.Events.ShowLatest"]
-            : Text("PingTracer.Events.ShowAll", events.Count);
+            ? (breakdown.MinorEventCount > 0 ? loc["PingTracer.Events.ShowSignificant"] : loc["PingTracer.Events.ShowLatest"])
+            : Text("PingTracer.Events.ShowAll", breakdown.AllEvents.Count);
 
         // Rebuilding unchanged rows every second would make the list flicker.
-        string signature = $"{ActualTheme}|{string.Join('\n', rows.Select(r => $"{r[0]} {r[1]}"))}";
+        string signature = $"{ActualTheme}|{emptyNote}|{minorNote}|{string.Join('\n', rows.Select(r => $"{r[0]} {r[1]}"))}";
         if (signature == _eventsSignature)
         {
             return;
@@ -711,6 +759,16 @@ public sealed partial class PingTracerPage : Page
         EventsPanel.Children.Clear();
         Style captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
         Brush critical = CriticalBrush();
+        Brush muted = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        if (emptyNote is not null)
+        {
+            EventsPanel.Children.Add(new TextBlock
+            {
+                Text = emptyNote,
+                Style = captionStyle,
+                Foreground = muted
+            });
+        }
         foreach (string[] row in rows)
         {
             WrapRow line = new() { ColumnGap = 10 };
@@ -729,6 +787,16 @@ public sealed partial class PingTracerPage : Page
             });
             EventsPanel.Children.Add(line);
         }
+        if (minorNote is not null)
+        {
+            EventsPanel.Children.Add(new TextBlock
+            {
+                Text = minorNote,
+                Style = captionStyle,
+                Foreground = muted,
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
     }
 
     private SolidColorBrush CriticalBrush() =>
@@ -744,12 +812,15 @@ public sealed partial class PingTracerPage : Page
     {
         await ExportImageAsync(async (png, _) =>
         {
-            DataPackage package = new();
-            package.SetBitmap(RandomAccessStreamReference.CreateFromStream(png));
-            Clipboard.SetContent(package);
-            // Keeps the image available after the app closes, and before the stream goes away.
-            Clipboard.Flush();
-            await Task.CompletedTask;
+            await ImageExportHelpers.RetryOnComExceptionAsync(() =>
+            {
+                png.Seek(0);
+                DataPackage package = new();
+                package.SetBitmap(RandomAccessStreamReference.CreateFromStream(png));
+                Clipboard.SetContent(package);
+                // Keeps the image available after the app closes, and before the stream goes away.
+                Clipboard.Flush();
+            });
             return "PingTracer.Image.Copied";
         });
     }
@@ -808,24 +879,34 @@ public sealed partial class PingTracerPage : Page
                     target.Id,
                     string.IsNullOrWhiteSpace(target.Display) ? target.Id : target.Display,
                     PingLatencyChart.ToColor(PingChartPalette.GetColorForIndex(i, isDark)),
-                    _seriesBuffer.GetSamples(target.Id, sinceMs).ToArray()))
+                    _seriesBuffer.GetSamples(target.Id, sinceMs).ToArray(),
+                    IsGatewayTarget(target)))
                 .ToArray();
 
-            LatencyReport report = LatencyReportBuilder.Build(
-                new LatencyReportInput(
-                    ToTargetSamples(series),
-                    sinceMs,
-                    nowMs,
-                    IntervalMs,
-                    HighPingLimitMs,
-                    LatencyReportBuilder.ConnectionName(_services.SummaryStore.Summary, loc),
-                    AppVersion.Of(typeof(PingTracerPage).Assembly),
-                    DateTimeOffset.Now),
+            IReadOnlyList<PingVpnChange> vpnChanges = _vpnTransitions.GetChanges();
+            (IReadOnlyList<IReadOnlyList<WifiSignalPoint>> reportWifiSegments, int? reportLiveWifi, _) =
+                ResolveWifiOverlay(series, _currentStatus?.WifiSignalPercent, sinceMs, nowMs);
+            LatencyReportInput reportInput = new(
+                ToTargetSamples(series),
+                sinceMs,
+                nowMs,
+                IntervalMs,
+                HighPingLimitMs,
+                LatencyReportBuilder.ConnectionName(_services.SummaryStore.Summary, loc),
+                AppVersion.Of(typeof(PingTracerPage).Assembly),
+                DateTimeOffset.Now,
+                vpnChanges,
+                HasWifiLane: reportWifiSegments.Count > 0);
+            LatencyReport BuildReport(int? sigCap = null, int? hostCap = null) => LatencyReportBuilder.Build(
+                reportInput,
                 loc,
-                culture);
-            IReadOnlyList<IReadOnlyList<WifiSignalPoint>> reportWifiSegments = _showWifiSignal
-                ? WifiSignalSeries.ExtractSegments(series.Select(s => s.Samples), sinceMs, nowMs, IntervalMs)
-                : [];
+                culture,
+                maxSignificantRowsOverride: sigCap,
+                maxHostRowsOverride: hostCap);
+            LatencyReport report = BuildReport();
+            IReadOnlyList<PingVpnMarker> reportVpnMarkers = PingVpnMarkers
+                .ComputeMarkers(vpnChanges, IntervalMs, sinceMs, nowMs);
+            IReadOnlyList<PingVpnSpan> reportVpnSpans = PingVpnMarkers.ComputeSpans(vpnChanges, IntervalMs, sinceMs, nowMs);
             PingChartScene scene = new(
                 series,
                 sinceMs,
@@ -835,10 +916,18 @@ public sealed partial class PingTracerPage : Page
                 string.Format(culture, loc["PingTracer.Chart.Limit"], HighPingLimitMs),
                 culture,
                 reportWifiSegments,
-                _showWifiSignal ? _currentStatus?.WifiSignalPercent : null);
+                reportLiveWifi,
+                reportVpnMarkers,
+                reportVpnSpans,
+                cluster => PingVpnMarkers.FormatClusterLabel(cluster, loc));
 
             using InMemoryRandomAccessStream png =
-                await LatencyReportImage.RenderPngAsync(ReportHost, report, scene, isDark);
+                await LatencyReportImage.RenderPngAsync(
+                    ReportHost,
+                    report,
+                    scene,
+                    isDark,
+                    (sigCap, hostCap) => BuildReport(sigCap, hostCap));
             string? successKey = await deliver(png, report.FileName);
             if (successKey is not null)
             {
@@ -847,7 +936,11 @@ public sealed partial class PingTracerPage : Page
         }
         catch (Exception ex)
         {
-            ShowError(string.Format(CultureInfo.CurrentCulture, loc["PingTracer.Image.Failed"], ex.Message));
+            Debug.WriteLine(ImageExportHelpers.FormatExceptionDiagnostic(ex));
+            ShowError(string.Format(
+                CultureInfo.CurrentCulture,
+                loc["PingTracer.Image.Failed"],
+                ImageExportHelpers.FormatExceptionMessage(ex)));
         }
         finally
         {

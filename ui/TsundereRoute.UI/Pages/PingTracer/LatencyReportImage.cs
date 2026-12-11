@@ -8,19 +8,21 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using TsundereRoute.UI.Core.PingTracer;
 using TsundereRoute.UI.Helpers;
+using Windows.Foundation;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 using Windows.UI;
 
 namespace TsundereRoute.UI.Pages.PingTracer;
 
-/// <summary>Builds the report off screen and turns it into a 1200 px wide PNG.</summary>
+/// <summary>Builds the report off screen and turns it into a fixed 1200x1200 PNG.</summary>
 internal static class LatencyReportImage
 {
-    private const int ImageWidth = 1200;
+    private const int ImageWidth = LatencyReportBuilder.CanvasSizePx;
+    private const int ImageHeight = LatencyReportBuilder.CanvasSizePx;
     private const double Margin = 40;
-    private const double ChartHeight = 348;
-    private const double WifiLaneHeight = 58;
+    private const double ChartHeight = LatencyReportBuilder.ChartHeightPx;
+    private const double WifiLaneHeight = LatencyReportBuilder.WifiLaneHeightPx;
     private const double YAxisWidth = 58;
 
     private sealed record Palette(
@@ -35,7 +37,8 @@ internal static class LatencyReportImage
         Brush Caution,
         SolidColorBrush WifiSignal,
         SolidColorBrush WifiWarning,
-        SolidColorBrush WifiCritical);
+        SolidColorBrush WifiCritical,
+        SolidColorBrush VpnMarker);
 
     private static SolidColorBrush Hex(uint rgb) =>
         new(Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
@@ -46,9 +49,10 @@ internal static class LatencyReportImage
         Brush caution = StatusVisualHelper.GetHighPingBrush();
         SolidColorBrush wifiSignal = new(PingLatencyChart.ToColor(PingChartPalette.WifiSignal(isDark)));
         SolidColorBrush wifiWarning = isDark ? Hex(0xFCE100) : Hex(0x9D5D00);
+        SolidColorBrush vpnMarker = isDark ? Hex(0x60A5FA) : Hex(0x2563EB);
         return isDark
-            ? new(Hex(0x202020), Hex(0x272727), Hex(0xFFFFFF), Hex(0xB8B8B8), Hex(0x383838), Hex(0x3A3A3A), Hex(0x2C2C2C), critical, caution, wifiSignal, wifiWarning, critical)
-            : new(Hex(0xFFFFFF), Hex(0xFAFAFA), Hex(0x1A1A1A), Hex(0x5C5C5C), Hex(0xE8E8E8), Hex(0xE0E0E0), Hex(0xF4F4F4), critical, caution, wifiSignal, wifiWarning, critical);
+            ? new(Hex(0x202020), Hex(0x272727), Hex(0xFFFFFF), Hex(0xB8B8B8), Hex(0x383838), Hex(0x3A3A3A), Hex(0x2C2C2C), critical, caution, wifiSignal, wifiWarning, critical, vpnMarker)
+            : new(Hex(0xFFFFFF), Hex(0xFAFAFA), Hex(0x1A1A1A), Hex(0x5C5C5C), Hex(0xE8E8E8), Hex(0xE0E0E0), Hex(0xF4F4F4), critical, caution, wifiSignal, wifiWarning, critical, vpnMarker);
     }
 
     /// <param name="host">An off-screen canvas in the live tree; XAML only renders attached elements.</param>
@@ -56,7 +60,8 @@ internal static class LatencyReportImage
         Canvas host,
         LatencyReport report,
         PingChartScene scene,
-        bool isDark)
+        bool isDark,
+        Func<int, int, LatencyReport>? rebuildReport = null)
     {
         BitmapImage logo = new();
         using (FileStream file = File.OpenRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Logo.png")))
@@ -65,7 +70,8 @@ internal static class LatencyReportImage
             await logo.SetSourceAsync(stream);
         }
 
-        Grid view = Build(report, scene, PaletteFor(isDark), logo);
+        Palette palette = PaletteFor(isDark);
+        Grid view = BuildWithinSquareBudget(report, scene, palette, logo, rebuildReport);
         view.RequestedTheme = isDark ? ElementTheme.Dark : ElementTheme.Light;
 
         TaskCompletionSource loaded = new();
@@ -79,13 +85,7 @@ internal static class LatencyReportImage
             // One more pass so shapes and the logo are on the composition tree.
             await Task.Delay(100);
 
-            RenderTargetBitmap bitmap = new();
-            await bitmap.RenderAsync(view);
-            if (bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
-            {
-                throw new InvalidOperationException("Nothing was rendered.");
-            }
-
+            RenderTargetBitmap bitmap = await RenderBitmapWithRetryAsync(view);
             byte[] pixels = (await bitmap.GetPixelsAsync()).ToArray();
             return await EncodeAsync(pixels, (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight);
         }
@@ -95,16 +95,105 @@ internal static class LatencyReportImage
         }
     }
 
+    private static Grid BuildWithinSquareBudget(
+        LatencyReport initialReport,
+        PingChartScene scene,
+        Palette palette,
+        BitmapImage logo,
+        Func<int, int, LatencyReport>? rebuildReport)
+    {
+        LatencyReport current = initialReport;
+        int sigCap = current.LayoutPlan?.MaxSignificantRows ?? current.Events.Count;
+        int hostCap = current.LayoutPlan?.MaxHostRows ?? (current.HostSummaryRows?.Count ?? 0);
+
+        for (int attempt = 0; attempt < 30; attempt++)
+        {
+            (Grid root, StackPanel page, StackPanel footerArea, StackPanel eventsPanel, StackPanel? hostPanel) =
+                Build(current, scene, palette, logo);
+
+            root.Measure(new Size(ImageWidth, double.PositiveInfinity));
+            double totalHeight = page.DesiredSize.Height + footerArea.DesiredSize.Height;
+            if (totalHeight <= ImageHeight)
+            {
+                return root;
+            }
+
+            if (rebuildReport is not null)
+            {
+                if (sigCap > 0)
+                {
+                    sigCap--;
+                    current = rebuildReport(sigCap, hostCap);
+                    continue;
+                }
+                if (hostCap > 0)
+                {
+                    hostCap--;
+                    current = rebuildReport(sigCap, hostCap);
+                    continue;
+                }
+            }
+
+            // Fallback trim directly from XAML panels if no rebuild delegate was provided.
+            while (totalHeight > ImageHeight && current.Events.Count > 0 && eventsPanel.Children.Count > 1)
+            {
+                eventsPanel.Children.RemoveAt(1);
+                root.Measure(new Size(ImageWidth, double.PositiveInfinity));
+                totalHeight = page.DesiredSize.Height + footerArea.DesiredSize.Height;
+            }
+            while (totalHeight > ImageHeight && hostPanel is not null && hostPanel.Children.Count > 3)
+            {
+                hostPanel.Children.RemoveAt(3);
+                root.Measure(new Size(ImageWidth, double.PositiveInfinity));
+                totalHeight = page.DesiredSize.Height + footerArea.DesiredSize.Height;
+            }
+
+            return root;
+        }
+
+        return Build(current, scene, palette, logo).Root;
+    }
+
+    private static async Task<RenderTargetBitmap> RenderBitmapWithRetryAsync(FrameworkElement view)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                RenderTargetBitmap bitmap = new();
+                await bitmap.RenderAsync(view);
+                if (bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0)
+                {
+                    return bitmap;
+                }
+
+                if (attempt == 1)
+                {
+                    throw new InvalidOperationException("Nothing was rendered.");
+                }
+            }
+            catch when (attempt == 0)
+            {
+                // First RenderAsync can fail before the visual tree finishes composing; wait one more frame and retry.
+            }
+
+            await Task.Delay(100);
+            view.UpdateLayout();
+        }
+
+        throw new InvalidOperationException("Nothing was rendered.");
+    }
+
     private static async Task<InMemoryRandomAccessStream> EncodeAsync(byte[] pixels, uint width, uint height)
     {
         InMemoryRandomAccessStream output = new();
         BitmapEncoder encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, width, height, 96, 96, pixels);
-        // The render follows the display scale; the image is always ImageWidth wide.
-        if (width != ImageWidth)
+        // The render follows the display scale; the output PNG is always square (1200x1200).
+        if (width != ImageWidth || height != ImageHeight)
         {
             encoder.BitmapTransform.ScaledWidth = ImageWidth;
-            encoder.BitmapTransform.ScaledHeight = (uint)Math.Round(height * (double)ImageWidth / width);
+            encoder.BitmapTransform.ScaledHeight = ImageHeight;
             encoder.BitmapTransform.InterpolationMode = BitmapInterpolationMode.Fant;
         }
 
@@ -113,9 +202,13 @@ internal static class LatencyReportImage
         return output;
     }
 
-    private static Grid Build(LatencyReport report, PingChartScene scene, Palette p, BitmapImage logo)
+    private static (Grid Root, StackPanel Page, StackPanel FooterArea, StackPanel EventsPanel, StackPanel? HostPanel) Build(
+        LatencyReport report,
+        PingChartScene scene,
+        Palette p,
+        BitmapImage logo)
     {
-        StackPanel page = new() { Margin = new Thickness(Margin, 22, Margin, 14), Spacing = 12 };
+        StackPanel page = new() { Margin = new Thickness(Margin, 22, Margin, 8), Spacing = 12, VerticalAlignment = VerticalAlignment.Top };
 
         Grid header = Columns(GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto);
         header.ColumnSpacing = 12;
@@ -195,7 +288,10 @@ internal static class LatencyReportImage
             ScaleText: false,
             WifiSignal: p.WifiSignal,
             WifiSignalWarning: p.WifiWarning,
-            WifiSignalCritical: p.WifiCritical);
+            WifiSignalCritical: p.WifiCritical,
+            VpnMarker: p.VpnMarker,
+            VpnOffMarker: p.Muted,
+            VpnTint: p.VpnMarker);
         PingChartRenderer.Draw(
             plot,
             yAxis,
@@ -266,7 +362,74 @@ internal static class LatencyReportImage
         Add(chart, xAxis, 1);
         page.Children.Add(chart);
 
-        StackPanel events = new() { Spacing = 5 };
+        if (report.VpnEvents is { Count: > 0 } vpnEvents)
+        {
+            StackPanel vpnSection = new() { Spacing = 4 };
+            vpnSection.Children.Add(Text(report.VpnEventsTitle ?? string.Empty, 15, p.Ink, bold: true));
+            foreach (ReportVpnEventRow row in vpnEvents)
+            {
+                Grid line = Columns(new GridLength(90), new GridLength(1, GridUnitType.Star));
+                Brush timeBrush = row.Kind == PingVpnMarkerKind.Disconnected ? p.Muted : p.VpnMarker;
+                Add(line, Text(row.Time, 14, timeBrush, bold: true), 0);
+                TextBlock desc = Text(row.Description, 14, p.Muted);
+                desc.TextWrapping = TextWrapping.NoWrap;
+                desc.TextTrimming = TextTrimming.CharacterEllipsis;
+                Add(line, desc, 1);
+                vpnSection.Children.Add(line);
+            }
+
+            if (!string.IsNullOrWhiteSpace(report.VpnEventsMoreNote))
+            {
+                vpnSection.Children.Add(Text(report.VpnEventsMoreNote, 13, p.Muted));
+            }
+
+            page.Children.Add(vpnSection);
+        }
+
+        StackPanel? hostSummary = null;
+        if (report.HostSummaryRows is { Count: > 0 } hostRows)
+        {
+            hostSummary = new() { Spacing = 4 };
+            hostSummary.Children.Add(Text(report.HostSummaryTitle ?? string.Empty, 15, p.Ink, bold: true));
+
+            Grid headerRow = Columns(
+                new GridLength(1, GridUnitType.Star),
+                new GridLength(110),
+                new GridLength(110),
+                new GridLength(90));
+            AddRightAligned(headerRow, Text(report.HostSummaryHostHeader ?? string.Empty, 13, p.Muted, bold: true), 0, HorizontalAlignment.Left);
+            AddRightAligned(headerRow, Text(report.HostSummaryEventsHeader ?? string.Empty, 13, p.Muted, bold: true), 1, HorizontalAlignment.Right);
+            AddRightAligned(headerRow, Text(report.HostSummaryTotalRtoHeader ?? string.Empty, 13, p.Muted, bold: true), 2, HorizontalAlignment.Right);
+            AddRightAligned(headerRow, Text(report.HostSummaryLossHeader ?? string.Empty, 13, p.Muted, bold: true), 3, HorizontalAlignment.Right);
+            hostSummary.Children.Add(headerRow);
+            hostSummary.Children.Add(Divider(p));
+
+            foreach (ReportHostRtoRow row in hostRows)
+            {
+                Grid line = Columns(
+                    new GridLength(1, GridUnitType.Star),
+                    new GridLength(110),
+                    new GridLength(110),
+                    new GridLength(90));
+                TextBlock hostText = Text(row.Host, 14, p.Ink);
+                hostText.TextWrapping = TextWrapping.NoWrap;
+                hostText.TextTrimming = TextTrimming.CharacterEllipsis;
+                AddRightAligned(line, hostText, 0, HorizontalAlignment.Left);
+                AddRightAligned(line, Text(row.Events, 14, row.HasRto ? p.Critical : p.Muted, bold: row.HasRto), 1, HorizontalAlignment.Right);
+                AddRightAligned(line, Text(row.Duration, 14, row.HasRto ? p.Ink : p.Muted, bold: row.HasRto), 2, HorizontalAlignment.Right);
+                AddRightAligned(line, Text(row.Loss, 14, p.Muted), 3, HorizontalAlignment.Right);
+                hostSummary.Children.Add(line);
+            }
+
+            if (!string.IsNullOrWhiteSpace(report.HostSummaryMoreNote))
+            {
+                hostSummary.Children.Add(Text(report.HostSummaryMoreNote, 13, p.Muted));
+            }
+
+            page.Children.Add(hostSummary);
+        }
+
+        StackPanel events = new() { Spacing = 4 };
         events.Children.Add(Text(report.EventsTitle, 15, p.Ink, bold: true));
         if (report.EventsNote is not null)
         {
@@ -279,22 +442,39 @@ internal static class LatencyReportImage
             Add(line, Text(row.Range, 14, p.Critical, bold: true), 0);
             Add(line, Text(row.Duration, 14, p.Ink), 1);
             TextBlock hosts = Text(row.Hosts, 14, p.Muted);
-            hosts.TextWrapping = TextWrapping.Wrap;
+            hosts.TextWrapping = TextWrapping.NoWrap;
+            hosts.TextTrimming = TextTrimming.CharacterEllipsis;
             Add(line, hosts, 2);
             events.Children.Add(line);
         }
 
-        page.Children.Add(events);
-        page.Children.Add(Divider(p));
+        if (!string.IsNullOrWhiteSpace(report.MinorEventsNote))
+        {
+            events.Children.Add(Text(report.MinorEventsNote, 13, p.Muted));
+        }
 
+        page.Children.Add(events);
+
+        StackPanel footerArea = new()
+        {
+            Margin = new Thickness(Margin, 0, Margin, 14),
+            Spacing = 10,
+            VerticalAlignment = VerticalAlignment.Bottom
+        };
+        footerArea.Children.Add(Divider(p));
         Grid footer = Columns(new GridLength(1, GridUnitType.Star), GridLength.Auto);
         Add(footer, Text(report.Footer, 12, p.Muted), 0);
         Add(footer, Text(report.Exported, 12, p.Muted), 1);
-        page.Children.Add(footer);
+        footerArea.Children.Add(footer);
 
-        Grid root = new() { Width = ImageWidth, Background = p.Background };
+        Grid root = new() { Width = ImageWidth, Height = ImageHeight, Background = p.Background };
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(page, 0);
+        Grid.SetRow(footerArea, 1);
         root.Children.Add(page);
-        return root;
+        root.Children.Add(footerArea);
+        return (root, page, footerArea, events, hostSummary);
     }
 
     private static StackPanel LegendItem(FrameworkElement marker, string text, Palette p)
@@ -333,5 +513,11 @@ internal static class LatencyReportImage
     {
         Grid.SetColumn(child, column);
         grid.Children.Add(child);
+    }
+
+    private static void AddRightAligned(Grid grid, FrameworkElement child, int column, HorizontalAlignment alignment)
+    {
+        child.HorizontalAlignment = alignment;
+        Add(grid, child, column);
     }
 }

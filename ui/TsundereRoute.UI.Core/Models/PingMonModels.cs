@@ -131,16 +131,48 @@ public sealed record PingMonStatus
     }
 }
 
+public sealed record PingVpnChange(
+    [property: JsonPropertyName("t")] long TimestampMs,
+    [property: JsonPropertyName("vpn")] string Vpn);
+
+public sealed record PingMonHistoryResponse
+{
+    private readonly IReadOnlyList<double[]> _samples = [];
+    private readonly IReadOnlyList<PingVpnChange> _vpnChanges = [];
+
+    [JsonPropertyName("samples")]
+    public IReadOnlyList<double[]> Samples
+    {
+        get => _samples;
+        init => _samples = value ?? [];
+    }
+
+    [JsonPropertyName("vpn_changes")]
+    public IReadOnlyList<PingVpnChange> VpnChanges
+    {
+        get => _vpnChanges;
+        init => _vpnChanges = value ?? [];
+    }
+}
+
 public sealed record PingMonStreamPayload
 {
     private readonly Dictionary<string, List<double[]>> _delta = [];
     private readonly PingMonStatus _status = new();
+    private readonly IReadOnlyList<PingVpnChange> _vpnChanges = [];
 
     [JsonPropertyName("delta")]
     public Dictionary<string, List<double[]>> Delta
     {
         get => _delta;
         init => _delta = value ?? [];
+    }
+
+    [JsonPropertyName("vpn_changes")]
+    public IReadOnlyList<PingVpnChange> VpnChanges
+    {
+        get => _vpnChanges;
+        init => _vpnChanges = value ?? [];
     }
 
     [JsonPropertyName("status")]

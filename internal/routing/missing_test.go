@@ -46,10 +46,14 @@ func TestApplyPairSkipsMissingAdapter(t *testing.T) {
 }
 
 func TestHasPhysicalEthernet(t *testing.T) {
-	wifiAndVirtual := []AdapterDetail{{Name: "Wi-Fi", IfType: 71}, {Name: "vEthernet", IfType: 6, IsVirtualOrTunnel: true}}
+	wifiAndVirtual := []AdapterDetail{
+		{Name: "Wi-Fi", IfType: 71},
+		{Name: "vEthernet", IfType: 6, IsVirtualOrTunnel: true},
+		{Name: "vpn kantor", IfType: 23, IsVirtualOrTunnel: true},
+	}
 	fakeAdapters(t, wifiAndVirtual, nil)
 	if HasPhysicalEthernet() {
-		t.Error("virtual Ethernet must not count")
+		t.Error("virtual Ethernet and PPP adapters must not count")
 	}
 	fakeAdapters(t, append(wifiAndVirtual, AdapterDetail{Name: "Ethernet", IfType: 6}), nil)
 	if !HasPhysicalEthernet() {

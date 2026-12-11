@@ -553,6 +553,10 @@ public sealed partial class DashboardPage : Page
         HeroLatencyValueText.Text = summary.LatencyMs > 0
             ? $"{summary.LatencyMs.ToString("0.0", CultureInfo.CurrentCulture)} {loc["Dashboard.LatencyUnit"]}"
             : loc["Dashboard.LatencyUnknown"];
+
+        InterfaceStats? activeStats = DashboardFormatting.GetActiveLinkStats(summary, _lastStatus);
+        UpdateVpnBadge(HeroVpnBadge, HeroVpnText, activeStats, loc);
+        HeroLatencyLabelText.Text = DashboardFormatting.GetHeroLatencyLabel(loc, activeStats);
     }
 
     private void UpdateModeSection(SummarySnapshot summary, bool isConnected)
@@ -635,12 +639,14 @@ public sealed partial class DashboardPage : Page
         PrimaryActiveBadgeText.Text = primaryActive ? loc["Dashboard.Link.ActiveBadge"] : loc["Dashboard.Link.StandbyBadge"];
 
         InterfaceStats? pStats = _lastStatus?.Primary;
+        PrimaryLatencyLabelText.Text = DashboardFormatting.GetLinkLatencyLabel(loc, pStats);
         PrimaryLatencyValueText.Text = pStats is not null && pStats.LatencyMs > 0
             ? $"{pStats.LatencyMs.ToString("0.0", CultureInfo.CurrentCulture)} {loc["Dashboard.LatencyUnit"]}"
             : loc["Dashboard.LatencyUnknown"];
         PrimaryGatewayValueText.Text = !string.IsNullOrWhiteSpace(pStats?.GatewayIp)
             ? pStats.GatewayIp
             : loc["Dashboard.Link.GatewayUnknown"];
+        UpdateVpnBadge(PrimaryVpnBadge, PrimaryVpnText, pStats, loc);
 
         SecondaryNameText.Text = string.IsNullOrWhiteSpace(summary.SecondaryName)
             ? loc["Dashboard.SecondaryLink"]
@@ -650,12 +656,30 @@ public sealed partial class DashboardPage : Page
         SecondaryActiveBadgeText.Text = secondaryActive ? loc["Dashboard.Link.ActiveBadge"] : loc["Dashboard.Link.StandbyBadge"];
 
         InterfaceStats? sStats = _lastStatus?.Secondary;
+        SecondaryLatencyLabelText.Text = DashboardFormatting.GetLinkLatencyLabel(loc, sStats);
         SecondaryLatencyValueText.Text = sStats is not null && sStats.LatencyMs > 0
             ? $"{sStats.LatencyMs.ToString("0.0", CultureInfo.CurrentCulture)} {loc["Dashboard.LatencyUnit"]}"
             : loc["Dashboard.LatencyUnknown"];
         SecondaryGatewayValueText.Text = !string.IsNullOrWhiteSpace(sStats?.GatewayIp)
             ? sStats.GatewayIp
             : loc["Dashboard.Link.GatewayUnknown"];
+        UpdateVpnBadge(SecondaryVpnBadge, SecondaryVpnText, sStats, loc);
+    }
+
+    private static void UpdateVpnBadge(Border badge, TextBlock textBlock, InterfaceStats? stats, Core.Localization.ILocalizer loc)
+    {
+        if (DashboardFormatting.ShouldShowVpnBadge(stats))
+        {
+            textBlock.Text = DashboardFormatting.GetVpnBadgeText(loc, stats);
+            ToolTipService.SetToolTip(badge, DashboardFormatting.GetVpnTooltipText(loc, stats));
+            badge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            textBlock.Text = string.Empty;
+            ToolTipService.SetToolTip(badge, null);
+            badge.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void UpdateEventsSection(bool isConnected)

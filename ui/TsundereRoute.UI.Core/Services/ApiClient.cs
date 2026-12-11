@@ -19,11 +19,12 @@ public interface IApiClient
     Task<AppConfig> GetConfigAsync(CancellationToken ct = default);
     Task<AppConfig> SaveConfigAsync(AppConfig config, CancellationToken ct = default);
     Task<IReadOnlyList<string>> GetWifiProfilesAsync(CancellationToken ct = default);
+    Task<WifiNetworksResponse> GetWifiNetworksAsync(CancellationToken ct = default);
     Task<WifiConnectResponse> ConnectWifiAsync(string? profile, string? ssid = null, CancellationToken ct = default);
     Task<ClearEventsResponse> ClearEventsAsync(CancellationToken ct = default);
 
     Task<PingMonStatus> GetPingMonStatusAsync(CancellationToken ct = default);
-    Task<IReadOnlyList<double[]>> GetPingMonHistoryAsync(string target, long? sinceMs = null, CancellationToken ct = default);
+    Task<PingMonHistoryResponse> GetPingMonHistoryAsync(string target, long? sinceMs = null, CancellationToken ct = default);
     Task<PingMonStatus> StartPingMonAsync(CancellationToken ct = default);
     Task<PingMonStatus> StopPingMonAsync(CancellationToken ct = default);
     Task<PingMonConfig> GetPingMonConfigAsync(CancellationToken ct = default);
@@ -87,6 +88,9 @@ public sealed class ApiClient : IApiClient
     public async Task<IReadOnlyList<string>> GetWifiProfilesAsync(CancellationToken ct = default) =>
         await SendJsonAsync<List<string>>(HttpMethod.Get, "/api/wifi/profiles", body: null, ct).ConfigureAwait(false);
 
+    public Task<WifiNetworksResponse> GetWifiNetworksAsync(CancellationToken ct = default) =>
+        SendJsonAsync<WifiNetworksResponse>(HttpMethod.Get, "/api/wifi/networks", body: null, ct);
+
     public Task<WifiConnectResponse> ConnectWifiAsync(string? profile, string? ssid = null, CancellationToken ct = default) =>
         SendJsonAsync<WifiConnectResponse>(
             HttpMethod.Post,
@@ -100,7 +104,7 @@ public sealed class ApiClient : IApiClient
     public Task<PingMonStatus> GetPingMonStatusAsync(CancellationToken ct = default) =>
         SendJsonAsync<PingMonStatus>(HttpMethod.Get, "/api/pingmon/status", body: null, ct);
 
-    public async Task<IReadOnlyList<double[]>> GetPingMonHistoryAsync(string target, long? sinceMs = null, CancellationToken ct = default)
+    public async Task<PingMonHistoryResponse> GetPingMonHistoryAsync(string target, long? sinceMs = null, CancellationToken ct = default)
     {
         string path = $"/api/pingmon/history?target={Uri.EscapeDataString(target)}";
         if (sinceMs.HasValue)
@@ -108,7 +112,7 @@ public sealed class ApiClient : IApiClient
             path += $"&since={sinceMs.Value}";
         }
 
-        return await SendJsonAsync<List<double[]>>(HttpMethod.Get, path, body: null, ct).ConfigureAwait(false);
+        return await SendJsonAsync<PingMonHistoryResponse>(HttpMethod.Get, path, body: null, ct).ConfigureAwait(false);
     }
 
     public Task<PingMonStatus> StartPingMonAsync(CancellationToken ct = default) =>

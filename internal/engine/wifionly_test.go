@@ -100,6 +100,12 @@ func TestEngineWifiOnlyStillRoams(t *testing.T) {
 		func() ([]string, error) { return cfg.WifiPrioritySSIDs, nil },
 		func(string) (string, string, error) { return "Office", "connected", nil },
 	)
+	wifiMgr.SetNetworkScanner(func(string) ([]wifi.VisibleNetwork, error) {
+		return []wifi.VisibleNetwork{
+			{SSID: "Office", SignalPercent: 75, HasProfile: true, Connected: true},
+			{SSID: "Hotspot", SignalPercent: 70, HasProfile: true},
+		}, nil
+	})
 	wifiMgr.SetConnectHandler(func(profile, _, _ string) error { connected <- profile; return nil })
 	eng := NewEngine(cfg, nil, wifiMgr, probe.NewProber(cfg, nil))
 

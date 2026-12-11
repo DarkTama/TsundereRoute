@@ -14,18 +14,23 @@ import (
 const (
 	wlanClientVersion2              = 2
 	wlanMaxNameLength               = 256
+	wlanMaxPhyTypeNumber            = 8
 	wlanInterfaceStateConnected     = 1
 	wlanIntfOpcodeCurrentConnection = 7
 	wlanIntfOpcodeRSSI              = 0x10000102
+	wlanAvailableNetworkConnected   = 0x00000001
+	wlanAvailableNetworkHasProfile  = 0x00000002
 )
 
 var (
-	modWlanapi             = windows.NewLazySystemDLL("wlanapi.dll")
-	procWlanOpenHandle     = modWlanapi.NewProc("WlanOpenHandle")
-	procWlanCloseHandle    = modWlanapi.NewProc("WlanCloseHandle")
-	procWlanEnumInterfaces = modWlanapi.NewProc("WlanEnumInterfaces")
-	procWlanQueryInterface = modWlanapi.NewProc("WlanQueryInterface")
-	procWlanFreeMemory     = modWlanapi.NewProc("WlanFreeMemory")
+	modWlanapi                      = windows.NewLazySystemDLL("wlanapi.dll")
+	procWlanOpenHandle              = modWlanapi.NewProc("WlanOpenHandle")
+	procWlanCloseHandle             = modWlanapi.NewProc("WlanCloseHandle")
+	procWlanEnumInterfaces          = modWlanapi.NewProc("WlanEnumInterfaces")
+	procWlanQueryInterface          = modWlanapi.NewProc("WlanQueryInterface")
+	procWlanScan                    = modWlanapi.NewProc("WlanScan")
+	procWlanGetAvailableNetworkList = modWlanapi.NewProc("WlanGetAvailableNetworkList")
+	procWlanFreeMemory              = modWlanapi.NewProc("WlanFreeMemory")
 )
 
 type wlanInterfaceInfo struct {
@@ -71,6 +76,189 @@ type wlanConnectionAttributes struct {
 	WlanSecurityAttributes    wlanSecurityAttributes
 }
 
+type wlanAvailableNetwork struct {
+	StrProfileName           [wlanMaxNameLength]uint16
+	Dot11Ssid                dot11SSID
+	Dot11BssType             uint32
+	NumberOfBssids           uint32
+	NetworkConnectable       int32
+	WlanNotConnectableReason uint32
+	NumberOfPhyTypes         uint32
+	Dot11PhyTypes            [wlanMaxPhyTypeNumber]uint32
+	MorePhyTypes             int32
+	WlanSignalQuality        uint32
+	SecurityEnabled          int32
+	Dot11DefaultAuthAlgo     uint32
+	Dot11DefaultCipherAlgo   uint32
+	Flags                    uint32
+	Reserved                 uint32
+}
+
+type wlanAvailableNetworkList struct {
+	NumberOfItems uint32
+	Index         uint32
+	Network       [1]wlanAvailableNetwork
+}
+
+func resolveWlanInterfaceMatcher(iface string) (wantGUID windows.GUID, hasWantGUID bool, wantDesc string, ok bool) {
+	if iface == "" {
+		return windows.GUID{}, false, "", true
+	}
+	detail, err := routing.ResolveAdapterDetail(iface)
+	if err != nil || detail == nil {
+		return windows.GUID{}, false, "", false
+	}
+	if detail.AdapterGUID != "" {
+		if g, err := windows.GUIDFromString(detail.AdapterGUID); err == nil {
+			wantGUID = g
+			hasWantGUID = true
+		}
+	}
+	return wantGUID, hasWantGUID, detail.Description, true
+}
+
+func matchWlanInterface(items []wlanInterfaceInfo, iface string, wantGUID windows.GUID, hasWantGUID bool, wantDesc string, preferConnected bool) *wlanInterfaceInfo {
+	if iface == "" {
+		for i := range items {
+			if items[i].IsState == wlanInterfaceStateConnected {
+				return &items[i]
+			}
+		}
+		if !preferConnected && len(items) > 0 {
+			return &items[0]
+		}
+		return nil
+	}
+	for i := range items {
+		inf := &items[i]
+		if hasWantGUID && inf.InterfaceGuid == wantGUID {
+			return inf
+		}
+		if !hasWantGUID && wantDesc != "" {
+			desc := windows.UTF16ToString(inf.StrInterfaceDescription[:])
+			if strings.EqualFold(desc, wantDesc) {
+				return inf
+			}
+		}
+	}
+	return nil
+}
+
+func wlanError(op string, code uintptr) error {
+	if code == uintptr(windows.ERROR_ACCESS_DENIED) {
+		return fmt.Errorf("%s failed: %w (code %d)", op, ErrVisibilityDenied, code)
+	}
+	return fmt.Errorf("%s failed with code %d", op, code)
+}
+
+func scanVisibleNetworksNative(iface string, triggerScan bool) ([]VisibleNetwork, error) {
+	if err := modWlanapi.Load(); err != nil {
+		return nil, fmt.Errorf("load wlanapi.dll: %w", err)
+	}
+
+	wantGUID, hasWantGUID, wantDesc, ok := resolveWlanInterfaceMatcher(iface)
+	if !ok {
+		return nil, fmt.Errorf("wifi adapter %q not found", iface)
+	}
+
+	var negotiated uint32
+	var handle windows.Handle
+	ret, _, _ := procWlanOpenHandle.Call(
+		uintptr(wlanClientVersion2),
+		0,
+		uintptr(unsafe.Pointer(&negotiated)),
+		uintptr(unsafe.Pointer(&handle)),
+	)
+	if ret != 0 {
+		return nil, wlanError("WlanOpenHandle", ret)
+	}
+	defer procWlanCloseHandle.Call(uintptr(handle), 0)
+
+	var listPtr unsafe.Pointer
+	ret, _, _ = procWlanEnumInterfaces.Call(
+		uintptr(handle),
+		0,
+		uintptr(unsafe.Pointer(&listPtr)),
+	)
+	if ret != 0 {
+		return nil, wlanError("WlanEnumInterfaces", ret)
+	}
+	if listPtr == nil {
+		return nil, fmt.Errorf("WlanEnumInterfaces returned nil")
+	}
+	defer procWlanFreeMemory.Call(uintptr(listPtr))
+
+	list := (*wlanInterfaceInfoList)(listPtr)
+	if list.NumberOfItems == 0 {
+		return nil, fmt.Errorf("no WLAN interfaces available")
+	}
+
+	items := unsafe.Slice(&list.InterfaceInfo[0], list.NumberOfItems)
+	target := matchWlanInterface(items, iface, wantGUID, hasWantGUID, wantDesc, false)
+	if target == nil {
+		return nil, fmt.Errorf("WLAN interface %q not found", iface)
+	}
+
+	if triggerScan {
+		// Best-effort async scan request; results may lag by one cycle.
+		_, _, _ = procWlanScan.Call(
+			uintptr(handle),
+			uintptr(unsafe.Pointer(&target.InterfaceGuid)),
+			0,
+			0,
+			0,
+		)
+	}
+
+	var netListPtr unsafe.Pointer
+	ret, _, _ = procWlanGetAvailableNetworkList.Call(
+		uintptr(handle),
+		uintptr(unsafe.Pointer(&target.InterfaceGuid)),
+		0,
+		0,
+		uintptr(unsafe.Pointer(&netListPtr)),
+	)
+	if ret != 0 {
+		return nil, wlanError("WlanGetAvailableNetworkList", ret)
+	}
+	if netListPtr == nil {
+		return []VisibleNetwork{}, nil
+	}
+	defer procWlanFreeMemory.Call(uintptr(netListPtr))
+
+	netList := (*wlanAvailableNetworkList)(netListPtr)
+	return parseWlanAvailableNetworkList(netList), nil
+}
+
+func parseWlanAvailableNetworkList(netList *wlanAvailableNetworkList) []VisibleNetwork {
+	if netList == nil || netList.NumberOfItems == 0 {
+		return []VisibleNetwork{}
+	}
+	items := unsafe.Slice(&netList.Network[0], netList.NumberOfItems)
+	parsed := make([]VisibleNetwork, 0, len(items))
+	for i := range items {
+		item := &items[i]
+		ssidLen := int(item.Dot11Ssid.SSIDLength)
+		if ssidLen == 0 {
+			continue
+		}
+		if ssidLen > len(item.Dot11Ssid.SSID) {
+			ssidLen = len(item.Dot11Ssid.SSID)
+		}
+		ssid := string(item.Dot11Ssid.SSID[:ssidLen])
+		hasProfile := (item.Flags&wlanAvailableNetworkHasProfile) != 0 ||
+			windows.UTF16ToString(item.StrProfileName[:]) != ""
+		connected := (item.Flags & wlanAvailableNetworkConnected) != 0
+		parsed = append(parsed, VisibleNetwork{
+			SSID:          ssid,
+			SignalPercent: clampSignalPercent(int(item.WlanSignalQuality)),
+			HasProfile:    hasProfile,
+			Connected:     connected,
+		})
+	}
+	return dedupeVisibleNetworks(parsed)
+}
+
 // queryCurrentSignalNative queries the Windows Native Wifi API for the current
 // connection's signal quality (0-100) and RSSI (dBm, if available).
 // When iface is empty, the first connected WLAN interface is queried.
@@ -79,21 +267,9 @@ func queryCurrentSignalNative(iface string) (SignalInfo, error) {
 		return SignalInfo{}, nil
 	}
 
-	var wantGUID windows.GUID
-	var hasWantGUID bool
-	var wantDesc string
-	if iface != "" {
-		detail, err := routing.ResolveAdapterDetail(iface)
-		if err != nil || detail == nil {
-			return SignalInfo{}, nil
-		}
-		if detail.AdapterGUID != "" {
-			if g, err := windows.GUIDFromString(detail.AdapterGUID); err == nil {
-				wantGUID = g
-				hasWantGUID = true
-			}
-		}
-		wantDesc = detail.Description
+	wantGUID, hasWantGUID, wantDesc, ok := resolveWlanInterfaceMatcher(iface)
+	if !ok {
+		return SignalInfo{}, nil
 	}
 
 	var negotiated uint32
@@ -134,28 +310,7 @@ func queryCurrentSignalNative(iface string) (SignalInfo, error) {
 	}
 
 	items := unsafe.Slice(&list.InterfaceInfo[0], list.NumberOfItems)
-	var target *wlanInterfaceInfo
-	for i := range items {
-		inf := &items[i]
-		if iface == "" {
-			if inf.IsState == wlanInterfaceStateConnected {
-				target = inf
-				break
-			}
-			continue
-		}
-		if hasWantGUID && inf.InterfaceGuid == wantGUID {
-			target = inf
-			break
-		}
-		if !hasWantGUID && wantDesc != "" {
-			desc := windows.UTF16ToString(inf.StrInterfaceDescription[:])
-			if strings.EqualFold(desc, wantDesc) {
-				target = inf
-				break
-			}
-		}
-	}
+	target := matchWlanInterface(items, iface, wantGUID, hasWantGUID, wantDesc, true)
 
 	if target == nil || target.IsState != wlanInterfaceStateConnected {
 		return SignalInfo{}, nil

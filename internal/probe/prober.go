@@ -264,7 +264,6 @@ func (p *Prober) probeAdapter(configuredName string, cfg *config.Config) {
 	gwLatency, gwErr := ops.PingGateway(detail.IPv4, detail.GatewayIPv4, timeout)
 	if gwErr != nil {
 		p.mu.Lock()
-		stat.State = StateDown
 		stat.LastError = fmt.Sprintf("Default gateway (%s) unreachable: %v", detail.GatewayIPv4, gwErr)
 		stat.ProbeMode = "direct"
 		stat.VPNDetected = ""
@@ -272,7 +271,6 @@ func (p *Prober) probeAdapter(configuredName string, cfg *config.Config) {
 		stat.ConsecutiveFailures++
 		stat.recordSample(Sample{Timestamp: now, LatencyMs: 0, Success: false}, p.maxHistory)
 		stat.recomputeMetrics(cfg)
-		stat.State = StateDown // Force StateDown on gateway unreachable
 		p.mu.Unlock()
 		return
 	}
@@ -295,14 +293,28 @@ func (p *Prober) probeAdapter(configuredName string, cfg *config.Config) {
 		stat.recordSample(Sample{Timestamp: now, LatencyMs: latency, Success: true}, p.maxHistory)
 		stat.recomputeMetrics(cfg)
 
-	} else if IsWSAEACCES(probeErr) {
-		// Probe blocked by VPN tunnel (e.g. Cloudflare WARP WFP filter)
-		vpnName := ops.DetectVPN()
-		if vpnName == "" {
+	} else if isAcc, isUnreach := IsWSAEACCES(probeErr), IsWSAENETUNREACH(probeErr) || IsWSAEHOSTUNREACH(probeErr); isAcc || isUnreach {
+		vpnName, vpnIfIndex := detectVPNForProbe(ops, detail.IfIndex, cfg.ProbeTargets)
+		if isAcc && vpnName == "" {
 			vpnName = "CloudflareWARP"
 		}
 
+		if vpnName == "" {
+			// 10051 with no active VPN adapter: genuine unreachable network.
+			stat.recordDirectFailure(cfg, now, probeErr.Error(), p.maxHistory)
+			return
+		}
+
 		ncsiOK, _ := ops.CheckNCSI(detail.IfIndex)
+		if !ncsiOK && vpnIfIndex != 0 && vpnIfIndex != detail.IfIndex {
+			// ponytail: with two physical links under one full-tunnel VPN, tunnel NCSI
+			// cannot tell which underlay carries traffic; the per-adapter gateway ping
+			// above is the only per-link signal.
+			if vpnNCSI, ncsiErr := ops.CheckNCSI(vpnIfIndex); ncsiErr == nil && vpnNCSI {
+				ncsiOK = true
+			}
+		}
+
 		if ncsiOK {
 			// Gateway ok + tunnel-blocked + NCSI Internet -> HEALTHY
 			stat.State = StateHealthy
@@ -327,13 +339,18 @@ func (p *Prober) probeAdapter(configuredName string, cfg *config.Config) {
 
 	} else {
 		// Normal internet failure (timeout, network unreachable, etc.)
-		stat.ProbeMode = "direct"
-		stat.LastError = probeErr.Error()
-		stat.ConsecutiveSuccesses = 0
-		stat.ConsecutiveFailures++
-		stat.recordSample(Sample{Timestamp: now, LatencyMs: 0, Success: false}, p.maxHistory)
-		stat.recomputeMetrics(cfg)
+		stat.recordDirectFailure(cfg, now, probeErr.Error(), p.maxHistory)
 	}
+}
+
+func (s *InterfaceStats) recordDirectFailure(cfg *config.Config, now time.Time, errMsg string, maxHistory int) {
+	s.ProbeMode = "direct"
+	s.VPNDetected = ""
+	s.LastError = errMsg
+	s.ConsecutiveSuccesses = 0
+	s.ConsecutiveFailures++
+	s.recordSample(Sample{Timestamp: now, LatencyMs: 0, Success: false}, maxHistory)
+	s.recomputeMetrics(cfg)
 }
 
 func (s *InterfaceStats) recordSample(sample Sample, maxHistory int) {
@@ -431,6 +448,7 @@ func (p *Prober) probeTargets(localIP net.IP, targets []string, timeout time.Dur
 	var bestLatency float64 = 999999
 	var hasSuccess bool
 	var lastErr error
+	var vpnErr error
 
 	for i := 0; i < len(targets); i++ {
 		res := <-resCh
@@ -441,6 +459,9 @@ func (p *Prober) probeTargets(localIP net.IP, targets []string, timeout time.Dur
 			}
 		} else {
 			lastErr = res.err
+			if IsWSAEACCES(res.err) || (vpnErr == nil && IsVPNBlockedError(res.err)) {
+				vpnErr = res.err
+			}
 		}
 	}
 
@@ -448,6 +469,9 @@ func (p *Prober) probeTargets(localIP net.IP, targets []string, timeout time.Dur
 		return bestLatency, nil
 	}
 
+	if vpnErr != nil {
+		return 0, vpnErr
+	}
 	if lastErr != nil {
 		return 0, lastErr
 	}
