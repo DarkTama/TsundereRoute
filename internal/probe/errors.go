@@ -14,35 +14,49 @@ import (
 // which Windows returns when a socket bound to a physical adapter is blocked
 // by a VPN tunnel (e.g. Cloudflare WARP WFP filter) or firewall.
 func IsWSAEACCES(err error) bool {
+	return isWSAError(err, windows.WSAEACCES, 10013, "10013", "WSAEACCES", "access permissions")
+}
+
+// IsWSAENETUNREACH checks if the error is or wraps WSAENETUNREACH (10051),
+// which Windows returns when a route-based full-tunnel VPN overrides the
+// default route so a socket bound to a physical adapter cannot reach the target.
+func IsWSAENETUNREACH(err error) bool {
+	return isWSAError(err, windows.WSAENETUNREACH, 10051, "10051", "WSAENETUNREACH", "unreachable network")
+}
+
+func isWSAError(err error, targetErr syscall.Errno, code syscall.Errno, substrings ...string) bool {
 	if err == nil {
 		return false
 	}
 
-	if errors.Is(err, windows.WSAEACCES) || errors.Is(err, syscall.Errno(10013)) {
+	if errors.Is(err, targetErr) || errors.Is(err, code) {
 		return true
 	}
 
 	var errno syscall.Errno
-	if errors.As(err, &errno) && errno == 10013 {
+	if errors.As(err, &errno) && errno == code {
 		return true
 	}
 
 	var sysErr *os.SyscallError
 	if errors.As(err, &sysErr) {
-		if errors.Is(sysErr.Err, windows.WSAEACCES) || errors.Is(sysErr.Err, syscall.Errno(10013)) {
+		if errors.Is(sysErr.Err, targetErr) || errors.Is(sysErr.Err, code) {
 			return true
 		}
 	}
 
 	var opErr *net.OpError
 	if errors.As(err, &opErr) {
-		if errors.Is(opErr.Err, windows.WSAEACCES) || errors.Is(opErr.Err, syscall.Errno(10013)) {
+		if errors.Is(opErr.Err, targetErr) || errors.Is(opErr.Err, code) {
 			return true
 		}
 	}
 
 	errStr := err.Error()
-	return strings.Contains(errStr, "10013") ||
-		strings.Contains(errStr, "WSAEACCES") ||
-		strings.Contains(errStr, "access permissions")
+	for _, s := range substrings {
+		if strings.Contains(errStr, s) {
+			return true
+		}
+	}
+	return false
 }

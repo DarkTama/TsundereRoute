@@ -14,7 +14,7 @@ type ProbeOps interface {
 	GetAdapterDetail(name string) (*routing.AdapterDetail, error)
 	PingGateway(srcIP, gwIP net.IP, timeout time.Duration) (float64, error)
 	CheckNCSI(ifIndex uint32) (bool, error)
-	DetectVPN() string
+	DetectVPN() (name string, ifIndex uint32)
 	DialTarget(ctx context.Context, localIP net.IP, target string, timeout time.Duration) (float64, error)
 }
 
@@ -33,38 +33,57 @@ func (d *DefaultProbeOps) CheckNCSI(ifIndex uint32) (bool, error) {
 	return checkNCSIForInterfaceNative(ifIndex)
 }
 
-func (d *DefaultProbeOps) DetectVPN() string {
+func (d *DefaultProbeOps) DetectVPN() (string, uint32) {
 	adapters, err := routing.GetAdaptersAddressesNative()
 	if err != nil {
-		return ""
+		return "", 0
+	}
+	return detectVPNFromAdapters(adapters, d.CheckNCSI)
+}
+
+func detectVPNFromAdapters(adapters []routing.AdapterDetail, checkNCSI func(uint32) (bool, error)) (string, uint32) {
+	isWarp := func(a *routing.AdapterDetail) bool {
+		nl := strings.ToLower(a.Name)
+		dl := strings.ToLower(a.Description)
+		return strings.Contains(nl, "warp") || strings.Contains(dl, "warp") ||
+			strings.Contains(nl, "cloudflare") || strings.Contains(dl, "cloudflare")
+	}
+	isOtherVPN := func(a *routing.AdapterDetail) bool {
+		nl := strings.ToLower(a.Name)
+		dl := strings.ToLower(a.Description)
+		return a.IfType == 23 ||
+			strings.Contains(nl, "tailscale") || strings.Contains(dl, "tailscale") ||
+			strings.Contains(nl, "wireguard") || strings.Contains(dl, "wireguard") ||
+			strings.Contains(nl, "vpn") || strings.Contains(dl, "vpn")
 	}
 
-	// 1. Look for Cloudflare WARP first
-	for _, a := range adapters {
-		if a.OperStatus == 1 && a.IsVirtualOrTunnel {
-			nl := strings.ToLower(a.Name)
-			dl := strings.ToLower(a.Description)
-			if strings.Contains(nl, "warp") || strings.Contains(dl, "warp") ||
-				strings.Contains(nl, "cloudflare") || strings.Contains(dl, "cloudflare") {
-				return a.Name
+	// 1. Look for Cloudflare WARP first, then 2. other active tunnels (including up PPP/RAS VPNs).
+	if name, idx := pickActiveVPN(adapters, isWarp, checkNCSI); name != "" {
+		return name, idx
+	}
+	return pickActiveVPN(adapters, isOtherVPN, checkNCSI)
+}
+
+func pickActiveVPN(adapters []routing.AdapterDetail, match func(*routing.AdapterDetail) bool, checkNCSI func(uint32) (bool, error)) (string, uint32) {
+	var fallback *routing.AdapterDetail
+	for i := range adapters {
+		a := &adapters[i]
+		if a.OperStatus != 1 || !a.IsVirtualOrTunnel || !match(a) {
+			continue
+		}
+		if checkNCSI != nil {
+			if ok, _ := checkNCSI(a.IfIndex); ok {
+				return a.Name, a.IfIndex
 			}
 		}
-	}
-
-	// 2. Look for other active tunnels
-	for _, a := range adapters {
-		if a.OperStatus == 1 && a.IsVirtualOrTunnel {
-			nl := strings.ToLower(a.Name)
-			dl := strings.ToLower(a.Description)
-			if strings.Contains(nl, "tailscale") || strings.Contains(dl, "tailscale") ||
-				strings.Contains(nl, "wireguard") || strings.Contains(dl, "wireguard") ||
-				strings.Contains(nl, "vpn") || strings.Contains(dl, "vpn") {
-				return a.Name
-			}
+		if fallback == nil {
+			fallback = a
 		}
 	}
-
-	return ""
+	if fallback != nil {
+		return fallback.Name, fallback.IfIndex
+	}
+	return "", 0
 }
 
 func (d *DefaultProbeOps) DialTarget(ctx context.Context, localIP net.IP, target string, timeout time.Duration) (float64, error) {

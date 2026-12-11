@@ -122,6 +122,59 @@ func TestIsWSAEACCES(t *testing.T) {
 	}
 }
 
+func TestIsWSAENETUNREACH(t *testing.T) {
+	cases := []struct {
+		name     string
+		err      error
+		expected bool
+	}{
+		{"nil error", nil, false},
+		{"windows.WSAENETUNREACH", windows.WSAENETUNREACH, true},
+		{"syscall.Errno(10051)", syscall.Errno(10051), true},
+		{
+			"wrapped OpError",
+			&net.OpError{
+				Op:  "dial",
+				Net: "tcp",
+				Err: &os.SyscallError{
+					Syscall: "connectex",
+					Err:     syscall.Errno(10051),
+				},
+			},
+			true,
+		},
+		{
+			"string match 10051",
+			errors.New("dial tcp 1.1.1.1:53: connectex: A socket operation was attempted to an unreachable network. (10051)"),
+			true,
+		},
+		{
+			"string match unreachable network",
+			errors.New("connectex: A socket operation was attempted to an unreachable network."),
+			true,
+		},
+		{
+			"10013 error does not match",
+			windows.WSAEACCES,
+			false,
+		},
+		{
+			"timeout error",
+			errors.New("i/o timeout"),
+			false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := IsWSAENETUNREACH(tc.err)
+			if got != tc.expected {
+				t.Errorf("expected IsWSAENETUNREACH(%v) = %v, got %v", tc.err, tc.expected, got)
+			}
+		})
+	}
+}
+
 // MockProbeOps implements ProbeOps for unit testing
 type MockProbeOps struct {
 	AdapterDetail *routing.AdapterDetail
@@ -129,8 +182,10 @@ type MockProbeOps struct {
 	PingLatency   float64
 	PingErr       error
 	NCSIResult    bool
+	NCSIByIfIndex map[uint32]bool
 	NCSIErr       error
 	VPNName       string
+	VPNIfIndex    uint32
 	DialLatency   float64
 	DialErr       error
 }
@@ -144,11 +199,14 @@ func (m *MockProbeOps) PingGateway(srcIP, gwIP net.IP, timeout time.Duration) (f
 }
 
 func (m *MockProbeOps) CheckNCSI(ifIndex uint32) (bool, error) {
+	if m.NCSIByIfIndex != nil {
+		return m.NCSIByIfIndex[ifIndex], m.NCSIErr
+	}
 	return m.NCSIResult, m.NCSIErr
 }
 
-func (m *MockProbeOps) DetectVPN() string {
-	return m.VPNName
+func (m *MockProbeOps) DetectVPN() (string, uint32) {
+	return m.VPNName, m.VPNIfIndex
 }
 
 func (m *MockProbeOps) DialTarget(ctx context.Context, localIP net.IP, target string, timeout time.Duration) (float64, error) {
@@ -294,5 +352,149 @@ func TestLayeredHealthCheck_LinkDisconnected(t *testing.T) {
 
 	if st.State != StateDisconnected {
 		t.Errorf("expected state DISCONNECTED when link down, got %s", st.State)
+	}
+}
+
+func TestLayeredHealthCheck_VPNFallbackTable(t *testing.T) {
+	tests := []struct {
+		name             string
+		dialErr          error
+		vpnName          string
+		vpnIfIndex       uint32
+		ncsiByIfIndex    map[uint32]bool
+		wantState        ProbeState
+		wantProbeMode    string
+		wantVPNDetected  string
+		wantFailures     int
+		wantLatencyMs    float64
+	}{
+		{
+			name:          "10051 + gateway OK + VPN adapter NCSI Internet -> Healthy vpn_fallback",
+			dialErr:       windows.WSAENETUNREACH,
+			vpnName:       "vpn kantor",
+			vpnIfIndex:    55,
+			ncsiByIfIndex: map[uint32]bool{11: false, 55: true},
+			wantState:     StateHealthy,
+			wantProbeMode: "vpn_fallback",
+			wantVPNDetected: "vpn kantor",
+			wantFailures:  0,
+			wantLatencyMs: 4.0,
+		},
+		{
+			name:            "10051 + gateway OK + no VPN detected -> direct failure",
+			dialErr:         windows.WSAENETUNREACH,
+			vpnName:         "",
+			vpnIfIndex:      0,
+			ncsiByIfIndex:   map[uint32]bool{11: false},
+			wantState:       StateDown,
+			wantProbeMode:   "direct",
+			wantVPNDetected: "",
+			wantFailures:    1,
+			wantLatencyMs:   0,
+		},
+		{
+			name:            "10013 existing WARP behavior unchanged",
+			dialErr:         windows.WSAEACCES,
+			vpnName:         "",
+			vpnIfIndex:      0,
+			ncsiByIfIndex:   map[uint32]bool{10: true},
+			wantState:       StateHealthy,
+			wantProbeMode:   "vpn_fallback",
+			wantVPNDetected: "CloudflareWARP",
+			wantFailures:    0,
+			wantLatencyMs:   4.0,
+		},
+		{
+			name:            "10051 + VPN detected but neither NCSI is Internet -> failure",
+			dialErr:         windows.WSAENETUNREACH,
+			vpnName:         "vpn kantor",
+			vpnIfIndex:      55,
+			ncsiByIfIndex:   map[uint32]bool{11: false, 55: false},
+			wantState:       StateDown,
+			wantProbeMode:   "vpn_fallback",
+			wantVPNDetected: "vpn kantor",
+			wantFailures:    1,
+			wantLatencyMs:   0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.PrimaryAdapter = ""
+			cfg.SecondaryAdapter = "Wi-Fi"
+			cfg.FailoverThreshold = 1
+
+			ifIndex := uint32(11)
+			if tc.dialErr == windows.WSAEACCES {
+				ifIndex = 10
+			}
+
+			prober := NewProber(cfg, nil)
+			mock := &MockProbeOps{
+				AdapterDetail: &routing.AdapterDetail{
+					Name:        "Wi-Fi",
+					IfIndex:     ifIndex,
+					OperStatus:  1,
+					IPv4:        net.ParseIP("192.168.1.73"),
+					GatewayIPv4: net.ParseIP("192.168.1.1"),
+					Metric:      0,
+				},
+				PingLatency:   4.0,
+				DialErr:       tc.dialErr,
+				VPNName:       tc.vpnName,
+				VPNIfIndex:    tc.vpnIfIndex,
+				NCSIByIfIndex: tc.ncsiByIfIndex,
+			}
+			prober.SetProbeOps(mock)
+
+			prober.ProbeAll()
+
+			st := prober.GetStats(cfg.SecondaryAdapter)
+			if st == nil {
+				t.Fatalf("expected stats for %s", cfg.SecondaryAdapter)
+			}
+			if st.State != tc.wantState {
+				t.Errorf("State = %s, want %s (lastErr=%q)", st.State, tc.wantState, st.LastError)
+			}
+			if st.ProbeMode != tc.wantProbeMode {
+				t.Errorf("ProbeMode = %q, want %q", st.ProbeMode, tc.wantProbeMode)
+			}
+			if st.VPNDetected != tc.wantVPNDetected {
+				t.Errorf("VPNDetected = %q, want %q", st.VPNDetected, tc.wantVPNDetected)
+			}
+			if st.ConsecutiveFailures != tc.wantFailures {
+				t.Errorf("ConsecutiveFailures = %d, want %d", st.ConsecutiveFailures, tc.wantFailures)
+			}
+			if tc.wantState == StateHealthy && st.LatencyMs != tc.wantLatencyMs {
+				t.Errorf("LatencyMs = %v, want %v", st.LatencyMs, tc.wantLatencyMs)
+			}
+		})
+	}
+}
+
+func TestDetectVPNFromAdapters(t *testing.T) {
+	adapters := []routing.AdapterDetail{
+		{Name: "Wi-Fi", IfIndex: 11, IfType: 71, OperStatus: 1, IsVirtualOrTunnel: false},
+		{Name: "Tailscale", IfIndex: 7, IfType: 53, OperStatus: 1, IsVirtualOrTunnel: true},
+		{Name: "Office Dialup", Description: "WAN Miniport (IKEv2)", IfIndex: 55, IfType: 23, OperStatus: 1, IsVirtualOrTunnel: true},
+		{Name: "Down PPP", IfIndex: 56, IfType: 23, OperStatus: 2, IsVirtualOrTunnel: true},
+	}
+
+	// Prefers the active VPN adapter with NCSI Internet (even if PPP lacks "vpn" in name).
+	name, idx := detectVPNFromAdapters(adapters, func(ifIndex uint32) (bool, error) {
+		return ifIndex == 55, nil
+	})
+	if name != "Office Dialup" || idx != 55 {
+		t.Fatalf("got (%q, %d), want (\"Office Dialup\", 55)", name, idx)
+	}
+
+	// Accepts up PPP adapter lacking "vpn" in name even when NCSI is false.
+	pppOnly := []routing.AdapterDetail{
+		{Name: "Corporate Link", Description: "WAN Miniport (SSTP)", IfIndex: 60, IfType: 23, OperStatus: 1, IsVirtualOrTunnel: true},
+	}
+	name, idx = detectVPNFromAdapters(pppOnly, func(uint32) (bool, error) { return false, nil })
+	if name != "Corporate Link" || idx != 60 {
+		t.Fatalf("got (%q, %d), want (\"Corporate Link\", 60)", name, idx)
 	}
 }
