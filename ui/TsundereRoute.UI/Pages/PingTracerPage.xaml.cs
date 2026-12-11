@@ -834,7 +834,8 @@ public sealed partial class PingTracerPage : Page
                 HighPingLimitMs,
                 string.Format(culture, loc["PingTracer.Chart.Limit"], HighPingLimitMs),
                 culture,
-                reportWifiSegments);
+                reportWifiSegments,
+                _showWifiSignal ? _currentStatus?.WifiSignalPercent : null);
 
             using InMemoryRandomAccessStream png =
                 await LatencyReportImage.RenderPngAsync(ReportHost, report, scene, isDark);

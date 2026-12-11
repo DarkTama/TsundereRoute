@@ -390,6 +390,86 @@ public sealed class PingTracerLogicTests
         Assert.Equal(expectedY, y, 3);
     }
 
+    [Theory]
+    [InlineData(0.0, 40.0, 0.0)]
+    [InlineData(40.0, 40.0, 16.0)]
+    [InlineData(59.0, 40.0, 23.6)]
+    [InlineData(100.0, 40.0, 40.0)]
+    [InlineData(-5.0, 40.0, 0.0)]
+    [InlineData(130.0, 40.0, 40.0)]
+    [InlineData(50.0, 0.0, 0.0)]
+    public void WifiSignal_MapHeight_ScalesValueToLaneHeight(double pct, double laneHeight, double expectedHeight)
+    {
+        Assert.Equal(expectedHeight, WifiSignalSeries.MapHeight(pct, laneHeight), 3);
+    }
+
+    [Theory]
+    [InlineData(100.0, WifiSignalQuality.Normal)]
+    [InlineData(60.0, WifiSignalQuality.Normal)]
+    [InlineData(59.9, WifiSignalQuality.Warning)]
+    [InlineData(40.0, WifiSignalQuality.Warning)]
+    [InlineData(39.9, WifiSignalQuality.Critical)]
+    [InlineData(0.0, WifiSignalQuality.Critical)]
+    [InlineData(-10.0, WifiSignalQuality.Critical)]
+    [InlineData(120.0, WifiSignalQuality.Normal)]
+    [InlineData(double.NaN, WifiSignalQuality.Critical)]
+    public void WifiSignal_ClassifyQuality_UsesExpectedThresholds(double pct, WifiSignalQuality expected)
+    {
+        Assert.Equal(expected, WifiSignalSeries.ClassifyQuality(pct));
+    }
+
+    [Fact]
+    public void WifiSignal_BuildLaneSpans_SplitsByQualityWithContinuousBoundary()
+    {
+        WifiSignalPoint[] segment =
+        [
+            new(1000, 80),
+            new(2000, 65),
+            new(3000, 50),
+            new(4000, 30)
+        ];
+
+        IReadOnlyList<WifiSignalAreaSpan> spans = WifiSignalSeries.BuildLaneSpans(
+            segment,
+            startMs: 1000,
+            windowMs: 3000,
+            width: 300,
+            laneHeight: 40,
+            topPadding: 0);
+
+        Assert.Equal(3, spans.Count);
+        Assert.Equal(WifiSignalQuality.Normal, spans[0].Quality);
+        Assert.Equal(3, spans[0].Points.Count);
+        Assert.Equal(WifiSignalQuality.Warning, spans[1].Quality);
+        Assert.Equal(3, spans[1].Points.Count);
+        Assert.Equal(WifiSignalQuality.Critical, spans[2].Quality);
+        Assert.Equal(2, spans[2].Points.Count);
+
+        // Adjacent spans meet seamlessly at the midpoint.
+        Assert.Equal(spans[0].Points[^1].X, spans[1].Points[0].X, 3);
+        Assert.Equal(spans[0].Points[^1].Y, spans[1].Points[0].Y, 3);
+        Assert.Equal(spans[1].Points[^1].X, spans[2].Points[0].X, 3);
+        Assert.Equal(spans[1].Points[^1].Y, spans[2].Points[0].Y, 3);
+    }
+
+    [Fact]
+    public void WifiSignal_BuildLaneSpans_SinglePointProducesVisibleWidth()
+    {
+        IReadOnlyList<WifiSignalAreaSpan> spans = WifiSignalSeries.BuildLaneSpans(
+            [new WifiSignalPoint(2000, 50)],
+            startMs: 1000,
+            windowMs: 2000,
+            width: 200,
+            laneHeight: 40,
+            topPadding: 0);
+
+        WifiSignalAreaSpan span = Assert.Single(spans);
+        Assert.Equal(WifiSignalQuality.Warning, span.Quality);
+        Assert.Equal(2, span.Points.Count);
+        Assert.True(span.Points[1].X > span.Points[0].X);
+        Assert.Equal(20.0, span.Points[0].Y, 3);
+    }
+
     [Fact]
     public void WifiSignal_ExtractSegments_MergesTargetsAndSplitsDisconnectGaps()
     {

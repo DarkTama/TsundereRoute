@@ -20,6 +20,7 @@ internal static class LatencyReportImage
     private const int ImageWidth = 1200;
     private const double Margin = 40;
     private const double ChartHeight = 348;
+    private const double WifiLaneHeight = 58;
     private const double YAxisWidth = 58;
 
     private sealed record Palette(
@@ -32,7 +33,9 @@ internal static class LatencyReportImage
         SolidColorBrush Chip,
         SolidColorBrush Critical,
         Brush Caution,
-        SolidColorBrush WifiSignal);
+        SolidColorBrush WifiSignal,
+        SolidColorBrush WifiWarning,
+        SolidColorBrush WifiCritical);
 
     private static SolidColorBrush Hex(uint rgb) =>
         new(Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
@@ -42,9 +45,10 @@ internal static class LatencyReportImage
         SolidColorBrush critical = new(PingLatencyChart.ToColor(PingChartPalette.Critical(isDark)));
         Brush caution = StatusVisualHelper.GetHighPingBrush();
         SolidColorBrush wifiSignal = new(PingLatencyChart.ToColor(PingChartPalette.WifiSignal(isDark)));
+        SolidColorBrush wifiWarning = isDark ? Hex(0xFCE100) : Hex(0x9D5D00);
         return isDark
-            ? new(Hex(0x202020), Hex(0x272727), Hex(0xFFFFFF), Hex(0xB8B8B8), Hex(0x383838), Hex(0x3A3A3A), Hex(0x2C2C2C), critical, caution, wifiSignal)
-            : new(Hex(0xFFFFFF), Hex(0xFAFAFA), Hex(0x1A1A1A), Hex(0x5C5C5C), Hex(0xE8E8E8), Hex(0xE0E0E0), Hex(0xF4F4F4), critical, caution, wifiSignal);
+            ? new(Hex(0x202020), Hex(0x272727), Hex(0xFFFFFF), Hex(0xB8B8B8), Hex(0x383838), Hex(0x3A3A3A), Hex(0x2C2C2C), critical, caution, wifiSignal, wifiWarning, critical)
+            : new(Hex(0xFFFFFF), Hex(0xFAFAFA), Hex(0x1A1A1A), Hex(0x5C5C5C), Hex(0xE8E8E8), Hex(0xE0E0E0), Hex(0xF4F4F4), critical, caution, wifiSignal, wifiWarning, critical);
     }
 
     /// <param name="host">An off-screen canvas in the live tree; XAML only renders attached elements.</param>
@@ -163,7 +167,7 @@ internal static class LatencyReportImage
         if (hasWifi && !string.IsNullOrEmpty(report.WifiSignalLegend))
         {
             legend.Children.Add(LegendItem(
-                PingLatencyChart.CreateDashedMarker(p.WifiSignal),
+                PingLatencyChart.CreateSignalAreaMarker(p.WifiSignal),
                 report.WifiSignalLegend,
                 p));
         }
@@ -177,14 +181,21 @@ internal static class LatencyReportImage
         legend.Children.Add(LegendItem(cross, report.RtoLegend, p));
         page.Children.Add(legend);
 
-        double rightAxisWidth = hasWifi ? 44 : 0;
-        double plotWidth = ImageWidth - 2 * Margin - YAxisWidth - rightAxisWidth;
+        double plotWidth = ImageWidth - 2 * Margin - YAxisWidth;
         Canvas yAxis = new() { Width = 50, Height = ChartHeight, HorizontalAlignment = HorizontalAlignment.Left };
         Canvas plot = new() { Width = plotWidth, Height = ChartHeight };
-        Canvas xAxis = new() { Width = plotWidth, Height = 20 };
-        Canvas? rightYAxis = hasWifi
-            ? new Canvas { Width = 38, Height = ChartHeight, HorizontalAlignment = HorizontalAlignment.Right }
-            : null;
+        Canvas xAxis = new() { Width = plotWidth, Height = 20, Margin = new Thickness(0, 6, 0, 0) };
+        PingChartStyle chartStyle = new(
+            p.Grid,
+            p.Muted,
+            p.Critical,
+            p.Caution,
+            p.Plot,
+            13,
+            ScaleText: false,
+            WifiSignal: p.WifiSignal,
+            WifiSignalWarning: p.WifiWarning,
+            WifiSignalCritical: p.WifiCritical);
         PingChartRenderer.Draw(
             plot,
             yAxis,
@@ -192,21 +203,66 @@ internal static class LatencyReportImage
             plotWidth,
             ChartHeight,
             scene,
-            new PingChartStyle(p.Grid, p.Muted, p.Critical, p.Caution, p.Plot, 13, ScaleText: false, WifiSignal: p.WifiSignal),
-            rightYAxis);
+            chartStyle);
 
-        Grid chart = hasWifi
-            ? Columns(new GridLength(YAxisWidth), new GridLength(plotWidth), new GridLength(rightAxisWidth))
-            : Columns(new GridLength(YAxisWidth), new GridLength(plotWidth));
+        Grid chart = Columns(new GridLength(YAxisWidth), new GridLength(plotWidth));
         chart.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         chart.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Add(chart, yAxis, 0);
         Add(chart, new Border { Background = p.Plot, Child = plot }, 1);
-        if (rightYAxis is not null)
+
+        int xAxisRow = 1;
+        if (hasWifi)
         {
-            Add(chart, rightYAxis, 2);
+            chart.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            TextBlock laneLabel = Text(report.WifiSignalLegend ?? string.Empty, 12, p.Muted);
+            laneLabel.Width = 50;
+            laneLabel.TextAlignment = TextAlignment.Right;
+            laneLabel.TextWrapping = TextWrapping.Wrap;
+            laneLabel.HorizontalAlignment = HorizontalAlignment.Left;
+            laneLabel.VerticalAlignment = VerticalAlignment.Center;
+            laneLabel.Margin = new Thickness(0, 8, 0, 0);
+            Grid.SetRow(laneLabel, 1);
+            Add(chart, laneLabel, 0);
+
+            Canvas signalCanvas = new() { Width = plotWidth, Height = WifiLaneHeight };
+            PingChartRenderer.DrawWifiSignalLane(signalCanvas, plotWidth, WifiLaneHeight, scene, chartStyle);
+
+            Grid signalHost = new() { Width = plotWidth, Height = WifiLaneHeight };
+            signalHost.Children.Add(signalCanvas);
+
+            int? pct = scene.CurrentWifiSignalPercent ??
+                (WifiSignalSeries.LatestValue(scene.WifiSignalSegments!) is double latest
+                    ? (int)Math.Round(latest)
+                    : null);
+            if (pct.HasValue)
+            {
+                Border badge = new()
+                {
+                    Background = p.Plot,
+                    Opacity = 0.9,
+                    CornerRadius = new CornerRadius(3),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Margin = new Thickness(0, 4, 8, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Child = Text(string.Format(scene.Culture, "{0}%", pct.Value), 12, p.Ink, bold: true)
+                };
+                signalHost.Children.Add(badge);
+            }
+
+            Border signalBorder = new()
+            {
+                Background = p.Plot,
+                Margin = new Thickness(0, 8, 0, 0),
+                Child = signalHost
+            };
+            Grid.SetRow(signalBorder, 1);
+            Add(chart, signalBorder, 1);
+            xAxisRow = 2;
         }
-        Grid.SetRow(xAxis, 1);
+
+        Grid.SetRow(xAxis, xAxisRow);
         Add(chart, xAxis, 1);
         page.Children.Add(chart);
 

@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using TsundereRoute.UI.Core.Localization;
+using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.PingTracer;
 using TsundereRoute.UI.Core.Widget;
 using TsundereRoute.UI.Helpers;
@@ -27,6 +28,7 @@ public sealed partial class PingLatencyChart : UserControl
     private double _highPingMs = HighPingThreshold.DefaultMs;
     private ILocalizer? _localizer;
     private Point? _pointer;
+    private bool _pointerInSignalLane;
 
     public PingLatencyChart()
     {
@@ -69,11 +71,20 @@ public sealed partial class PingLatencyChart : UserControl
         Render();
     }
 
+    private void WifiSignalCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        WifiSignalCanvas.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height)
+        };
+        Render();
+    }
+
     private void Render()
     {
         PlotCanvas.Children.Clear();
+        WifiSignalCanvas.Children.Clear();
         YAxisCanvas.Children.Clear();
-        RightYAxisCanvas.Children.Clear();
         XAxisCanvas.Children.Clear();
         LegendPanel.Children.Clear();
         _hits = Array.Empty<PingChartHit>();
@@ -87,11 +98,29 @@ public sealed partial class PingLatencyChart : UserControl
         Brush critical = new SolidColorBrush(ToColor(PingChartPalette.Critical(isDark)));
         Brush caution = StatusVisualHelper.GetHighPingBrush();
         Brush wifiBrush = new SolidColorBrush(ToColor(PingChartPalette.WifiSignal(isDark)));
+        Brush wifiWarning = StatusVisualHelper.GetStateBrush(ProbeStateKind.Degraded);
+        Brush wifiCritical = StatusVisualHelper.GetStateBrush(ProbeStateKind.Down);
 
-        bool showWifiAxis = _wifiSignalSegments.Count > 0;
-        RightYAxisColumn.Width = showWifiAxis ? new GridLength(44) : new GridLength(0);
-        RightYAxisCanvas.Visibility = showWifiAxis ? Visibility.Visible : Visibility.Collapsed;
-        XAxisCanvas.Margin = showWifiAxis ? new Thickness(61, 0, 53, 0) : new Thickness(61, 0, 1, 0);
+        bool showWifiLane = _wifiSignalSegments.Count > 0 || _currentWifiSignalPercent.HasValue;
+        Visibility laneVisibility = showWifiLane ? Visibility.Visible : Visibility.Collapsed;
+        WifiSignalLaneLabel.Visibility = laneVisibility;
+        WifiSignalLaneBorder.Visibility = laneVisibility;
+        WifiSignalLaneLabel.Text = _localizer["PingTracer.Chart.WifiSignal"];
+
+        int? latestWifiPct = _currentWifiSignalPercent ??
+            (WifiSignalSeries.LatestValue(_wifiSignalSegments) is double latest
+                ? (int)Math.Round(latest)
+                : null);
+        if (showWifiLane && latestWifiPct.HasValue)
+        {
+            WifiSignalValueText.Text = string.Format(CultureInfo.CurrentCulture, "{0}%", latestWifiPct.Value);
+            WifiSignalValueBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            WifiSignalValueText.Text = string.Empty;
+            WifiSignalValueBadge.Visibility = Visibility.Collapsed;
+        }
 
         BuildLegend(critical, caution, wifiBrush);
 
@@ -111,7 +140,8 @@ public sealed partial class PingLatencyChart : UserControl
                 _highPingMs,
                 string.Format(CultureInfo.CurrentCulture, _localizer["PingTracer.Chart.Limit"], _highPingMs),
                 CultureInfo.CurrentCulture,
-                _wifiSignalSegments);
+                _wifiSignalSegments,
+                latestWifiPct);
             PingChartStyle style = new(
                 Resource("DividerStrokeColorDefaultBrush"),
                 Resource("TextFillColorSecondaryBrush"),
@@ -119,8 +149,17 @@ public sealed partial class PingLatencyChart : UserControl
                 caution,
                 new SolidColorBrush(isDark ? Color.FromArgb(220, 44, 44, 44) : Color.FromArgb(220, 250, 250, 250)),
                 12,
-                WifiSignal: wifiBrush);
-            _hits = PingChartRenderer.Draw(PlotCanvas, YAxisCanvas, XAxisCanvas, width, height, scene, style, RightYAxisCanvas);
+                WifiSignal: wifiBrush,
+                WifiSignalWarning: wifiWarning,
+                WifiSignalCritical: wifiCritical);
+            _hits = PingChartRenderer.Draw(PlotCanvas, YAxisCanvas, XAxisCanvas, width, height, scene, style);
+
+            if (showWifiLane)
+            {
+                double laneWidth = WifiSignalCanvas.ActualWidth >= 10 ? WifiSignalCanvas.ActualWidth : width;
+                double laneHeight = WifiSignalCanvas.ActualHeight >= 10 ? WifiSignalCanvas.ActualHeight : 40.0;
+                PingChartRenderer.DrawWifiSignalLane(WifiSignalCanvas, laneWidth, laneHeight, scene, style);
+            }
         }
 
         UpdateHoverTip();
@@ -131,13 +170,34 @@ public sealed partial class PingLatencyChart : UserControl
     private void PlotCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         _pointer = e.GetCurrentPoint(PlotCanvas).Position;
+        _pointerInSignalLane = false;
         UpdateHoverTip();
     }
 
     private void PlotCanvas_PointerExited(object sender, PointerRoutedEventArgs e)
     {
-        _pointer = null;
+        if (!_pointerInSignalLane)
+        {
+            _pointer = null;
+            UpdateHoverTip();
+        }
+    }
+
+    private void WifiSignalCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        _pointer = e.GetCurrentPoint(WifiSignalCanvas).Position;
+        _pointerInSignalLane = true;
         UpdateHoverTip();
+    }
+
+    private void WifiSignalCanvas_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (_pointerInSignalLane)
+        {
+            _pointer = null;
+            _pointerInSignalLane = false;
+            UpdateHoverTip();
+        }
     }
 
     private void UpdateHoverTip()
@@ -148,18 +208,21 @@ public sealed partial class PingLatencyChart : UserControl
             return;
         }
 
-        List<string> lines = _hits
-            .Where(h => DistanceToSegment(pointer, h.From, h.To) <= HitDistance)
-            .Select(h => string.Format(CultureInfo.CurrentCulture, _localizer["PingTracer.Chart.Tooltip"], h.Host, h.Seconds))
-            .ToList();
+        List<string> lines = _pointerInSignalLane
+            ? new List<string>()
+            : _hits
+                .Where(h => DistanceToSegment(pointer, h.From, h.To) <= HitDistance)
+                .Select(h => string.Format(CultureInfo.CurrentCulture, _localizer["PingTracer.Chart.Tooltip"], h.Host, h.Seconds))
+                .ToList();
 
-        if (_wifiSignalSegments.Count > 0 && PlotCanvas.ActualWidth >= 10)
+        double plotWidth = PlotCanvas.ActualWidth;
+        if (_wifiSignalSegments.Count > 0 && plotWidth >= 10)
         {
             long windowMs = Math.Max(1000L, _windowMs);
             long startMs = _nowMs - windowMs;
-            double frac = Math.Clamp(pointer.X / PlotCanvas.ActualWidth, 0.0, 1.0);
+            double frac = Math.Clamp(pointer.X / plotWidth, 0.0, 1.0);
             long pointerMs = startMs + (long)(frac * windowMs);
-            long pixelToleranceMs = (long)(windowMs * 16.0 / PlotCanvas.ActualWidth);
+            long pixelToleranceMs = (long)(windowMs * 16.0 / plotWidth);
             long maxDistMs = Math.Max(pixelToleranceMs, Math.Max(_intervalMs * 2L, 3000L));
             WifiSignalPoint? nearest = WifiSignalSeries.FindNearestPoint(_wifiSignalSegments, pointerMs, maxDistMs);
             if (nearest.HasValue)
@@ -183,9 +246,16 @@ public sealed partial class PingLatencyChart : UserControl
         HoverTip.Visibility = Visibility.Visible;
         HoverTip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Size size = HoverTip.DesiredSize;
-        Canvas.SetLeft(HoverTip, Math.Clamp(pointer.X + 12, 0, Math.Max(0, PlotCanvas.ActualWidth - size.Width)));
-        double above = pointer.Y - size.Height - 8;
-        Canvas.SetTop(HoverTip, above >= 0 ? above : pointer.Y + 16);
+        Canvas.SetLeft(HoverTip, Math.Clamp(pointer.X + 12, 0, Math.Max(0, plotWidth - size.Width)));
+        if (_pointerInSignalLane)
+        {
+            Canvas.SetTop(HoverTip, Math.Max(0, PlotCanvas.ActualHeight - size.Height - 4));
+        }
+        else
+        {
+            double above = pointer.Y - size.Height - 8;
+            Canvas.SetTop(HoverTip, above >= 0 ? above : pointer.Y + 16);
+        }
     }
 
     private static double DistanceToSegment(Point p, Point a, Point b)
@@ -227,7 +297,7 @@ public sealed partial class PingLatencyChart : UserControl
             string wifiLabel = pct.HasValue
                 ? string.Format(CultureInfo.CurrentCulture, loc["PingTracer.Chart.WifiSignalValue"], pct.Value)
                 : loc["PingTracer.Chart.WifiSignal"];
-            items.Add(LegendItem(CreateDashedMarker(wifiBrush), wifiLabel, secondaryText));
+            items.Add(LegendItem(CreateSignalAreaMarker(wifiBrush), wifiLabel, secondaryText));
         }
 
         items.Add(LegendItem(
@@ -245,22 +315,16 @@ public sealed partial class PingLatencyChart : UserControl
         }
     }
 
-    internal static Canvas CreateDashedMarker(Brush stroke)
+    internal static Border CreateSignalAreaMarker(Brush fill) => new()
     {
-        Canvas marker = new() { Width = 14, Height = 10 };
-        marker.Children.Add(new Line
-        {
-            X1 = 0,
-            Y1 = 5,
-            X2 = 14,
-            Y2 = 5,
-            Stroke = stroke,
-            StrokeThickness = 1.75,
-            StrokeDashArray = new DoubleCollection { 3, 2 },
-            Opacity = 0.75
-        });
-        return marker;
-    }
+        Width = 10,
+        Height = 10,
+        CornerRadius = new CornerRadius(2),
+        Background = fill,
+        BorderBrush = fill,
+        BorderThickness = new Thickness(1),
+        Opacity = 0.75
+    };
 
     private static StackPanel LegendItem(FrameworkElement marker, string text, Brush foreground)
     {

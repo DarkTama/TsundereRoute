@@ -19,22 +19,27 @@
             HorizontalSpacing="16"
             VerticalSpacing="6" />
 
-        <!-- Chart Plot Area -->
+        <!-- Chart Plot Area + Optional Wi-Fi Signal Lane -->
         <Grid Grid.Row="1" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="52" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition x:Name="RightYAxisColumn" Width="0" />
             </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
             <!-- Y-Axis Labels (aligned to PlotCanvas height) -->
             <Canvas
                 x:Name="YAxisCanvas"
+                Grid.Row="0"
                 Grid.Column="0"
                 Height="240"
                 VerticalAlignment="Top" />
 
             <Border
+                Grid.Row="0"
                 Grid.Column="1"
                 Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -72,13 +77,55 @@
                 </Grid>
             </Border>
 
-            <!-- Right Y-Axis Labels for Wi-Fi Signal % (0-100%) -->
-            <Canvas
-                x:Name="RightYAxisCanvas"
-                Grid.Column="2"
-                Height="240"
-                VerticalAlignment="Top"
+            <!-- Wi-Fi Signal Lane (directly under latency plot, same horizontal bounds) -->
+            <TextBlock
+                x:Name="WifiSignalLaneLabel"
+                Grid.Row="1"
+                Grid.Column="0"
+                Margin="0,6,0,0"
+                Width="50"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center"
+                TextAlignment="Right"
+                TextWrapping="Wrap"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 Visibility="Collapsed" />
+
+            <Border
+                x:Name="WifiSignalLaneBorder"
+                Grid.Row="1"
+                Grid.Column="1"
+                Margin="0,6,0,0"
+                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Visibility="Collapsed">
+                <Grid Height="40">
+                    <Canvas
+                        x:Name="WifiSignalCanvas"
+                        Background="Transparent"
+                        SizeChanged="WifiSignalCanvas_SizeChanged"
+                        PointerMoved="WifiSignalCanvas_PointerMoved"
+                        PointerExited="WifiSignalCanvas_PointerExited" />
+                    <Border
+                        x:Name="WifiSignalValueBadge"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        CornerRadius="3"
+                        Padding="5,1"
+                        Margin="0,3,6,0"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        Opacity="0.88"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed">
+                        <TextBlock
+                            x:Name="WifiSignalValueText"
+                            Style="{StaticResource CaptionTextBlockStyle}" />
+                    </Border>
+                </Grid>
+            </Border>
         </Grid>
 
         <!-- Wall-clock time labels -->
