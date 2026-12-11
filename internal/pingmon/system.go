@@ -10,6 +10,7 @@ import (
 	"github.com/DarkTama/TsundereRoute/internal/icmp"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
+	"github.com/DarkTama/TsundereRoute/internal/wifi"
 )
 
 // SystemDeps wires the real OS implementations. primaryAdapter supplies the
@@ -56,5 +57,19 @@ func SystemDeps(primaryAdapter func() string) Deps {
 			return names
 		},
 		IsBlocked: probe.IsWSAEACCES,
+	}
+}
+
+// WifiSignalFromManager adapts a WifiManager for Deps.WifiSignal.
+func WifiSignalFromManager(mgr *wifi.WifiManager) func() (int, bool, error) {
+	if mgr == nil {
+		return nil
+	}
+	return func() (int, bool, error) {
+		sig, err := mgr.GetCurrentSignal("")
+		if err != nil || !sig.Connected {
+			return 0, false, err
+		}
+		return sig.SignalPercent, true, nil
 	}
 }

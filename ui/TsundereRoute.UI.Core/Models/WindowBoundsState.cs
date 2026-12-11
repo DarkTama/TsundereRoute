@@ -32,4 +32,14 @@ public sealed record WindowBoundsState
     [JsonPropertyName("traceroute")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TracerouteState? Traceroute { get; init; }
+
+    [JsonPropertyName("ping_tracer")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PingTracerUiState? PingTracer { get; init; }
+}
+
+public sealed record PingTracerUiState
+{
+    [JsonPropertyName("show_wifi_signal")]
+    public bool ShowWifiSignal { get; init; } = true;
 }

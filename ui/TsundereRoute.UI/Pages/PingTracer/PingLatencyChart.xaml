@@ -24,6 +24,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="52" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="RightYAxisColumn" Width="0" />
             </Grid.ColumnDefinitions>
 
             <!-- Y-Axis Labels (aligned to PlotCanvas height) -->
@@ -70,6 +71,14 @@
                     </Canvas>
                 </Grid>
             </Border>
+
+            <!-- Right Y-Axis Labels for Wi-Fi Signal % (0-100%) -->
+            <Canvas
+                x:Name="RightYAxisCanvas"
+                Grid.Column="2"
+                Height="240"
+                VerticalAlignment="Top"
+                Visibility="Collapsed" />
         </Grid>
 
         <!-- Wall-clock time labels -->

@@ -11,6 +11,7 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 - Traceroute / MTR page with per-adapter parallel traces, packet-loss origin verdict, and copyable text/image reports for ISPs.
 - Daily per-link outage history (`GET /api/history?days=7`, 30-day persistence in `outage-history.json`) with a Dashboard "Today" summary card and 7-day table.
+- Ping Tracer samples the connected Wi-Fi signal quality (0–100%, at most once per second) and plots it as a toggleable muted secondary series with a right-hand percentage axis, legend/tooltip readout, history/stream fields, and trailing CSV column (`wifi_signal_percent`).
 
 ## [0.1.1] - 2026-12-11
 

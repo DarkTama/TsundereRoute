@@ -236,18 +236,31 @@
                     CornerRadius="8"
                     Padding="16">
                     <StackPanel Spacing="12">
-                        <StackPanel Spacing="2">
-                            <TextBlock
-                                x:Name="ChartTitleText"
-                                Style="{StaticResource BodyStrongTextBlockStyle}"
-                                TextWrapping="Wrap" />
-                            <controls:WrapRow>
-                                <TextBlock x:Name="SummaryDateText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="SummaryConnectionText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="SummaryLossText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="SummaryRtoText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </controls:WrapRow>
-                        </StackPanel>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="2">
+                                <TextBlock
+                                    x:Name="ChartTitleText"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    TextWrapping="Wrap" />
+                                <controls:WrapRow>
+                                    <TextBlock x:Name="SummaryDateText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="SummaryConnectionText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="SummaryLossText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="SummaryRtoText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </controls:WrapRow>
+                            </StackPanel>
+                            <CheckBox
+                                x:Name="ShowWifiSignalCheckBox"
+                                Grid.Column="1"
+                                MinWidth="0"
+                                VerticalAlignment="Top"
+                                Visibility="Collapsed"
+                                Click="ShowWifiSignalCheckBox_Click" />
+                        </Grid>
                         <controls:PingLatencyChart x:Name="LatencyChart" />
                         <StackPanel x:Name="EventsPanel" Spacing="2" />
                         <HyperlinkButton

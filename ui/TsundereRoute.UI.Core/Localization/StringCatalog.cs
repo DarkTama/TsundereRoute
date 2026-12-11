@@ -368,22 +368,11 @@ public static class StringCatalog
         ["Widget.Alert.NoReply"] = "{0} \u00B7 no reply {1} s",
         ["Widget.Alert.NoReplySuffix"] = " \u00B7 no reply {0} s",
         ["Widget.Alert.MoreCount"] = "+{0} more",
-
-        ["Traceroute.Verdict.DestinationUnanswered.Neutral"] = "Destination did not answer ICMP probes. The server may block ping or be unreachable.",
-        ["Traceroute.Verdict.DestinationUnanswered.Tsundere"] = "E-eh?! The destination is totally ghosting my probes! Either it blocks ICMP or it's down—don't blame me!",
-
-        // Outage history (Dashboard)
-        ["Dashboard.History.TodayTitle"] = "Today",
-        ["Dashboard.History.Failovers"] = "Failovers",
-        ["Dashboard.History.Downtime"] = "Downtime",
-        ["Dashboard.History.RtoCount"] = "RTOs",
-        ["Dashboard.History.NoLinks"] = "No links configured.",
-        ["Dashboard.History.SevenDayTitle"] = "Last 7 days",
-        ["Dashboard.History.Col.Date"] = "Date",
-        ["Dashboard.History.Col.Link"] = "Link",
-        ["Dashboard.History.Col.Failovers"] = "Failovers",
-        ["Dashboard.History.Col.Downtime"] = "Downtime",
-        ["Dashboard.History.Col.Rto"] = "RTOs"
+        ["Dashboard.History.Col.Rto"] = "RTOs",
+        ["PingTracer.Chart.ShowWifiSignal"] = "Show Wi-Fi signal",
+        ["PingTracer.Chart.WifiSignal"] = "Wi-Fi signal",
+        ["PingTracer.Chart.WifiSignalValue"] = "Wi-Fi signal ({0}%)",
+        ["PingTracer.Chart.WifiSignalTooltip"] = "{0} \u00B7 Wi-Fi signal: {1}%"
     };
 
     public static readonly IReadOnlyDictionary<string, string> Indonesian = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -752,21 +741,10 @@ public static class StringCatalog
         ["Widget.Alert.NoReply"] = "{0} \u00B7 tidak ada balasan {1} dtk",
         ["Widget.Alert.NoReplySuffix"] = " \u00B7 tidak ada balasan {0} dtk",
         ["Widget.Alert.MoreCount"] = "+{0} lainnya",
-
-        ["Traceroute.Verdict.DestinationUnanswered.Neutral"] = "Tujuan tidak membalas probe ICMP. Server mungkin memblokir ping atau tidak dapat dijangkau.",
-        ["Traceroute.Verdict.DestinationUnanswered.Tsundere"] = "E-eh?! Tujuannya nge-ghosting probe aku terus! Entah ngeblokir ICMP atau memang mati—jangan salahin aku!",
-
-        // Outage history (Dashboard)
-        ["Dashboard.History.TodayTitle"] = "Hari ini",
-        ["Dashboard.History.Failovers"] = "Failover",
-        ["Dashboard.History.Downtime"] = "Waktu mati",
-        ["Dashboard.History.RtoCount"] = "RTO",
-        ["Dashboard.History.NoLinks"] = "Tidak ada jalur yang dikonfigurasi.",
-        ["Dashboard.History.SevenDayTitle"] = "7 hari terakhir",
-        ["Dashboard.History.Col.Date"] = "Tanggal",
-        ["Dashboard.History.Col.Link"] = "Jalur",
-        ["Dashboard.History.Col.Failovers"] = "Failover",
-        ["Dashboard.History.Col.Downtime"] = "Waktu mati",
-        ["Dashboard.History.Col.Rto"] = "RTO"
+        ["Dashboard.History.Col.Rto"] = "RTO",
+        ["PingTracer.Chart.ShowWifiSignal"] = "Tampilkan sinyal Wi-Fi",
+        ["PingTracer.Chart.WifiSignal"] = "Sinyal Wi-Fi",
+        ["PingTracer.Chart.WifiSignalValue"] = "Sinyal Wi-Fi ({0}%)",
+        ["PingTracer.Chart.WifiSignalTooltip"] = "{0} \u00B7 Sinyal Wi-Fi: {1}%"
     };
 }

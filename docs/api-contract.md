@@ -216,3 +216,12 @@ Returns daily per-link outage counters (`failovers`, `downtime_sec`, `rto_count`
 - Invalid `days` (not an integer in `1..30`) -> `400 {"error": "days must be between 1 and 30"}`.
 - History is persisted for 30 days in `outage-history.json` next to `runtime.json` and is not cleared by `POST /api/events/clear`.
 - Empty configured link names (e.g. Wi-Fi-only mode) are omitted.
+
+## Ping Tracer Wi-Fi signal extensions
+
+- `GET /api/pingmon/status` and `status` in `GET /api/pingmon/stream`:
+  - Optional `wifi_signal_percent` (`int`, `0..100`) on the `Status` object when Ping Tracer is running and a Wi-Fi adapter is connected; omitted when disconnected or stopped.
+- `GET /api/pingmon/history` and `delta` in `GET /api/pingmon/stream`:
+  - Each sample tuple is `[t_ms, rtt_ms, status_code]` when no Wi-Fi connection is active, or `[t_ms, rtt_ms, status_code, wifi_signal_percent]` when connected.
+- Daily CSV log (`pingtracer-YYYY-MM-DD.csv`) and `GET /api/pingmon/export.csv`:
+  - Appends `wifi_signal_percent` as the final column (`0..100`, empty when no Wi-Fi connection is active).

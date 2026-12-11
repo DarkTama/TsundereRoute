@@ -9,6 +9,7 @@ import (
 type AdapterDetail struct {
 	Name               string
 	Description        string
+	AdapterGUID        string
 	IfIndex            uint32
 	OperStatus         uint32
 	IPv4               net.IP

@@ -35,6 +35,9 @@ public static class PingChartPalette
     // RTO red. High ping uses StatusHighPingBrush (App.xaml); the series colours stay away from both.
     public static RgbColor Critical(bool isDarkTheme) => isDarkTheme ? new(255, 107, 107) : new(196, 43, 28);
 
+    // Muted slate for the optional Wi-Fi signal overlay so latency lines stay the primary focus.
+    public static RgbColor WifiSignal(bool isDarkTheme) => isDarkTheme ? new(148, 163, 184) : new(100, 116, 139);
+
     public static int Count => LightColors.Length;
 
     public static IReadOnlyList<RgbColor> GetPalette(bool isDarkTheme) =>

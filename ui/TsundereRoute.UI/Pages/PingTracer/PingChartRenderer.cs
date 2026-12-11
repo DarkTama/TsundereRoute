@@ -22,7 +22,8 @@ internal sealed record PingChartScene(
     long IntervalMs,
     double HighPingMs,
     string LimitLabel,
-    CultureInfo Culture);
+    CultureInfo Culture,
+    IReadOnlyList<IReadOnlyList<WifiSignalPoint>>? WifiSignalSegments = null);
 
 internal sealed record PingChartStyle(
     Brush Grid,
@@ -31,7 +32,8 @@ internal sealed record PingChartStyle(
     Brush Caution,
     Brush LabelBackground,
     double FontSize,
-    bool ScaleText = true);
+    bool ScaleText = true,
+    Brush? WifiSignal = null);
 
 /// <summary>The dashed bridge of one lost span, for the hover tooltip.</summary>
 internal sealed record PingChartHit(string Host, int Seconds, Point From, Point To);
@@ -50,7 +52,8 @@ internal static class PingChartRenderer
         double width,
         double height,
         PingChartScene scene,
-        PingChartStyle style)
+        PingChartStyle style,
+        Canvas? rightYAxis = null)
     {
         List<PingChartHit> hits = new();
         long windowMs = Math.Max(1000L, scene.EndMs - scene.StartMs);
@@ -130,6 +133,54 @@ internal static class PingChartRenderer
         });
 
         DrawTimeAxis(xAxis, width, scene, windowMs, style);
+
+        if (scene.WifiSignalSegments is { Count: > 0 } wifiSegments && style.WifiSignal is not null)
+        {
+            if (rightYAxis is not null)
+            {
+                foreach (double pct in WifiSignalSeries.AxisTicks)
+                {
+                    double y = WifiSignalSeries.MapY(pct, VerticalPadding, plotHeight);
+                    TextBlock pctLabel = Label($"{pct.ToString("0", scene.Culture)}%", style);
+                    pctLabel.Width = 38;
+                    pctLabel.TextAlignment = TextAlignment.Left;
+                    Canvas.SetTop(pctLabel, Math.Clamp(y - 8.0, 0.0, Math.Max(0.0, height - 16.0)));
+                    rightYAxis.Children.Add(pctLabel);
+                }
+            }
+
+            foreach (IReadOnlyList<WifiSignalPoint> seg in wifiSegments)
+            {
+                if (seg.Count == 0)
+                {
+                    continue;
+                }
+
+                Polyline wifiLine = new()
+                {
+                    Stroke = style.WifiSignal,
+                    StrokeThickness = 1.5,
+                    StrokeDashArray = new DoubleCollection { 4, 3 },
+                    StrokeLineJoin = PenLineJoin.Round,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    Opacity = 0.6
+                };
+                foreach (WifiSignalPoint pt in seg)
+                {
+                    wifiLine.Points.Add(new Point(
+                        X(pt.TimestampMs),
+                        WifiSignalSeries.MapY(pt.SignalPercent, VerticalPadding, plotHeight)));
+                }
+
+                if (wifiLine.Points.Count == 1)
+                {
+                    wifiLine.Points.Add(new Point(wifiLine.Points[0].X + 0.5, wifiLine.Points[0].Y));
+                }
+
+                plot.Children.Add(wifiLine);
+            }
+        }
 
         if (hasSample)
         {
