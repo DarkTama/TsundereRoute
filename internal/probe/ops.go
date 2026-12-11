@@ -49,10 +49,13 @@ func detectVPNFromAdapters(adapters []routing.AdapterDetail, checkNCSI func(uint
 		return strings.Contains(nl, "warp") || strings.Contains(dl, "warp") ||
 			strings.Contains(nl, "cloudflare") || strings.Contains(dl, "cloudflare")
 	}
-	isOtherVPN := func(a *routing.AdapterDetail) bool {
+	isPPP := func(a *routing.AdapterDetail) bool {
+		return a.IfType == 23
+	}
+	isKeywordVPN := func(a *routing.AdapterDetail) bool {
 		nl := strings.ToLower(a.Name)
 		dl := strings.ToLower(a.Description)
-		return a.IfType == 23 ||
+		return isPPP(a) ||
 			strings.Contains(nl, "tailscale") || strings.Contains(dl, "tailscale") ||
 			strings.Contains(nl, "wireguard") || strings.Contains(dl, "wireguard") ||
 			strings.Contains(nl, "vpn") || strings.Contains(dl, "vpn")
@@ -65,22 +68,19 @@ func detectVPNFromAdapters(adapters []routing.AdapterDetail, checkNCSI func(uint
 	if name, idx, _ := pickActiveVPN(adapters, isWarp, checkNCSI, true); name != "" {
 		return name, idx
 	}
-	// 2. Keyword/PPP VPN with NCSI Internet wins over generic virtual adapters;
-	// keep a non-NCSI keyword/PPP fallback only if pass 3 also finds no Internet.
-	var keywordFallbackName string
-	var keywordFallbackIdx uint32
-	if name, idx, ncsiOK := pickActiveVPN(adapters, isOtherVPN, checkNCSI, true); name != "" {
-		if ncsiOK {
-			return name, idx
-		}
-		keywordFallbackName, keywordFallbackIdx = name, idx
+	// 2. Keyword/PPP VPN with NCSI Internet wins over generic virtual adapters.
+	if name, idx, _ := pickActiveVPN(adapters, isKeywordVPN, checkNCSI, false); name != "" {
+		return name, idx
 	}
 	// 3. Generic virtual/tunnel adapters (e.g. Cisco AnyConnect, PANGP) require
 	// NCSI Internet so idle Hyper-V vEthernet/ZeroTier/Tailscale are never picked.
 	if name, idx, _ := pickActiveVPN(adapters, isAnyVirtual, checkNCSI, false); name != "" {
 		return name, idx
 	}
-	return keywordFallbackName, keywordFallbackIdx
+	// 4. Non-NCSI fallback is allowed only for RAS PPP adapters (IfType 23),
+	// never for Tailscale/WireGuard/generic "vpn" adapters without an exit route.
+	name, idx, _ := pickActiveVPN(adapters, isPPP, checkNCSI, true)
+	return name, idx
 }
 
 func pickActiveVPN(

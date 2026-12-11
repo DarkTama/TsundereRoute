@@ -753,6 +753,28 @@ func TestDetectVPNFromAdapters(t *testing.T) {
 			wantName:     "CloudflareWARP",
 			wantIfIndex:  31,
 		},
+		{
+			name: "Tailscale up without NCSI + best interface = physical is not chosen",
+			adapters: []routing.AdapterDetail{
+				{Name: "Wi-Fi", IfIndex: 12, IfType: 71, OperStatus: 1, IsVirtualOrTunnel: false},
+				{Name: "Tailscale", Description: "Tailscale Tunnel", IfIndex: 99, IfType: 53, OperStatus: 1, IsVirtualOrTunnel: true},
+				{Name: "WireGuard Tunnel", Description: "WireGuard", IfIndex: 88, IfType: 53, OperStatus: 1, IsVirtualOrTunnel: true},
+				{Name: "Corp VPN", Description: "OpenVPN Tap", IfIndex: 77, IfType: 6, OperStatus: 1, IsVirtualOrTunnel: true},
+			},
+			ncsiInternet: map[uint32]bool{},
+			wantName:     "",
+			wantIfIndex:  0,
+		},
+		{
+			name: "Tailscale with NCSI Internet (exit node) is chosen",
+			adapters: []routing.AdapterDetail{
+				{Name: "Wi-Fi", IfIndex: 12, IfType: 71, OperStatus: 1, IsVirtualOrTunnel: false},
+				{Name: "Tailscale", Description: "Tailscale Tunnel", IfIndex: 99, IfType: 53, OperStatus: 1, IsVirtualOrTunnel: true},
+			},
+			ncsiInternet: map[uint32]bool{99: true},
+			wantName:     "Tailscale",
+			wantIfIndex:  99,
+		},
 	}
 
 	for _, tc := range tests {
@@ -762,6 +784,64 @@ func TestDetectVPNFromAdapters(t *testing.T) {
 			})
 			if name != tc.wantName || idx != tc.wantIfIndex {
 				t.Fatalf("detectVPNFromAdapters() = (%q, %d), want (%q, %d)", name, idx, tc.wantName, tc.wantIfIndex)
+			}
+		})
+	}
+}
+
+func TestDetectVPNFromBestInterface_NoTailscaleWithoutNCSI(t *testing.T) {
+	tests := []struct {
+		name         string
+		bestIdx      uint32
+		bestErr      error
+		adapters     []routing.AdapterDetail
+		ncsiInternet map[uint32]bool
+		wantName     string
+		wantIfIndex  uint32
+	}{
+		{
+			name:    "Tailscale without NCSI + best interface = physical -> not chosen",
+			bestIdx: 12,
+			adapters: []routing.AdapterDetail{
+				{Name: "Wi-Fi", IfIndex: 12, IfType: 71, OperStatus: 1, IsVirtualOrTunnel: false},
+				{Name: "Tailscale", Description: "Tailscale Tunnel", IfIndex: 99, IfType: 53, OperStatus: 1, IsVirtualOrTunnel: true},
+			},
+			ncsiInternet: map[uint32]bool{},
+			wantName:     "",
+			wantIfIndex:  0,
+		},
+		{
+			name:    "Tailscale with NCSI Internet + best interface = physical -> chosen",
+			bestIdx: 12,
+			adapters: []routing.AdapterDetail{
+				{Name: "Wi-Fi", IfIndex: 12, IfType: 71, OperStatus: 1, IsVirtualOrTunnel: false},
+				{Name: "Tailscale", Description: "Tailscale Tunnel", IfIndex: 99, IfType: 53, OperStatus: 1, IsVirtualOrTunnel: true},
+			},
+			ncsiInternet: map[uint32]bool{99: true},
+			wantName:     "Tailscale",
+			wantIfIndex:  99,
+		},
+		{
+			name:    "RAS PPP without NCSI + best interface = physical -> chosen as fallback",
+			bestIdx: 12,
+			adapters: []routing.AdapterDetail{
+				{Name: "Wi-Fi", IfIndex: 12, IfType: 71, OperStatus: 1, IsVirtualOrTunnel: false},
+				{Name: "Tailscale", Description: "Tailscale Tunnel", IfIndex: 99, IfType: 53, OperStatus: 1, IsVirtualOrTunnel: true},
+				{Name: "Office Dialup", Description: "WAN Miniport (IKEv2)", IfIndex: 55, IfType: 23, OperStatus: 1, IsVirtualOrTunnel: true},
+			},
+			ncsiInternet: map[uint32]bool{},
+			wantName:     "Office Dialup",
+			wantIfIndex:  55,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			name, idx := detectVPNFromBestInterface(tc.bestIdx, tc.bestErr, 12, tc.adapters, func(ifIndex uint32) (bool, error) {
+				return tc.ncsiInternet[ifIndex], nil
+			})
+			if name != tc.wantName || idx != tc.wantIfIndex {
+				t.Fatalf("got (%q, %d), want (%q, %d)", name, idx, tc.wantName, tc.wantIfIndex)
 			}
 		})
 	}
