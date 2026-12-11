@@ -15,11 +15,6 @@ public sealed record ChartTargetSeries(
     Color Color,
     IReadOnlyList<PingSamplePoint> Samples);
 
-internal sealed record PingChartVpnMarker(
-    long TimestampMs,
-    string Label,
-    PingVpnMarkerKind Kind);
-
 internal sealed record PingChartScene(
     IReadOnlyList<ChartTargetSeries> Series,
     long StartMs,
@@ -30,8 +25,9 @@ internal sealed record PingChartScene(
     CultureInfo Culture,
     IReadOnlyList<IReadOnlyList<WifiSignalPoint>>? WifiSignalSegments = null,
     int? CurrentWifiSignalPercent = null,
-    IReadOnlyList<PingChartVpnMarker>? VpnMarkers = null,
-    IReadOnlyList<PingVpnSpan>? VpnSpans = null);
+    IReadOnlyList<PingVpnMarker>? VpnMarkers = null,
+    IReadOnlyList<PingVpnSpan>? VpnSpans = null,
+    Func<PingVpnCluster, string>? FormatVpnClusterLabel = null);
 
 internal sealed record PingChartStyle(
     Brush Grid,
@@ -65,7 +61,8 @@ internal static class PingChartRenderer
         double width,
         double height,
         PingChartScene scene,
-        PingChartStyle style)
+        PingChartStyle style,
+        IList<PingVpnCluster>? renderedVpnClusters = null)
     {
         List<PingChartHit> hits = new();
         long windowMs = Math.Max(1000L, scene.EndMs - scene.StartMs);
@@ -272,7 +269,7 @@ internal static class PingChartRenderer
         Canvas.SetTop(limitHost, Math.Max(0, limitY - style.FontSize - 8));
         plot.Children.Add(limitHost);
 
-        DrawVpnMarkers(plot, width, height, scene, style, X);
+        DrawVpnMarkers(plot, width, height, scene, style, X, renderedVpnClusters);
 
         return hits;
     }
@@ -317,87 +314,102 @@ internal static class PingChartRenderer
         double height,
         PingChartScene scene,
         PingChartStyle style,
-        Func<long, double> mapX)
+        Func<long, double> mapX,
+        IList<PingVpnCluster>? renderedClusters)
     {
         if (scene.VpnMarkers is not { Count: > 0 } markers)
         {
             return;
         }
 
-        double fontSize = Math.Max(10.0, style.FontSize - 1.0);
-        double pillHeight = fontSize + 6.0;
-        double lastRightRow0 = double.NegativeInfinity;
-        double lastRightRow1 = double.NegativeInfinity;
-
-        foreach (PingChartVpnMarker marker in markers)
+        IReadOnlyList<PingVpnCluster> clusters = PingVpnMarkers.ClusterMarkers(
+            markers,
+            scene.StartMs,
+            scene.EndMs,
+            width,
+            minGapPx: 90.0);
+        if (clusters.Count == 0)
         {
-            if (marker.TimestampMs < scene.StartMs || marker.TimestampMs > scene.EndMs)
+            return;
+        }
+
+        if (renderedClusters is not null)
+        {
+            foreach (PingVpnCluster cluster in clusters)
             {
-                continue;
+                renderedClusters.Add(cluster);
             }
+        }
 
-            double x = mapX(marker.TimestampMs);
-            Brush stroke = marker.Kind == PingVpnMarkerKind.Disconnected
-                ? (style.VpnOffMarker ?? style.Text)
-                : (style.VpnMarker ?? style.WifiSignal ?? style.Text);
+        Brush ClusterBrush(PingVpnMarkerKind kind) => kind == PingVpnMarkerKind.Disconnected
+            ? (style.VpnOffMarker ?? style.Text)
+            : (style.VpnMarker ?? style.WifiSignal ?? style.Text);
 
+        foreach (PingVpnCluster cluster in clusters)
+        {
+            double x = mapX(cluster.TimestampMs);
             plot.Children.Add(new Line
             {
                 X1 = x,
                 Y1 = 0,
                 X2 = x,
                 Y2 = height,
-                Stroke = stroke,
+                Stroke = ClusterBrush(cluster.VisualKind),
                 StrokeThickness = 1.2,
                 StrokeDashArray = new DoubleCollection { 4, 3 },
                 Opacity = 0.85
             });
+        }
 
-            if (string.IsNullOrWhiteSpace(marker.Label))
-            {
-                continue;
-            }
+        if (scene.FormatVpnClusterLabel is null)
+        {
+            return;
+        }
 
+        double fontSize = Math.Max(10.0, style.FontSize - 1.0);
+        double pillHeight = fontSize + 6.0;
+
+        Border BuildPill(string text, Brush brush)
+        {
             TextBlock labelText = new()
             {
-                Text = marker.Label,
+                Text = text,
                 FontSize = fontSize,
                 IsTextScaleFactorEnabled = style.ScaleText,
-                Foreground = stroke
+                Foreground = brush
             };
-            Border pill = new()
+            return new()
             {
                 Background = style.LabelBackground,
-                BorderBrush = stroke,
+                BorderBrush = brush,
                 BorderThickness = new Thickness(0.8),
                 CornerRadius = new CornerRadius(3),
                 Padding = new Thickness(5, 1, 5, 1),
                 Child = labelText
             };
-            pill.Measure(new Size(width, height));
-            double pillW = pill.DesiredSize.Width;
+        }
 
-            double left = Math.Clamp(x + 4.0, 4.0, Math.Max(4.0, width - pillW - 4.0));
-            double top = 4.0;
-            if (left < lastRightRow0 + 4.0)
-            {
-                if (left >= lastRightRow1 + 4.0)
-                {
-                    top = 4.0 + pillHeight + 3.0;
-                    lastRightRow1 = left + pillW;
-                }
-                else
-                {
-                    lastRightRow0 = left + pillW;
-                }
-            }
-            else
-            {
-                lastRightRow0 = left + pillW;
-            }
+        double MeasurePillWidth(string text)
+        {
+            Border probe = BuildPill(text, style.Text);
+            probe.Measure(new Size(width, height));
+            return probe.DesiredSize.Width;
+        }
 
-            Canvas.SetLeft(pill, left);
-            Canvas.SetTop(pill, top);
+        IReadOnlyList<PingVpnLabelPlacement> placements = PingVpnMarkers.LayoutLabels(
+            clusters,
+            scene.StartMs,
+            scene.EndMs,
+            width,
+            scene.FormatVpnClusterLabel,
+            MeasurePillWidth);
+
+        foreach (PingVpnLabelPlacement placement in placements)
+        {
+            PingVpnCluster cluster = clusters[placement.ClusterIndex];
+            Border pill = BuildPill(placement.Text, ClusterBrush(cluster.VisualKind));
+            Canvas.SetLeft(pill, placement.Left);
+            Canvas.SetTop(pill, 4.0 + placement.Row * (pillHeight + 3.0));
             plot.Children.Add(pill);
         }
     }

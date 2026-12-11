@@ -12,11 +12,14 @@ public sealed record LatencyReportInput(
     double HighPingMs,
     string ConnectionName,
     string AppVersion,
-    DateTimeOffset ExportedAt);
+    DateTimeOffset ExportedAt,
+    IReadOnlyList<PingVpnChange>? VpnChanges = null);
 
 public sealed record ReportChip(string Label, string Value, bool IsCritical);
 
 public sealed record ReportEventRow(string Range, string Duration, string Hosts);
+
+public sealed record ReportVpnEventRow(string Time, string Description, PingVpnMarkerKind Kind);
 
 /// <summary>Every text of the exported image, already localized.</summary>
 public sealed record LatencyReport(
@@ -33,7 +36,9 @@ public sealed record LatencyReport(
     string Footer,
     string Exported,
     string FileName,
-    string? WifiSignalLegend = null);
+    string? WifiSignalLegend = null,
+    string? VpnEventsTitle = null,
+    IReadOnlyList<ReportVpnEventRow>? VpnEvents = null);
 
 public static class LatencyReportBuilder
 {
@@ -98,6 +103,17 @@ public static class LatencyReportBuilder
             ? loc["PingTracer.Events.None"]
             : skipped > 0 ? Text("PingTracer.Events.Earlier", skipped) : null;
 
+        ReportVpnEventRow[] vpnRows = input.VpnChanges is { Count: > 0 } changes
+            ? PingVpnMarkers
+                .ComputeMarkers(changes, input.IntervalMs, input.StartMs, input.EndMs)
+                .TakeLast(MaxEventRows)
+                .Select(m => new ReportVpnEventRow(
+                    Clock(m.TimestampMs),
+                    PingVpnMarkers.FormatEventDescription(m, loc),
+                    m.Kind))
+                .ToArray()
+            : [];
+
         return new LatencyReport(
             Title: loc["Report.Title"],
             Subtitle: $"{LongDate(input.StartMs, culture, timeZone)} · {Clock(input.StartMs)}–{Clock(input.EndMs)}",
@@ -112,6 +128,8 @@ public static class LatencyReportBuilder
             Footer: Text("Report.Footer", input.AppVersion),
             Exported: Text("Report.Exported", input.ExportedAt.ToString("d MMM yyyy HH:mm:ss", culture)),
             FileName: FileName(input.ExportedAt),
-            WifiSignalLegend: loc["PingTracer.Chart.WifiSignal"]);
+            WifiSignalLegend: loc["PingTracer.Chart.WifiSignal"],
+            VpnEventsTitle: loc["PingTracer.VpnEvents.Title"],
+            VpnEvents: vpnRows);
     }
 }

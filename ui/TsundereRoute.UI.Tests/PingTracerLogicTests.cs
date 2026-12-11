@@ -685,4 +685,133 @@ public sealed class PingTracerLogicTests
         Assert.Equal(6, failCalls);
         Assert.Equal(unchecked((int)0x800401D6), last.HResult);
     }
+
+    [Fact]
+    public void VpnMarkers_ClusterMarkers_GroupsCloseTransitionsAndFormatsSummary()
+    {
+        Localizer en = new(osCultureProvider: () => new CultureInfo("en-US"));
+        Localizer id = new(osCultureProvider: () => new CultureInfo("id-ID"));
+
+        // Window [0..60_000] on 600px width => 1px per 100ms, 90px == 9_000ms.
+        PingVpnMarker[] markers =
+        [
+            new(5_000, string.Empty, "vpn kantor", PingVpnMarkerKind.Connected),
+            new(9_000, "vpn kantor", "CloudflareWARP", PingVpnMarkerKind.Switched),
+            new(14_000, "CloudflareWARP", string.Empty, PingVpnMarkerKind.Disconnected),
+            new(40_000, string.Empty, "CloudflareWARP", PingVpnMarkerKind.Connected)
+        ];
+
+        IReadOnlyList<PingVpnCluster> clusters = PingVpnMarkers.ClusterMarkers(
+            markers,
+            startMs: 0,
+            endMs: 60_000,
+            plotWidth: 600.0,
+            minGapPx: 90.0);
+
+        Assert.Equal(2, clusters.Count);
+        Assert.Equal(3, clusters[0].Items.Count);
+        Assert.Equal(5_000, clusters[0].TimestampMs);
+        Assert.Equal(PingVpnMarkerKind.Disconnected, clusters[0].VisualKind);
+        Assert.Equal("VPN \u00D73 \u2192 off", PingVpnMarkers.FormatClusterLabel(clusters[0], en));
+        Assert.Equal("VPN \u00D73 \u2192 mati", PingVpnMarkers.FormatClusterLabel(clusters[0], id));
+
+        Assert.Single(clusters[1].Items);
+        Assert.Equal("VPN on: CloudflareWARP", PingVpnMarkers.FormatClusterLabel(clusters[1], en));
+
+        IReadOnlyList<string> tipLines = PingVpnMarkers.FormatClusterTooltipLines(
+            clusters[0], en, CultureInfo.InvariantCulture, TimeZoneInfo.Utc);
+        Assert.Equal(
+            [
+                "00:00:05 \u00B7 Connected: vpn kantor",
+                "00:00:09 \u00B7 Switched: vpn kantor \u2192 CloudflareWARP",
+                "00:00:14 \u00B7 Disconnected"
+            ],
+            tipLines);
+    }
+
+    [Fact]
+    public void VpnMarkers_LayoutLabels_UsesTwoRowsNeverOverlapsAndTruncatesWithEllipsis()
+    {
+        Localizer en = new(osCultureProvider: () => new CultureInfo("en-US"));
+        double Measure(string text) => text.Length * 8.0 + 10.0;
+
+        PingVpnCluster[] clusters =
+        [
+            new([new(1_000, string.Empty, "EnterpriseOfficeWireGuardLongNameOne", PingVpnMarkerKind.Connected)], 1_000, PingVpnMarkerKind.Connected),
+            new([new(2_500, "EnterpriseOfficeWireGuardLongNameOne", "CloudflareWARP", PingVpnMarkerKind.Switched)], 2_500, PingVpnMarkerKind.Switched),
+            new([new(4_000, "CloudflareWARP", "AnotherVeryLongCorporateTunnelNameEnd", PingVpnMarkerKind.Switched)], 4_000, PingVpnMarkerKind.Switched)
+        ];
+
+        const double plotWidth = 360.0;
+        const double margin = 4.0;
+        const double gap = 6.0;
+
+        IReadOnlyList<PingVpnLabelPlacement> placements = PingVpnMarkers.LayoutLabels(
+            clusters,
+            startMs: 0,
+            endMs: 10_000,
+            plotWidth: plotWidth,
+            c => PingVpnMarkers.FormatClusterLabel(c, en),
+            Measure,
+            horizontalGap: gap,
+            margin: margin);
+
+        Assert.NotEmpty(placements);
+        Assert.All(placements, p =>
+        {
+            Assert.InRange(p.Row, 0, 1);
+            Assert.True(p.Left >= margin);
+            Assert.True(p.Left + p.Width <= plotWidth - margin + 0.01);
+        });
+        Assert.Contains(placements, p => p.Text.EndsWith("\u2026", StringComparison.Ordinal));
+
+        foreach (int row in new[] { 0, 1 })
+        {
+            List<PingVpnLabelPlacement> rowItems = placements.Where(p => p.Row == row).ToList();
+            for (int i = 1; i < rowItems.Count; i++)
+            {
+                Assert.True(rowItems[i - 1].Left + rowItems[i - 1].Width + gap <= rowItems[i].Left + 0.01);
+            }
+        }
+    }
+
+    [Fact]
+    public void ReportBuilder_BuildsAndOmitsVpnEventsSection()
+    {
+        Localizer en = new(osCultureProvider: () => new CultureInfo("en-US"));
+        Localizer id = new(osCultureProvider: () => new CultureInfo("id-ID"));
+        PingTargetSamples[] targets = [new("1.1.1.1", [new(1_000, 10, PingSampleStatus.Ok)])];
+
+        LatencyReport withoutVpn = LatencyReportBuilder.Build(
+            new LatencyReportInput(targets, 0, 60_000, 1_000, 100, "Wi-Fi", "0.2.1-dev", DateTimeOffset.UtcNow),
+            en, CultureInfo.InvariantCulture, TimeZoneInfo.Utc);
+        Assert.NotNull(withoutVpn.VpnEvents);
+        Assert.Empty(withoutVpn.VpnEvents);
+
+        PingVpnChange[] changes =
+        [
+            new(0, string.Empty),
+            new(5_000, "vpn kantor"),
+            new(15_000, "CloudflareWARP"),
+            new(25_000, string.Empty)
+        ];
+
+        LatencyReport withVpnEn = LatencyReportBuilder.Build(
+            new LatencyReportInput(targets, 0, 60_000, 1_000, 100, "Wi-Fi", "0.2.1-dev", DateTimeOffset.UtcNow, changes),
+            en, CultureInfo.InvariantCulture, TimeZoneInfo.Utc);
+        Assert.Equal("VPN events", withVpnEn.VpnEventsTitle);
+        Assert.Equal(3, withVpnEn.VpnEvents!.Count);
+        Assert.Equal("00:00:05", withVpnEn.VpnEvents[0].Time);
+        Assert.Equal("Connected: vpn kantor", withVpnEn.VpnEvents[0].Description);
+        Assert.Equal("Switched: vpn kantor \u2192 CloudflareWARP", withVpnEn.VpnEvents[1].Description);
+        Assert.Equal("Disconnected", withVpnEn.VpnEvents[2].Description);
+
+        LatencyReport withVpnId = LatencyReportBuilder.Build(
+            new LatencyReportInput(targets, 0, 60_000, 1_000, 100, "Wi-Fi", "0.2.1-dev", DateTimeOffset.UtcNow, changes),
+            id, CultureInfo.InvariantCulture, TimeZoneInfo.Utc);
+        Assert.Equal("Kejadian VPN", withVpnId.VpnEventsTitle);
+        Assert.Equal("Terhubung: vpn kantor", withVpnId.VpnEvents![0].Description);
+        Assert.Equal("Beralih: vpn kantor \u2192 CloudflareWARP", withVpnId.VpnEvents[1].Description);
+        Assert.Equal("Terputus", withVpnId.VpnEvents[2].Description);
+    }
 }

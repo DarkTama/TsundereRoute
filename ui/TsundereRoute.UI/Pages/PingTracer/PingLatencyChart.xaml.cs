@@ -23,6 +23,7 @@ public sealed partial class PingLatencyChart : UserControl
     private int? _currentWifiSignalPercent;
     private IReadOnlyList<PingVpnMarker> _vpnMarkers = Array.Empty<PingVpnMarker>();
     private IReadOnlyList<PingVpnSpan> _vpnSpans = Array.Empty<PingVpnSpan>();
+    private IReadOnlyList<PingVpnCluster> _renderedVpnClusters = Array.Empty<PingVpnCluster>();
     private IReadOnlyList<PingChartHit> _hits = Array.Empty<PingChartHit>();
     private long _windowMs = 5L * 60L * 1000L;
     private long _nowMs;
@@ -94,6 +95,7 @@ public sealed partial class PingLatencyChart : UserControl
         XAxisCanvas.Children.Clear();
         LegendPanel.Children.Clear();
         _hits = Array.Empty<PingChartHit>();
+        _renderedVpnClusters = Array.Empty<PingVpnCluster>();
 
         if (_localizer is null)
         {
@@ -138,12 +140,10 @@ public sealed partial class PingLatencyChart : UserControl
         double height = PlotCanvas.ActualHeight;
         if (width >= 10 && height >= 10)
         {
-            IReadOnlyList<PingChartVpnMarker> chartVpnMarkers = _vpnMarkers
-                .Select(m => new PingChartVpnMarker(m.TimestampMs, PingVpnMarkers.FormatMarkerLabel(m, _localizer), m.Kind))
-                .ToArray();
             Brush vpnBrush = new SolidColorBrush(isDark ? Color.FromArgb(255, 96, 165, 250) : Color.FromArgb(255, 37, 99, 235));
             Brush vpnTint = new SolidColorBrush(isDark ? Color.FromArgb(255, 96, 165, 250) : Color.FromArgb(255, 37, 99, 235));
             Brush vpnOffBrush = Resource("TextFillColorSecondaryBrush");
+            ILocalizer loc = _localizer;
 
             PingChartScene scene = new(
                 _series,
@@ -155,8 +155,9 @@ public sealed partial class PingLatencyChart : UserControl
                 CultureInfo.CurrentCulture,
                 _wifiSignalSegments,
                 latestWifiPct,
-                chartVpnMarkers,
-                _vpnSpans);
+                _vpnMarkers,
+                _vpnSpans,
+                cluster => PingVpnMarkers.FormatClusterLabel(cluster, loc));
             PingChartStyle style = new(
                 Resource("DividerStrokeColorDefaultBrush"),
                 Resource("TextFillColorSecondaryBrush"),
@@ -170,7 +171,9 @@ public sealed partial class PingLatencyChart : UserControl
                 VpnMarker: vpnBrush,
                 VpnOffMarker: vpnOffBrush,
                 VpnTint: vpnTint);
-            _hits = PingChartRenderer.Draw(PlotCanvas, YAxisCanvas, XAxisCanvas, width, height, scene, style);
+            List<PingVpnCluster> clusters = [];
+            _hits = PingChartRenderer.Draw(PlotCanvas, YAxisCanvas, XAxisCanvas, width, height, scene, style, clusters);
+            _renderedVpnClusters = clusters;
 
             if (showWifiLane)
             {
@@ -234,6 +237,20 @@ public sealed partial class PingLatencyChart : UserControl
                 .ToList();
 
         double plotWidth = PlotCanvas.ActualWidth;
+        if (!_pointerInSignalLane && _renderedVpnClusters.Count > 0 && plotWidth >= 10)
+        {
+            long windowMs = Math.Max(1000L, _windowMs);
+            long startMs = _nowMs - windowMs;
+            foreach (PingVpnCluster cluster in _renderedVpnClusters)
+            {
+                double x = Math.Clamp((double)(cluster.TimestampMs - startMs) / windowMs, 0.0, 1.0) * plotWidth;
+                if (Math.Abs(pointer.X - x) <= HitDistance)
+                {
+                    lines.AddRange(PingVpnMarkers.FormatClusterTooltipLines(cluster, _localizer, CultureInfo.CurrentCulture));
+                }
+            }
+        }
+
         if (_wifiSignalSegments.Count > 0 && plotWidth >= 10)
         {
             long windowMs = Math.Max(1000L, _windowMs);

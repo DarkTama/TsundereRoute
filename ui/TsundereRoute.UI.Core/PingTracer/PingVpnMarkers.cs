@@ -22,6 +22,18 @@ public sealed record PingVpnSpan(
     long EndMs,
     string Vpn);
 
+public sealed record PingVpnCluster(
+    IReadOnlyList<PingVpnMarker> Items,
+    long TimestampMs,
+    PingVpnMarkerKind VisualKind);
+
+public sealed record PingVpnLabelPlacement(
+    int ClusterIndex,
+    string Text,
+    double Left,
+    int Row,
+    double Width);
+
 public static class PingVpnMarkers
 {
     /// <summary>
@@ -162,6 +174,233 @@ public static class PingVpnMarkers
             PingVpnMarkerKind.Switched => string.Format(CultureInfo.CurrentCulture, localizer["PingTracer.Chart.VpnSwitch"], marker.FromVpn, marker.ToVpn),
             _ => marker.ToVpn
         };
+
+    public static string FormatClusterLabel(PingVpnCluster cluster, ILocalizer localizer)
+    {
+        if (cluster.Items.Count == 1)
+        {
+            return FormatMarkerLabel(cluster.Items[0], localizer);
+        }
+
+        string lastVpn = cluster.Items[^1].ToVpn;
+        string finalState = string.IsNullOrEmpty(lastVpn)
+            ? localizer["PingTracer.Chart.VpnStateOff"]
+            : lastVpn;
+        return string.Format(CultureInfo.CurrentCulture, localizer["PingTracer.Chart.VpnCluster"], cluster.Items.Count, finalState);
+    }
+
+    public static string FormatEventDescription(PingVpnMarker marker, ILocalizer localizer) =>
+        marker.Kind switch
+        {
+            PingVpnMarkerKind.Connected => string.Format(CultureInfo.CurrentCulture, localizer["PingTracer.VpnEvents.Connected"], marker.ToVpn),
+            PingVpnMarkerKind.Disconnected => localizer["PingTracer.VpnEvents.Disconnected"],
+            PingVpnMarkerKind.Switched => string.Format(CultureInfo.CurrentCulture, localizer["PingTracer.VpnEvents.Switched"], marker.FromVpn, marker.ToVpn),
+            _ => marker.ToVpn
+        };
+
+    public static IReadOnlyList<string> FormatClusterTooltipLines(
+        PingVpnCluster cluster,
+        ILocalizer localizer,
+        CultureInfo culture,
+        TimeZoneInfo? timeZone = null)
+    {
+        List<string> lines = new(cluster.Items.Count);
+        foreach (PingVpnMarker item in cluster.Items)
+        {
+            string clock = PingTimeAxis.FormatClock(item.TimestampMs, culture, timeZone);
+            lines.Add($"{clock} \u00B7 {FormatEventDescription(item, localizer)}");
+        }
+        return lines;
+    }
+
+    public static IReadOnlyList<PingVpnCluster> ClusterMarkers(
+        IReadOnlyList<PingVpnMarker> markers,
+        long startMs,
+        long endMs,
+        double plotWidth,
+        double minGapPx = 90.0)
+    {
+        if (markers.Count == 0 || plotWidth <= 0.0)
+        {
+            return [];
+        }
+
+        long windowMs = Math.Max(1000L, endMs - startMs);
+        double MapX(long ms) => Math.Clamp((double)(ms - startMs) / windowMs, 0.0, 1.0) * plotWidth;
+
+        List<PingVpnMarker> visible = markers
+            .Where(m => m.TimestampMs >= startMs && m.TimestampMs <= endMs)
+            .OrderBy(m => m.TimestampMs)
+            .ToList();
+
+        if (visible.Count == 0)
+        {
+            return [];
+        }
+
+        List<PingVpnCluster> clusters = [];
+        List<PingVpnMarker> current = [visible[0]];
+        double lastX = MapX(visible[0].TimestampMs);
+
+        for (int i = 1; i < visible.Count; i++)
+        {
+            double x = MapX(visible[i].TimestampMs);
+            if (x - lastX < minGapPx)
+            {
+                current.Add(visible[i]);
+                lastX = x;
+                continue;
+            }
+
+            clusters.Add(BuildCluster(current));
+            current = [visible[i]];
+            lastX = x;
+        }
+
+        clusters.Add(BuildCluster(current));
+        return clusters;
+    }
+
+    private static PingVpnCluster BuildCluster(List<PingVpnMarker> items)
+    {
+        PingVpnMarkerKind kind = items.Count == 1
+            ? items[0].Kind
+            : string.IsNullOrEmpty(items[^1].ToVpn)
+                ? PingVpnMarkerKind.Disconnected
+                : PingVpnMarkerKind.Connected;
+        return new PingVpnCluster(items.ToArray(), items[0].TimestampMs, kind);
+    }
+
+    public static string TruncateWithEllipsis(
+        string text,
+        Func<string, double> measureWidth,
+        double maxWidth)
+    {
+        if (string.IsNullOrEmpty(text) || maxWidth <= 0.0)
+        {
+            return string.Empty;
+        }
+
+        if (measureWidth(text) <= maxWidth)
+        {
+            return text;
+        }
+
+        const string ellipsis = "\u2026";
+        if (measureWidth(ellipsis) > maxWidth)
+        {
+            return string.Empty;
+        }
+
+        int lo = 0;
+        int hi = text.Length - 1;
+        string best = ellipsis;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) / 2;
+            string candidate = text[..mid].TrimEnd() + ellipsis;
+            if (measureWidth(candidate) <= maxWidth)
+            {
+                best = candidate;
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>
+    /// Places cluster labels left-to-right across up to 2 rows without horizontal overlap,
+    /// shifting left near the right plot edge or truncating with an ellipsis if needed.
+    /// </summary>
+    public static IReadOnlyList<PingVpnLabelPlacement> LayoutLabels(
+        IReadOnlyList<PingVpnCluster> clusters,
+        long startMs,
+        long endMs,
+        double plotWidth,
+        Func<PingVpnCluster, string> formatLabel,
+        Func<string, double> measureWidth,
+        double horizontalGap = 6.0,
+        double margin = 4.0)
+    {
+        if (clusters.Count == 0 || plotWidth <= margin * 2.0)
+        {
+            return [];
+        }
+
+        long windowMs = Math.Max(1000L, endMs - startMs);
+        double maxRight = plotWidth - margin;
+        double[] rowRight = { margin - horizontalGap, margin - horizontalGap };
+        List<PingVpnLabelPlacement> placements = new(clusters.Count);
+
+        for (int i = 0; i < clusters.Count; i++)
+        {
+            string fullText = formatLabel(clusters[i]);
+            if (string.IsNullOrWhiteSpace(fullText))
+            {
+                continue;
+            }
+
+            double x = Math.Clamp((double)(clusters[i].TimestampMs - startMs) / windowMs, 0.0, 1.0) * plotWidth;
+            double desiredLeft = Math.Clamp(x + 4.0, margin, maxRight);
+            double fullWidth = measureWidth(fullText);
+
+            double minLeft0 = Math.Max(margin, rowRight[0] + horizontalGap);
+            double minLeft1 = Math.Max(margin, rowRight[1] + horizontalGap);
+
+            int row;
+            double minLeftForRow;
+            if (desiredLeft >= minLeft0)
+            {
+                row = 0;
+                minLeftForRow = minLeft0;
+            }
+            else if (desiredLeft >= minLeft1)
+            {
+                row = 1;
+                minLeftForRow = minLeft1;
+            }
+            else if (minLeft0 <= minLeft1)
+            {
+                row = 0;
+                minLeftForRow = minLeft0;
+            }
+            else
+            {
+                row = 1;
+                minLeftForRow = minLeft1;
+            }
+
+            if (minLeftForRow >= maxRight)
+            {
+                continue;
+            }
+
+            double left = Math.Max(desiredLeft, minLeftForRow);
+            // If near the right edge and space remains to the left on this row, pull left so the label stays readable.
+            if (left + fullWidth > maxRight && minLeftForRow < left)
+            {
+                left = Math.Max(minLeftForRow, maxRight - fullWidth);
+            }
+
+            double availableWidth = maxRight - left;
+            string fitted = TruncateWithEllipsis(fullText, measureWidth, availableWidth);
+            if (string.IsNullOrEmpty(fitted))
+            {
+                continue;
+            }
+
+            double fittedWidth = measureWidth(fitted);
+            rowRight[row] = left + fittedWidth;
+            placements.Add(new PingVpnLabelPlacement(i, fitted, left, row, fittedWidth));
+        }
+
+        return placements;
+    }
 }
 
 /// <summary>Maintains chronological VPN transitions across initial history loads and SSE deltas.</summary>

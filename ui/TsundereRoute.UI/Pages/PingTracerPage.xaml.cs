@@ -827,6 +827,7 @@ public sealed partial class PingTracerPage : Page
                     _seriesBuffer.GetSamples(target.Id, sinceMs).ToArray()))
                 .ToArray();
 
+            IReadOnlyList<PingVpnChange> vpnChanges = _vpnTransitions.GetChanges();
             LatencyReport report = LatencyReportBuilder.Build(
                 new LatencyReportInput(
                     ToTargetSamples(series),
@@ -836,17 +837,15 @@ public sealed partial class PingTracerPage : Page
                     HighPingLimitMs,
                     LatencyReportBuilder.ConnectionName(_services.SummaryStore.Summary, loc),
                     AppVersion.Of(typeof(PingTracerPage).Assembly),
-                    DateTimeOffset.Now),
+                    DateTimeOffset.Now,
+                    vpnChanges),
                 loc,
                 culture);
             IReadOnlyList<IReadOnlyList<WifiSignalPoint>> reportWifiSegments = _showWifiSignal
                 ? WifiSignalSeries.ExtractSegments(series.Select(s => s.Samples), sinceMs, nowMs, IntervalMs)
                 : [];
-            IReadOnlyList<PingVpnChange> vpnChanges = _vpnTransitions.GetChanges();
-            IReadOnlyList<PingChartVpnMarker> reportVpnMarkers = PingVpnMarkers
-                .ComputeMarkers(vpnChanges, IntervalMs, sinceMs, nowMs)
-                .Select(m => new PingChartVpnMarker(m.TimestampMs, PingVpnMarkers.FormatMarkerLabel(m, loc), m.Kind))
-                .ToArray();
+            IReadOnlyList<PingVpnMarker> reportVpnMarkers = PingVpnMarkers
+                .ComputeMarkers(vpnChanges, IntervalMs, sinceMs, nowMs);
             IReadOnlyList<PingVpnSpan> reportVpnSpans = PingVpnMarkers.ComputeSpans(vpnChanges, IntervalMs, sinceMs, nowMs);
             PingChartScene scene = new(
                 series,
@@ -859,7 +858,8 @@ public sealed partial class PingTracerPage : Page
                 reportWifiSegments,
                 _showWifiSignal ? _currentStatus?.WifiSignalPercent : null,
                 reportVpnMarkers,
-                reportVpnSpans);
+                reportVpnSpans,
+                cluster => PingVpnMarkers.FormatClusterLabel(cluster, loc));
 
             using InMemoryRandomAccessStream png =
                 await LatencyReportImage.RenderPngAsync(ReportHost, report, scene, isDark);

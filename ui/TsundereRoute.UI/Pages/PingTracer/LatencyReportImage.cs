@@ -295,6 +295,24 @@ internal static class LatencyReportImage
         Add(chart, xAxis, 1);
         page.Children.Add(chart);
 
+        if (report.VpnEvents is { Count: > 0 } vpnEvents)
+        {
+            StackPanel vpnSection = new() { Spacing = 5 };
+            vpnSection.Children.Add(Text(report.VpnEventsTitle ?? string.Empty, 15, p.Ink, bold: true));
+            foreach (ReportVpnEventRow row in vpnEvents)
+            {
+                Grid line = Columns(new GridLength(90), new GridLength(1, GridUnitType.Star));
+                Brush timeBrush = row.Kind == PingVpnMarkerKind.Disconnected ? p.Muted : p.VpnMarker;
+                Add(line, Text(row.Time, 14, timeBrush, bold: true), 0);
+                TextBlock desc = Text(row.Description, 14, p.Muted);
+                desc.TextWrapping = TextWrapping.Wrap;
+                Add(line, desc, 1);
+                vpnSection.Children.Add(line);
+            }
+
+            page.Children.Add(vpnSection);
+        }
+
         StackPanel events = new() { Spacing = 5 };
         events.Children.Add(Text(report.EventsTitle, 15, p.Ink, bold: true));
         if (report.EventsNote is not null)
