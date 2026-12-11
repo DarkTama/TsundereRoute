@@ -18,6 +18,7 @@ import (
 	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/pingmon"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
+	"github.com/DarkTama/TsundereRoute/internal/trace"
 	"github.com/DarkTama/TsundereRoute/internal/wifi"
 )
 
@@ -37,6 +38,7 @@ type Server struct {
 	save       func() error
 	activeUser func() string
 	hub        *notify.Hub
+	tracer     *trace.Manager
 }
 
 // Option configures optional Server settings.
@@ -95,6 +97,13 @@ func WithActiveUser(fn func() string) Option {
 func WithNotifications(hub *notify.Hub) Option {
 	return func(s *Server) {
 		s.hub = hub
+	}
+}
+
+// WithTracer attaches the Traceroute / MTR manager for /api/trace/* endpoints.
+func WithTracer(t *trace.Manager) Option {
+	return func(s *Server) {
+		s.tracer = t
 	}
 }
 
@@ -192,6 +201,12 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/pingmon/preset/save", s.handlePingMonPresetSave)
 	mux.HandleFunc("/api/pingmon/preset/delete", s.handlePingMonPresetDelete)
 	mux.HandleFunc("/api/pingmon/export.csv", s.handlePingMonExportCSV)
+
+	// Traceroute / MTR API
+	mux.HandleFunc("/api/trace/start", s.handleTraceStart)
+	mux.HandleFunc("/api/trace/stop", s.handleTraceStop)
+	mux.HandleFunc("/api/trace/status", s.handleTraceStatus)
+	mux.HandleFunc("/api/trace/stream", s.handleTraceStream)
 }
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
