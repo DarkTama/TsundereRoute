@@ -7,18 +7,15 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
-### Added
-
-- Traceroute / MTR page with per-adapter parallel traces, packet-loss origin verdict, and copyable text/image reports for ISPs.
-- Daily per-link outage history (`GET /api/history?days=7`, 30-day persistence in `outage-history.json`) with a Dashboard "Today" summary card and 7-day table.
-- Ping Tracer samples the connected Wi-Fi signal quality (0–100%, at most once per second) and plots it as a toggleable muted secondary series with a right-hand percentage axis, legend/tooltip readout, history/stream fields, and trailing CSV column (`wifi_signal_percent`).
-- Hold notifications while a full-screen game or presentation is active and show one summary afterward (with a "Hold notifications while a game is full screen" setting, on by default).
-
-## [0.1.1] - 2026-12-11
+## [0.2.0] - 2026-12-11
 
 ### Added
 
 - Wi-Fi-only mode for PCs without an Ethernet port: choose "None (Wi-Fi only)" as the primary adapter. A fresh install on such a PC selects it automatically; saved settings are not changed.
+- Traceroute / MTR page with per-adapter parallel traces, packet-loss origin verdict, and copyable text/image reports for ISPs.
+- Daily per-link outage history (`GET /api/history?days=7`, 30-day persistence in `outage-history.json`) with a Dashboard "Today" summary card and 7-day table.
+- Ping Tracer shows the connected Wi-Fi signal quality (0–100%, sampled at most once per second) in a colour-coded lane under the latency chart, with a "Show Wi-Fi signal" toggle, history/stream fields, and a trailing CSV column (`wifi_signal_percent`).
+- Hold notifications while a full-screen game or presentation is active and show one summary afterward (with a "Hold notifications while a game is full screen" setting, on by default).
 
 ### Fixed
 
@@ -61,6 +58,6 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 - Console windows of child processes are hidden, so launching network commands no longer flashes terminal windows.
 
-[Unreleased]: https://github.com/DarkTama/TsundereRoute/compare/v0.1.1...HEAD
-[0.1.1]: https://github.com/DarkTama/TsundereRoute/compare/v0.1.0...v0.1.1
+[Unreleased]: https://github.com/DarkTama/TsundereRoute/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/DarkTama/TsundereRoute/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/DarkTama/TsundereRoute/releases/tag/v0.1.0
