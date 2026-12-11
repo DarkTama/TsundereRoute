@@ -57,6 +57,7 @@ public sealed partial class SettingsPage : Page
         UpdateResponsiveLayout(ActualWidth);
 
         SyncAutostartToggle();
+        HoldFullscreenToggleSwitch.IsOn = _services.Notifications.HoldDuringFullscreen;
         AutoUpdateToggleSwitch.IsOn = _services.Updates.AutoCheck;
 
         await _viewModel.LoadAsync();
@@ -107,6 +108,14 @@ public sealed partial class SettingsPage : Page
             FeedbackInfoBar.Message = _services.Localizer.Format("Settings.AutostartError", ex.Message);
             FeedbackInfoBar.IsOpen = true;
             SyncAutostartToggle();
+        }
+    }
+
+    private void HoldFullscreenToggleSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_services is not null && HoldFullscreenToggleSwitch.IsOn != _services.Notifications.HoldDuringFullscreen)
+        {
+            _services.Notifications.HoldDuringFullscreen = HoldFullscreenToggleSwitch.IsOn;
         }
     }
 
@@ -275,6 +284,8 @@ public sealed partial class SettingsPage : Page
         ToastCard.Description = loc["Settings.ToastDescription"];
         RecoveryNotifyCard.Header = loc["Settings.RecoveryNotifyLabel"];
         RecoveryNotifyCard.Description = loc["Settings.RecoveryNotifyDescription"];
+        HoldFullscreenCard.Header = loc["Settings.HoldFullscreenLabel"];
+        HoldFullscreenCard.Description = loc["Settings.HoldFullscreenDescription"];
         TsundereQuotesCard.Header = loc["Settings.TsundereQuotesLabel"];
         TsundereQuotesCard.Description = loc["Settings.TsundereQuotesDescription"];
         AutostartCard.Header = loc["Settings.AutostartLabel"];
@@ -1106,6 +1117,7 @@ public sealed partial class SettingsPage : Page
         {
             // The widget stays open across a save, so it is told directly.
             App.CurrentApp?.Services.NotifyHighPingLimitSaved((int)_viewModel.HighPingMs);
+            App.CurrentApp?.Services.SummaryStore.SetTsundereQuotesEnabled(_viewModel.TsundereQuotes);
         }
 
         SyncAllControlsFromViewModel();

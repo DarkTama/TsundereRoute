@@ -7,6 +7,10 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Hold notifications while a full-screen game or presentation is active and show one summary afterward (with a "Hold notifications while a game is full screen" setting, on by default).
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

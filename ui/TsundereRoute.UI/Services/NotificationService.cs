@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
 using Microsoft.Windows.AppNotifications;
 using Microsoft.Windows.AppNotifications.Builder;
 using TsundereRoute.UI.Core.Models;
+using TsundereRoute.UI.Core.Notifications;
 
 namespace TsundereRoute.UI.Services;
 
@@ -19,12 +21,37 @@ public sealed class NotificationService : IDisposable
     private const int SmRemoteSession = 0x1000;
 
     private readonly AppServices _services;
+    private readonly NotificationGate _gate;
+    private readonly DispatcherQueueTimer _pollTimer;
     private bool _registered;
     private bool _disposed;
 
-    public NotificationService(AppServices services)
+    public NotificationService(AppServices services, DispatcherQueue dispatcherQueue)
     {
         _services = services;
+        _gate = new NotificationGate(new ShellUserNotificationStateProvider(), services.Localizer)
+        {
+            HoldDuringFullscreen = services.WindowStateStore.LoadNotificationPreferences().HoldDuringFullscreen
+        };
+
+        _pollTimer = dispatcherQueue.CreateTimer();
+        _pollTimer.Interval = NotificationGate.DefaultPollInterval;
+        _pollTimer.IsRepeating = true;
+        _pollTimer.Tick += OnPollTimerTick;
+    }
+
+    public bool HoldDuringFullscreen
+    {
+        get => _gate.HoldDuringFullscreen;
+        set
+        {
+            _services.WindowStateStore.UpdateNotificationPreferences(prefs => prefs with { HoldDuringFullscreen = value });
+            _gate.HoldDuringFullscreen = value;
+            if (!value)
+            {
+                _services.UiDispatcher.TryEnqueue(PollAndDisplay);
+            }
+        }
     }
 
     public void Start()
@@ -125,11 +152,69 @@ public sealed class NotificationService : IDisposable
     {
         _services.UiDispatcher.TryEnqueue(() =>
         {
-            if (!_disposed && IsSessionInUse())
+            if (_disposed || !IsSessionInUse())
             {
-                Show(notification);
+                return;
             }
+
+            IReadOnlyList<BackendNotification> toShow = _gate.Submit(
+                notification,
+                _services.SummaryStore.Summary,
+                _services.SummaryStore.TsundereQuotesEnabled);
+            DisplayAll(toShow);
+            SyncPollTimer();
         });
+    }
+
+    private void OnPollTimerTick(DispatcherQueueTimer sender, object args) => PollAndDisplay();
+
+    private void PollAndDisplay()
+    {
+        if (_disposed)
+        {
+            _pollTimer.Stop();
+            return;
+        }
+
+        if (!_gate.HasHeldNotifications)
+        {
+            _pollTimer.Stop();
+            return;
+        }
+
+        if (!IsSessionInUse())
+        {
+            return;
+        }
+
+        IReadOnlyList<BackendNotification> toShow = _gate.Poll(
+            _services.SummaryStore.Summary,
+            _services.SummaryStore.TsundereQuotesEnabled);
+        DisplayAll(toShow);
+        SyncPollTimer();
+    }
+
+    private void DisplayAll(IReadOnlyList<BackendNotification> notifications)
+    {
+        foreach (BackendNotification item in notifications)
+        {
+            Show(item);
+        }
+    }
+
+    private void SyncPollTimer()
+    {
+        if (_gate.HasHeldNotifications)
+        {
+            if (!_pollTimer.IsRunning)
+            {
+                _pollTimer.Start();
+            }
+        }
+        else if (_pollTimer.IsRunning)
+        {
+            _pollTimer.Stop();
+        }
     }
 
     private void Show(BackendNotification notification)
@@ -201,6 +286,8 @@ public sealed class NotificationService : IDisposable
         }
 
         _disposed = true;
+        _pollTimer.Stop();
+        _pollTimer.Tick -= OnPollTimerTick;
         _services.SummaryStore.NotificationReceived -= OnNotificationReceived;
         if (_registered)
         {
