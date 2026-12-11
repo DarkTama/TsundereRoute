@@ -7,6 +7,10 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Ping Tracer samples the connected Wi-Fi signal quality (0–100%, at most once per second) and plots it as a toggleable muted secondary series with a right-hand percentage axis, legend/tooltip readout, history/stream fields, and trailing CSV column (`wifi_signal_percent`).
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

@@ -146,3 +146,12 @@ The service has no desktop, so it publishes notifications and the UI shows them 
 - Notifications are not replayed: one published while no UI is connected is lost.
 - `enable_windows_toast`, `toast_cooldown_sec` and `notify_on_recovery` are applied by the backend.
 - In `auto` mode, the recovery notification (primary is back) must not offer a "switch back to cable" button, because auto mode switches back by itself.
+
+## Ping Tracer Wi-Fi signal extensions
+
+- `GET /api/pingmon/status` and `status` in `GET /api/pingmon/stream`:
+  - Optional `wifi_signal_percent` (`int`, `0..100`) on the `Status` object when Ping Tracer is running and a Wi-Fi adapter is connected; omitted when disconnected or stopped.
+- `GET /api/pingmon/history` and `delta` in `GET /api/pingmon/stream`:
+  - Each sample tuple is `[t_ms, rtt_ms, status_code]` when no Wi-Fi connection is active, or `[t_ms, rtt_ms, status_code, wifi_signal_percent]` when connected.
+- Daily CSV log (`pingtracer-YYYY-MM-DD.csv`) and `GET /api/pingmon/export.csv`:
+  - Appends `wifi_signal_percent` as the final column (`0..100`, empty when no Wi-Fi connection is active).
