@@ -72,6 +72,58 @@ public static class DashboardFormatting
         };
     }
 
+    public static bool ShouldShowVpnBadge(InterfaceStats? stats) =>
+        stats is not null &&
+        string.Equals(stats.ProbeMode, "vpn_fallback", StringComparison.OrdinalIgnoreCase) &&
+        !string.IsNullOrWhiteSpace(stats.VpnDetected);
+
+    public static InterfaceStats? GetActiveLinkStats(SummarySnapshot? summary, EngineStatus? status)
+    {
+        if (summary is null || status is null)
+        {
+            return null;
+        }
+
+        return summary.ActiveLink.ToLowerInvariant() switch
+        {
+            ActiveLinkKind.Primary => status.Primary,
+            ActiveLinkKind.Secondary => status.Secondary,
+            _ => null
+        };
+    }
+
+    public static string GetVpnBadgeText(ILocalizer localizer, InterfaceStats? stats)
+    {
+        ArgumentNullException.ThrowIfNull(localizer);
+        return ShouldShowVpnBadge(stats)
+            ? localizer.Format("Dashboard.VpnBadge", stats!.VpnDetected.Trim())
+            : string.Empty;
+    }
+
+    public static string GetVpnTooltipText(ILocalizer localizer, InterfaceStats? stats)
+    {
+        ArgumentNullException.ThrowIfNull(localizer);
+        return ShouldShowVpnBadge(stats)
+            ? localizer.Format("Dashboard.VpnTooltip", stats!.VpnDetected.Trim())
+            : string.Empty;
+    }
+
+    public static string GetLinkLatencyLabel(ILocalizer localizer, InterfaceStats? stats)
+    {
+        ArgumentNullException.ThrowIfNull(localizer);
+        return ShouldShowVpnBadge(stats)
+            ? localizer["Dashboard.Link.GatewayLatencyVpn"]
+            : localizer["Dashboard.Link.LastLatency"];
+    }
+
+    public static string GetHeroLatencyLabel(ILocalizer localizer, InterfaceStats? activeStats)
+    {
+        ArgumentNullException.ThrowIfNull(localizer);
+        return ShouldShowVpnBadge(activeStats)
+            ? localizer["Dashboard.Link.GatewayLatencyVpn"]
+            : localizer["Dashboard.Latency"];
+    }
+
     public static string FormatDowntime(long totalSeconds)
     {
         if (totalSeconds <= 0)

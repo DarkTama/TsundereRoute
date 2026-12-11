@@ -252,4 +252,47 @@ public sealed class DashboardLogicTests
     {
         Assert.Equal(expected, DashboardFormatting.FormatDowntime(seconds));
     }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("direct", "vpn kantor", false)]
+    [InlineData("vpn_fallback", "", false)]
+    [InlineData("vpn_fallback", "   ", false)]
+    [InlineData("vpn_fallback", "vpn kantor", true)]
+    [InlineData("VPN_FALLBACK", "CloudflareWARP", true)]
+    public void ShouldShowVpnBadge_RequiresVpnFallbackAndNonEmptyName(string? probeMode, string? vpnDetected, bool expected)
+    {
+        InterfaceStats? stats = probeMode is null
+            ? null
+            : new InterfaceStats { ProbeMode = probeMode, VpnDetected = vpnDetected ?? string.Empty };
+
+        Assert.Equal(expected, DashboardFormatting.ShouldShowVpnBadge(stats));
+    }
+
+    [Fact]
+    public void VpnBadgeTextAndLatencyLabels_FollowProbeModeAndLanguage()
+    {
+        Localizer loc = new(osCultureProvider: () => new CultureInfo("en-US"));
+        InterfaceStats vpnStats = new() { ProbeMode = "vpn_fallback", VpnDetected = "vpn kantor" };
+        InterfaceStats directStats = new() { ProbeMode = "direct", VpnDetected = string.Empty };
+
+        Assert.Equal("VPN: vpn kantor", DashboardFormatting.GetVpnBadgeText(loc, vpnStats));
+        Assert.Contains("vpn kantor", DashboardFormatting.GetVpnTooltipText(loc, vpnStats));
+        Assert.Equal("Gateway latency (VPN)", DashboardFormatting.GetLinkLatencyLabel(loc, vpnStats));
+        Assert.Equal("Gateway latency (VPN)", DashboardFormatting.GetHeroLatencyLabel(loc, vpnStats));
+
+        Assert.Equal(string.Empty, DashboardFormatting.GetVpnBadgeText(loc, directStats));
+        Assert.Equal(string.Empty, DashboardFormatting.GetVpnTooltipText(loc, directStats));
+        Assert.Equal("Last latency", DashboardFormatting.GetLinkLatencyLabel(loc, directStats));
+        Assert.Equal("Latency", DashboardFormatting.GetHeroLatencyLabel(loc, directStats));
+
+        EngineStatus status = new() { Primary = directStats, Secondary = vpnStats };
+        Assert.Same(vpnStats, DashboardFormatting.GetActiveLinkStats(new SummarySnapshot { ActiveLink = ActiveLinkKind.Secondary }, status));
+        Assert.Same(directStats, DashboardFormatting.GetActiveLinkStats(new SummarySnapshot { ActiveLink = ActiveLinkKind.Primary }, status));
+        Assert.Null(DashboardFormatting.GetActiveLinkStats(new SummarySnapshot { ActiveLink = ActiveLinkKind.None }, status));
+
+        loc.SetLanguage("id");
+        Assert.Equal("Latensi gateway (VPN)", DashboardFormatting.GetLinkLatencyLabel(loc, vpnStats));
+        Assert.Equal("Latensi terakhir", DashboardFormatting.GetLinkLatencyLabel(loc, directStats));
+    }
 }

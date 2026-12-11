@@ -143,20 +143,45 @@
                                         Style="{StaticResource SubtitleTextBlockStyle}"
                                         TextTrimming="CharacterEllipsis"
                                         VerticalAlignment="Center" />
-                                    <Border
-                                        x:Name="HeroSsidBadge"
+                                    <StackPanel
                                         Grid.Column="2"
-                                        Visibility="Collapsed"
-                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="4"
-                                        Padding="8,2"
+                                        Orientation="Horizontal"
+                                        Spacing="6"
                                         VerticalAlignment="Center">
-                                        <TextBlock
-                                            x:Name="HeroSsidText"
-                                            Style="{StaticResource CaptionTextBlockStyle}" />
-                                    </Border>
+                                        <Border
+                                            x:Name="HeroSsidBadge"
+                                            Visibility="Collapsed"
+                                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="8,2"
+                                            VerticalAlignment="Center">
+                                            <TextBlock
+                                                x:Name="HeroSsidText"
+                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                        </Border>
+                                        <Border
+                                            x:Name="HeroVpnBadge"
+                                            Visibility="Collapsed"
+                                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="8,2"
+                                            VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                <FontIcon
+                                                    Glyph="&#xE83D;"
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    VerticalAlignment="Center" />
+                                                <TextBlock
+                                                    x:Name="HeroVpnText"
+                                                    Style="{StaticResource CaptionTextBlockStyle}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
                                 </Grid>
 
                                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -344,9 +369,31 @@
                                             Grid.Column="0"
                                             Style="{StaticResource BodyStrongTextBlockStyle}"
                                             TextTrimming="CharacterEllipsis" />
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                            <Ellipse x:Name="PrimaryStateDot" Width="8" Height="8" />
-                                            <TextBlock x:Name="PrimaryStateText" Style="{StaticResource CaptionTextBlockStyle}" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Border
+                                                x:Name="PrimaryVpnBadge"
+                                                Visibility="Collapsed"
+                                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="8,2"
+                                                VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                    <FontIcon
+                                                        Glyph="&#xE83D;"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        VerticalAlignment="Center" />
+                                                    <TextBlock
+                                                        x:Name="PrimaryVpnText"
+                                                        Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </StackPanel>
+                                            </Border>
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <Ellipse x:Name="PrimaryStateDot" Width="8" Height="8" />
+                                                <TextBlock x:Name="PrimaryStateText" Style="{StaticResource CaptionTextBlockStyle}" />
+                                            </StackPanel>
                                         </StackPanel>
                                     </Grid>
 
@@ -425,9 +472,31 @@
                                             Grid.Column="0"
                                             Style="{StaticResource BodyStrongTextBlockStyle}"
                                             TextTrimming="CharacterEllipsis" />
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                            <Ellipse x:Name="SecondaryStateDot" Width="8" Height="8" />
-                                            <TextBlock x:Name="SecondaryStateText" Style="{StaticResource CaptionTextBlockStyle}" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Border
+                                                x:Name="SecondaryVpnBadge"
+                                                Visibility="Collapsed"
+                                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="8,2"
+                                                VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                    <FontIcon
+                                                        Glyph="&#xE83D;"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        VerticalAlignment="Center" />
+                                                    <TextBlock
+                                                        x:Name="SecondaryVpnText"
+                                                        Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </StackPanel>
+                                            </Border>
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <Ellipse x:Name="SecondaryStateDot" Width="8" Height="8" />
+                                                <TextBlock x:Name="SecondaryStateText" Style="{StaticResource CaptionTextBlockStyle}" />
+                                            </StackPanel>
                                         </StackPanel>
                                     </Grid>
 
