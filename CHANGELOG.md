@@ -7,13 +7,28 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
 ### Added
 
 - Settings Wi-Fi priority list and SSID suggestions now display live signal bars, signal percentage, a Connected badge, and out-of-range status via `GET /api/wifi/networks`.
+- VPN indicator: the Dashboard shows a "VPN: <name>" badge (and labels the link latency as gateway latency while a VPN carries traffic), and the desktop widget shows a shield icon with the VPN name in its tooltip. Windows RAS/PPP VPNs, Cloudflare WARP, Tailscale/WireGuard exit nodes, and other virtual VPN adapters with Internet connectivity are detected.
+- Ping Tracer marks VPN connect, disconnect, and switch events on the chart (clustered, non-overlapping labels with hover details). History and stream responses carry `vpn_changes`, and CSV exports have a trailing `vpn` column.
+- Ping Tracer RTO summary: a per-host table, plus an events list that shows only significant events (gateway involved, two or more hosts, or at least 3 s) with a "Show all" toggle.
+- Copy/Save image reports are a fixed 1200x1200 square with capped detail sections (hosts, VPN events, significant events) and "+N more" counts instead of growing taller.
+
+### Changed
+
+- The Ping Tracer Y axis scales to the 98th percentile so a single spike no longer flattens the chart; clipped spikes are marked with a caret and their tooltip shows the real value.
+- The Wi-Fi signal lane and legend are hidden when only Ethernet carried traffic during the shown period.
 
 ### Fixed
 
 - Wi-Fi roaming, fallback, and failback check visible networks and signal strength so roaming no longer gets stuck retrying an out-of-range or failing SSID.
+- A link carrying a full-tunnel VPN is no longer reported as down (probe errors 10051/10065/10013 are treated as VPN-routed when Windows reports Internet connectivity).
+- Turning a VPN on or off, or switching between VPNs, no longer flaps the link to down or makes the VPN badge flicker; a single gateway ping failure now counts toward the failover threshold instead of marking the link down immediately.
+- The Dashboard SSID badge updates right after a Wi-Fi connect instead of showing the previous network.
+- Copy/Save image retries when the clipboard is busy or the first render is empty, and the error message shows the error type and code when Windows gives no message.
 
 ## [0.2.0] - 2026-12-11
 
@@ -66,6 +81,7 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 - Console windows of child processes are hidden, so launching network commands no longer flashes terminal windows.
 
-[Unreleased]: https://github.com/DarkTama/TsundereRoute/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/DarkTama/TsundereRoute/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/DarkTama/TsundereRoute/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/DarkTama/TsundereRoute/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/DarkTama/TsundereRoute/releases/tag/v0.1.0
