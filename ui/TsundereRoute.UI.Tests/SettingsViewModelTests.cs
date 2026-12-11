@@ -242,6 +242,29 @@ public sealed class SettingsViewModelTests
         Assert.Equal(string.Empty, vm.PrimaryAdapter);
     }
 
+    [Fact]
+    public async Task ChoosingNonePrimary_SavesEmptyString()
+    {
+        FakeSettingsApiClient api = new()
+        {
+            ConfigToReturn = new AppConfig
+            {
+                PrimaryAdapter = "Ethernet",
+                SecondaryAdapter = "Wi-Fi",
+                ProbeTargets = ["1.1.1.1:53"]
+            }
+        };
+
+        SettingsViewModel vm = new(api, new Localizer());
+        await vm.LoadAsync();
+        vm.PrimaryAdapter = string.Empty;
+
+        Assert.True(vm.IsDirty);
+        Assert.True(await vm.SaveAsync());
+        Assert.Equal(string.Empty, api.LastSavedConfig!.PrimaryAdapter);
+        Assert.Contains("\"primary_adapter\":\"\"", System.Text.Json.JsonSerializer.Serialize(api.LastSavedConfig));
+    }
+
     [Theory]
     [InlineData("", "Wi-Fi", null)]
     [InlineData("", "", "Settings.Error.SecondaryAdapterRequired")]

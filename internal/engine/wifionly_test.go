@@ -5,11 +5,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
+	"github.com/DarkTama/TsundereRoute/internal/wifi"
 )
 
 type noLinkOps struct{ probe.ProbeOps }
@@ -85,5 +87,32 @@ func TestEngineWifiOnly(t *testing.T) {
 	cfg.PrimaryAdapter = adapters[0].Name
 	if err := eng.SetMode(ModeForceSecondary); err != nil || applied.Load() == 0 {
 		t.Errorf("control: err=%v applied=%d", err, applied.Load())
+	}
+}
+
+func TestEngineWifiOnlyStillRoams(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.PrimaryAdapter = ""
+	cfg.WifiPrioritySSIDs = []string{"Office", "Hotspot"}
+	connected := make(chan string, 1)
+	wifiMgr := wifi.NewWifiManager()
+	wifiMgr.SetFetchers(
+		func() ([]string, error) { return cfg.WifiPrioritySSIDs, nil },
+		func(string) (string, string, error) { return "Office", "connected", nil },
+	)
+	wifiMgr.SetConnectHandler(func(profile, _, _ string) error { connected <- profile; return nil })
+	eng := NewEngine(cfg, nil, wifiMgr, probe.NewProber(cfg, nil))
+
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.SecondaryAdapter: {State: probe.StateDown, ConsecutiveFailures: 5},
+	})
+
+	select {
+	case got := <-connected:
+		if got != "Hotspot" {
+			t.Errorf("roamed to %q, want Hotspot", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no Wi-Fi roaming without a primary adapter")
 	}
 }
