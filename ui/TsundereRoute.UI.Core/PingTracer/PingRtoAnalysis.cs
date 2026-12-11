@@ -6,13 +6,25 @@ public readonly record struct PingTimeoutSpan(int FirstIndex, int LastIndex, lon
     public int Seconds => PingRtoAnalysis.ToSeconds(StartMs, EndMs);
 }
 
-public sealed record PingTargetSamples(string Name, IReadOnlyList<PingSamplePoint> Samples);
+public sealed record PingTargetSamples(string Name, IReadOnlyList<PingSamplePoint> Samples, bool IsGateway = false);
 
 /// <summary>A contiguous span in which at least one target timed out.</summary>
-public sealed record PingRtoEvent(long StartMs, long EndMs, IReadOnlyList<string> Hosts)
+public sealed record PingRtoEvent(long StartMs, long EndMs, IReadOnlyList<string> Hosts, bool IncludesGateway = false)
 {
     public int Seconds => PingRtoAnalysis.ToSeconds(StartMs, EndMs);
 }
+
+public sealed record PingHostRtoSummary(
+    string Host,
+    int EventCount,
+    int TotalSeconds,
+    double LossPct);
+
+public sealed record PingRtoBreakdown(
+    IReadOnlyList<PingRtoEvent> AllEvents,
+    IReadOnlyList<PingRtoEvent> SignificantEvents,
+    int MinorEventCount,
+    IReadOnlyList<PingHostRtoSummary> HostSummaries);
 
 public static class PingRtoAnalysis
 {
@@ -95,7 +107,8 @@ public static class PingRtoAnalysis
         {
             if (affected.Count > 0)
             {
-                events.Add(new PingRtoEvent(start, end, affected.Select(t => targets[t].Name).ToArray()));
+                bool includesGateway = affected.Any(t => targets[t].IsGateway);
+                events.Add(new PingRtoEvent(start, end, affected.Select(t => targets[t].Name).ToArray(), includesGateway));
                 affected.Clear();
             }
         }
@@ -135,5 +148,54 @@ public static class PingRtoAnalysis
         }
 
         return count == 0 ? 0 : sum / count;
+    }
+
+    public static bool IsSignificant(PingRtoEvent ev)
+    {
+        ArgumentNullException.ThrowIfNull(ev);
+        return ev.IncludesGateway || ev.Hosts.Count >= 2 || ev.Seconds >= 3;
+    }
+
+    public static IReadOnlyList<PingHostRtoSummary> SummarizeByHost(
+        IReadOnlyList<PingTargetSamples> targets,
+        long intervalMs,
+        long windowEndMs)
+    {
+        if (targets.Count == 0)
+        {
+            return [];
+        }
+
+        List<(PingHostRtoSummary Summary, int Index)> rows = new(targets.Count);
+        for (int i = 0; i < targets.Count; i++)
+        {
+            PingTargetSamples target = targets[i];
+            IReadOnlyList<PingTimeoutSpan> spans = FindSpans(target.Samples, intervalMs, windowEndMs);
+            int totalSeconds = spans.Sum(s => s.Seconds);
+            double lossPct = target.Samples.Count > 0
+                ? PingStatsCalculator.Compute(target.Samples).LossPct
+                : 0.0;
+            rows.Add((new PingHostRtoSummary(target.Name, spans.Count, totalSeconds, lossPct), i));
+        }
+
+        return rows
+            .OrderByDescending(r => r.Summary.TotalSeconds)
+            .ThenByDescending(r => r.Summary.EventCount)
+            .ThenByDescending(r => r.Summary.LossPct)
+            .ThenBy(r => r.Index)
+            .Select(r => r.Summary)
+            .ToArray();
+    }
+
+    public static PingRtoBreakdown Analyze(
+        IReadOnlyList<PingTargetSamples> targets,
+        long intervalMs,
+        long windowEndMs)
+    {
+        IReadOnlyList<PingRtoEvent> all = FindEvents(targets, intervalMs, windowEndMs);
+        PingRtoEvent[] significant = all.Where(IsSignificant).ToArray();
+        int minorCount = all.Count - significant.Length;
+        IReadOnlyList<PingHostRtoSummary> hosts = SummarizeByHost(targets, intervalMs, windowEndMs);
+        return new PingRtoBreakdown(all, significant, minorCount, hosts);
     }
 }

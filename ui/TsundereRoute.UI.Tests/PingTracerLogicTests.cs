@@ -814,4 +814,93 @@ public sealed class PingTracerLogicTests
         Assert.Equal("Beralih: vpn kantor \u2192 CloudflareWARP", withVpnId.VpnEvents[1].Description);
         Assert.Equal("Terputus", withVpnId.VpnEvents[2].Description);
     }
+
+    [Theory]
+    [InlineData(true, 1, 1_000, true)]    // gateway-only 1s -> significant
+    [InlineData(false, 1, 1_000, false)]  // single non-gateway host 1s -> minor
+    [InlineData(false, 2, 1_000, true)]   // 2 hosts 1s -> significant
+    [InlineData(false, 1, 3_000, true)]   // 1 host 3s -> significant
+    public void RtoAnalysis_IsSignificant_ClassifiesExpectedCases(
+        bool includesGateway,
+        int hostCount,
+        long durationMs,
+        bool expectedSignificant)
+    {
+        string[] hosts = Enumerable.Range(1, hostCount).Select(i => $"host-{i}").ToArray();
+        PingRtoEvent ev = new(1_000, 1_000 + durationMs, hosts, includesGateway);
+
+        Assert.Equal(expectedSignificant, PingRtoAnalysis.IsSignificant(ev));
+    }
+
+    [Fact]
+    public void RtoAnalysis_Analyze_SummarizesPerHostAndCountsMinorEvents()
+    {
+        Localizer en = new(osCultureProvider: () => new CultureInfo("en-US"));
+        Localizer id = new(osCultureProvider: () => new CultureInfo("id-ID"));
+
+        PingSamplePoint[] gwSamples =
+        [
+            new(1_000, 2, PingSampleStatus.Ok),
+            new(2_000, -1, PingSampleStatus.Timeout), // gateway 1s -> significant
+            new(3_000, 2, PingSampleStatus.Ok),
+            new(10_000, 2, PingSampleStatus.Ok)
+        ];
+        PingSamplePoint[] googleSamples =
+        [
+            new(1_000, 15, PingSampleStatus.Ok),
+            new(4_000, -1, PingSampleStatus.Timeout), // minor 1 (1s, 1 host)
+            new(5_000, 15, PingSampleStatus.Ok),
+            new(7_000, -1, PingSampleStatus.Timeout), // 3s outage (significant)
+            new(8_000, -1, PingSampleStatus.Timeout),
+            new(9_000, -1, PingSampleStatus.Timeout),
+            new(10_000, 15, PingSampleStatus.Ok)
+        ];
+        PingSamplePoint[] healthySamples =
+        [
+            new(1_000, 10, PingSampleStatus.Ok),
+            new(10_000, 10, PingSampleStatus.Ok)
+        ];
+
+        PingTargetSamples[] targets =
+        [
+            new("1.1.1.1", healthySamples),
+            new("google.com", googleSamples),
+            new("gateway [192.168.1.1]", gwSamples, IsGateway: true)
+        ];
+
+        PingRtoBreakdown breakdown = PingRtoAnalysis.Analyze(targets, intervalMs: 1_000, windowEndMs: 12_000);
+
+        Assert.Equal(3, breakdown.AllEvents.Count);
+        Assert.Equal(2, breakdown.SignificantEvents.Count);
+        Assert.Equal(1, breakdown.MinorEventCount);
+
+        // Host summaries sorted by TotalSeconds descending, healthy hosts included.
+        Assert.Equal(3, breakdown.HostSummaries.Count);
+        Assert.Equal("google.com", breakdown.HostSummaries[0].Host);
+        Assert.Equal(2, breakdown.HostSummaries[0].EventCount);
+        Assert.Equal(4, breakdown.HostSummaries[0].TotalSeconds);
+        Assert.Equal("gateway [192.168.1.1]", breakdown.HostSummaries[1].Host);
+        Assert.Equal(1, breakdown.HostSummaries[1].EventCount);
+        Assert.Equal(1, breakdown.HostSummaries[1].TotalSeconds);
+        Assert.Equal("1.1.1.1", breakdown.HostSummaries[2].Host);
+        Assert.Equal(0, breakdown.HostSummaries[2].EventCount);
+        Assert.Equal(0, breakdown.HostSummaries[2].TotalSeconds);
+
+        LatencyReport reportEn = LatencyReportBuilder.Build(
+            new LatencyReportInput(targets, 0, 12_000, 1_000, 100, "Wi-Fi", "0.2.1-dev", DateTimeOffset.UtcNow),
+            en, CultureInfo.InvariantCulture, TimeZoneInfo.Utc);
+
+        // Header stat chips keep total event counts (3 events, 5s total).
+        Assert.Equal("3\u00D7", reportEn.Chips[2].Value);
+        Assert.Equal("5 s", reportEn.Chips[3].Value);
+        Assert.Equal(2, reportEn.Events.Count);
+        Assert.Contains("+1 minor event", reportEn.MinorEventsNote, StringComparison.Ordinal);
+        Assert.Equal(3, reportEn.HostSummaryRows!.Count);
+        Assert.Equal("google.com", reportEn.HostSummaryRows[0].Host);
+
+        LatencyReport reportId = LatencyReportBuilder.Build(
+            new LatencyReportInput(targets, 0, 12_000, 1_000, 100, "Wi-Fi", "0.2.1-dev", DateTimeOffset.UtcNow),
+            id, CultureInfo.InvariantCulture, TimeZoneInfo.Utc);
+        Assert.Contains("+1 kejadian minor", reportId.MinorEventsNote, StringComparison.Ordinal);
+    }
 }

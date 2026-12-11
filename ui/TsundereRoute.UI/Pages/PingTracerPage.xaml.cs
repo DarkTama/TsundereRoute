@@ -584,7 +584,7 @@ public sealed partial class PingTracerPage : Page
             IReadOnlyList<PingSamplePoint> windowSamples = _seriesBuffer.GetSamples(target.Id, sinceMs);
 
             string displayName = string.IsNullOrWhiteSpace(target.Display) ? target.Id : target.Display;
-            chartSeries.Add(new ChartTargetSeries(target.Id, displayName, color, windowSamples));
+            chartSeries.Add(new ChartTargetSeries(target.Id, displayName, color, windowSamples, IsGatewayTarget(target)));
 
             ComputedPingStats stats = windowSamples.Count > 0
                 ? PingStatsCalculator.Compute(windowSamples)
@@ -666,8 +666,12 @@ public sealed partial class PingTracerPage : Page
 
     private long IntervalMs => _currentStatus?.IntervalMs > 0 ? _currentStatus.IntervalMs : 1000;
 
+    private static bool IsGatewayTarget(PingMonTargetStatus target) =>
+        string.Equals(target.Id, "gateway", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(target.Name, "gateway", StringComparison.OrdinalIgnoreCase);
+
     private static PingTargetSamples[] ToTargetSamples(IEnumerable<ChartTargetSeries> series) =>
-        series.Select(s => new PingTargetSamples(s.DisplayName, s.Samples)).ToArray();
+        series.Select(s => new PingTargetSamples(s.DisplayName, s.Samples, s.IsGateway)).ToArray();
 
     private void RenderSummaryAndEvents(PingTargetSamples[] targets, long sinceMs, long nowMs)
     {
@@ -681,7 +685,7 @@ public sealed partial class PingTracerPage : Page
         string Text(string key, params object[] args) => string.Format(culture, loc[key], args);
         string Clock(long ms) => PingTimeAxis.FormatClock(ms, culture);
 
-        IReadOnlyList<PingRtoEvent> events = PingRtoAnalysis.FindEvents(targets, IntervalMs, nowMs);
+        PingRtoBreakdown breakdown = PingRtoAnalysis.Analyze(targets, IntervalMs, nowMs);
 
         ChartTitleText.Text = Text("PingTracer.Summary.Title", Clock(sinceMs), Clock(nowMs));
         SummaryDateText.Text = LatencyReportBuilder.LongDate(
@@ -693,13 +697,14 @@ public sealed partial class PingTracerPage : Page
         SummaryLossText.Text = Text(
             "PingTracer.Summary.Loss",
             PingRtoAnalysis.AverageLossPct(targets).ToString("0.0", culture));
-        SummaryRtoText.Text = Text("PingTracer.Summary.Rto", events.Count, events.Sum(ev => ev.Seconds));
-        SummaryRtoText.Foreground = events.Count > 0
+        SummaryRtoText.Text = Text("PingTracer.Summary.Rto", breakdown.AllEvents.Count, breakdown.AllEvents.Sum(ev => ev.Seconds));
+        SummaryRtoText.Foreground = breakdown.AllEvents.Count > 0
             ? CriticalBrush()
             : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
 
-        int first = _showAllEvents ? 0 : Math.Max(0, events.Count - CollapsedEventCount);
-        string[][] rows = events
+        IReadOnlyList<PingRtoEvent> visibleEvents = _showAllEvents ? breakdown.AllEvents : breakdown.SignificantEvents;
+        int first = _showAllEvents ? 0 : Math.Max(0, visibleEvents.Count - CollapsedEventCount);
+        string[][] rows = visibleEvents
             .Skip(first)
             .Select(ev => new[]
             {
@@ -708,13 +713,22 @@ public sealed partial class PingTracerPage : Page
             })
             .ToArray();
 
-        ToggleEventsButton.Visibility = events.Count > CollapsedEventCount ? Visibility.Visible : Visibility.Collapsed;
+        string? emptyNote = !_showAllEvents && visibleEvents.Count == 0 && breakdown.AllEvents.Count > 0
+            ? loc["PingTracer.Events.NoneSignificant"]
+            : null;
+        string? minorNote = !_showAllEvents
+            ? LatencyReportBuilder.FormatMinorEventsNote(breakdown.MinorEventCount, loc, culture)
+            : null;
+
+        ToggleEventsButton.Visibility = (breakdown.MinorEventCount > 0 || breakdown.AllEvents.Count > CollapsedEventCount)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         ToggleEventsButton.Content = _showAllEvents
-            ? loc["PingTracer.Events.ShowLatest"]
-            : Text("PingTracer.Events.ShowAll", events.Count);
+            ? (breakdown.MinorEventCount > 0 ? loc["PingTracer.Events.ShowSignificant"] : loc["PingTracer.Events.ShowLatest"])
+            : Text("PingTracer.Events.ShowAll", breakdown.AllEvents.Count);
 
         // Rebuilding unchanged rows every second would make the list flicker.
-        string signature = $"{ActualTheme}|{string.Join('\n', rows.Select(r => $"{r[0]} {r[1]}"))}";
+        string signature = $"{ActualTheme}|{emptyNote}|{minorNote}|{string.Join('\n', rows.Select(r => $"{r[0]} {r[1]}"))}";
         if (signature == _eventsSignature)
         {
             return;
@@ -724,6 +738,16 @@ public sealed partial class PingTracerPage : Page
         EventsPanel.Children.Clear();
         Style captionStyle = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
         Brush critical = CriticalBrush();
+        Brush muted = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        if (emptyNote is not null)
+        {
+            EventsPanel.Children.Add(new TextBlock
+            {
+                Text = emptyNote,
+                Style = captionStyle,
+                Foreground = muted
+            });
+        }
         foreach (string[] row in rows)
         {
             WrapRow line = new() { ColumnGap = 10 };
@@ -741,6 +765,16 @@ public sealed partial class PingTracerPage : Page
                 TextWrapping = TextWrapping.Wrap
             });
             EventsPanel.Children.Add(line);
+        }
+        if (minorNote is not null)
+        {
+            EventsPanel.Children.Add(new TextBlock
+            {
+                Text = minorNote,
+                Style = captionStyle,
+                Foreground = muted,
+                TextWrapping = TextWrapping.Wrap
+            });
         }
     }
 
@@ -824,7 +858,8 @@ public sealed partial class PingTracerPage : Page
                     target.Id,
                     string.IsNullOrWhiteSpace(target.Display) ? target.Id : target.Display,
                     PingLatencyChart.ToColor(PingChartPalette.GetColorForIndex(i, isDark)),
-                    _seriesBuffer.GetSamples(target.Id, sinceMs).ToArray()))
+                    _seriesBuffer.GetSamples(target.Id, sinceMs).ToArray(),
+                    IsGatewayTarget(target)))
                 .ToArray();
 
             IReadOnlyList<PingVpnChange> vpnChanges = _vpnTransitions.GetChanges();

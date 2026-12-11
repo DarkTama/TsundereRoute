@@ -13,7 +13,8 @@ public sealed record ChartTargetSeries(
     string Id,
     string DisplayName,
     Color Color,
-    IReadOnlyList<PingSamplePoint> Samples);
+    IReadOnlyList<PingSamplePoint> Samples,
+    bool IsGateway = false);
 
 internal sealed record PingChartScene(
     IReadOnlyList<ChartTargetSeries> Series,
@@ -236,7 +237,7 @@ internal static class PingChartRenderer
             }
 
             PingTargetSamples[] targets = series
-                .Select(s => new PingTargetSamples(s.Target.DisplayName, s.Samples))
+                .Select(s => new PingTargetSamples(s.Target.DisplayName, s.Samples, s.Target.IsGateway))
                 .ToArray();
             foreach (PingRtoEvent rto in PingRtoAnalysis.FindEvents(targets, scene.IntervalMs, scene.EndMs))
             {

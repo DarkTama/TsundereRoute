@@ -313,6 +313,40 @@ internal static class LatencyReportImage
             page.Children.Add(vpnSection);
         }
 
+        if (report.HostSummaryRows is { Count: > 0 } hostRows)
+        {
+            StackPanel hostSummary = new() { Spacing = 4 };
+            hostSummary.Children.Add(Text(report.HostSummaryTitle ?? string.Empty, 15, p.Ink, bold: true));
+
+            Grid headerRow = Columns(
+                new GridLength(1, GridUnitType.Star),
+                new GridLength(110),
+                new GridLength(110),
+                new GridLength(90));
+            AddRightAligned(headerRow, Text(report.HostSummaryHostHeader ?? string.Empty, 13, p.Muted, bold: true), 0, HorizontalAlignment.Left);
+            AddRightAligned(headerRow, Text(report.HostSummaryEventsHeader ?? string.Empty, 13, p.Muted, bold: true), 1, HorizontalAlignment.Right);
+            AddRightAligned(headerRow, Text(report.HostSummaryTotalRtoHeader ?? string.Empty, 13, p.Muted, bold: true), 2, HorizontalAlignment.Right);
+            AddRightAligned(headerRow, Text(report.HostSummaryLossHeader ?? string.Empty, 13, p.Muted, bold: true), 3, HorizontalAlignment.Right);
+            hostSummary.Children.Add(headerRow);
+            hostSummary.Children.Add(Divider(p));
+
+            foreach (ReportHostRtoRow row in hostRows)
+            {
+                Grid line = Columns(
+                    new GridLength(1, GridUnitType.Star),
+                    new GridLength(110),
+                    new GridLength(110),
+                    new GridLength(90));
+                AddRightAligned(line, Text(row.Host, 14, p.Ink), 0, HorizontalAlignment.Left);
+                AddRightAligned(line, Text(row.Events, 14, row.HasRto ? p.Critical : p.Muted, bold: row.HasRto), 1, HorizontalAlignment.Right);
+                AddRightAligned(line, Text(row.Duration, 14, row.HasRto ? p.Ink : p.Muted, bold: row.HasRto), 2, HorizontalAlignment.Right);
+                AddRightAligned(line, Text(row.Loss, 14, p.Muted), 3, HorizontalAlignment.Right);
+                hostSummary.Children.Add(line);
+            }
+
+            page.Children.Add(hostSummary);
+        }
+
         StackPanel events = new() { Spacing = 5 };
         events.Children.Add(Text(report.EventsTitle, 15, p.Ink, bold: true));
         if (report.EventsNote is not null)
@@ -329,6 +363,11 @@ internal static class LatencyReportImage
             hosts.TextWrapping = TextWrapping.Wrap;
             Add(line, hosts, 2);
             events.Children.Add(line);
+        }
+
+        if (!string.IsNullOrWhiteSpace(report.MinorEventsNote))
+        {
+            events.Children.Add(Text(report.MinorEventsNote, 13, p.Muted));
         }
 
         page.Children.Add(events);
@@ -380,5 +419,11 @@ internal static class LatencyReportImage
     {
         Grid.SetColumn(child, column);
         grid.Children.Add(child);
+    }
+
+    private static void AddRightAligned(Grid grid, FrameworkElement child, int column, HorizontalAlignment alignment)
+    {
+        child.HorizontalAlignment = alignment;
+        Add(grid, child, column);
     }
 }

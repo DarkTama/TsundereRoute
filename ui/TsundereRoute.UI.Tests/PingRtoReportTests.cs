@@ -154,7 +154,7 @@ public class PingRtoReportTests
 
         LatencyReport report = LatencyReportBuilder.Build(
             new LatencyReportInput(
-                new[] { new PingTargetSamples("1.1.1.1", samples) },
+                new[] { new PingTargetSamples("1.1.1.1", samples, IsGateway: true) },
                 start,
                 start + 300_000,
                 1000,
@@ -176,6 +176,7 @@ public class PingRtoReportTests
         Assert.Equal("1.1.1.1", row.Hosts);
         Assert.Equal("1 dtk", row.Duration);
         Assert.Null(report.EventsNote);
+        Assert.Null(report.MinorEventsNote);
         Assert.Contains("TsundereRoute 1.2.3 · github.com/DarkTama/TsundereRoute", report.Footer);
         Assert.Equal("TsundereRoute-latency-20261209-143512", report.FileName);
     }
@@ -185,12 +186,13 @@ public class PingRtoReportTests
     {
         Localizer loc = new();
         loc.SetLanguage("en");
-        PingSamplePoint[] flaky = Samples(Enumerable.Range(0, 500).Select(i => i % 2 == 0 ? -1.0 : 10.0).ToArray());
+        // 3 consecutive timeouts (3s each -> significant) every 4 samples: 250 significant events.
+        PingSamplePoint[] flaky = Samples(Enumerable.Range(0, 1000).Select(i => i % 4 == 3 ? 10.0 : -1.0).ToArray());
 
         LatencyReport Build(PingSamplePoint[] samples) => LatencyReportBuilder.Build(
             new LatencyReportInput(
                 new[] { new PingTargetSamples("a", samples) },
-                Base, Base + 600_000, 1000, 100, "Ethernet", "1.0.0", DateTimeOffset.UnixEpoch),
+                Base, Base + 1_200_000, 1000, 100, "Ethernet", "1.0.0", DateTimeOffset.UnixEpoch),
             loc,
             CultureInfo.GetCultureInfo("en-US"),
             TimeZoneInfo.Utc);
