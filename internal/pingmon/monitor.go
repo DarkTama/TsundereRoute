@@ -30,7 +30,10 @@ type Deps struct {
 	IsBlocked func(err error) bool
 	// NewLog builds the CSV log writer (default NewLogWriter).
 	NewLog func(LogOptions) *LogWriter
-	Now    func() time.Time
+	// WifiSignal returns the connected Wi-Fi signal quality (0-100) and whether
+	// a Wi-Fi connection is active.
+	WifiSignal func() (percent int, connected bool, err error)
+	Now        func() time.Time
 }
 
 const (
@@ -40,8 +43,9 @@ const (
 	unresolvedRetry  = 5 * time.Second
 	sourceIPRefresh  = 5 * time.Second
 	resolveTimeout   = 4 * time.Second
-	heavyRateWarnMs  = 500
-	pingPayloadLabel = "auto"
+	heavyRateWarnMs     = 500
+	minWifiSamplePeriod = time.Second
+	pingPayloadLabel    = "auto"
 )
 
 type target struct {
@@ -76,6 +80,11 @@ type Monitor struct {
 	gen     atomic.Int64
 	logw    *LogWriter
 	started time.Time
+
+	sigMu            sync.Mutex
+	lastWifiSampleAt time.Time
+	lastWifiPct      uint8
+	lastWifiOK       bool
 }
 
 // New creates an idle Monitor.
@@ -219,6 +228,12 @@ func (m *Monitor) startLocked() {
 	m.targets = ts
 	m.mu.Unlock()
 
+	m.sigMu.Lock()
+	m.lastWifiSampleAt = time.Time{}
+	m.lastWifiPct = 0
+	m.lastWifiOK = false
+	m.sigMu.Unlock()
+
 	for _, t := range ts {
 		m.wg.Add(1)
 		go func(t *target) {
@@ -350,6 +365,10 @@ func (t *target) run(ctx context.Context, c config.PingMonConfig) {
 
 		var smp Sample
 		smp.T = start.UnixMilli()
+		if pct, ok := t.mon.sampleWifiSignal(start, interval); ok {
+			smp.WifiSignal = pct
+			smp.HasWifi = true
+		}
 		switch {
 		case ip == nil:
 			code := uint32(CodeResolveFailed)
@@ -437,8 +456,50 @@ func (t *target) record(s Sample, ip net.IP, srcLabel string) {
 		if ip != nil {
 			ipStr = ip.String()
 		}
-		lw.Log(LogEntry{T: time.UnixMilli(s.T), Target: t.host, IP: ipStr, Source: srcLabel, Status: s.Status, RTT: s.RTT})
+		lw.Log(LogEntry{
+			T:             time.UnixMilli(s.T),
+			Target:        t.host,
+			IP:            ipStr,
+			Source:        srcLabel,
+			Status:        s.Status,
+			RTT:           s.RTT,
+			WifiSignal:    s.WifiSignal,
+			HasWifiSignal: s.HasWifi,
+		})
 	}
+}
+
+func (m *Monitor) sampleWifiSignal(now time.Time, interval time.Duration) (uint8, bool) {
+	if m.deps.WifiSignal == nil {
+		return 0, false
+	}
+	period := interval
+	if period < minWifiSamplePeriod {
+		period = minWifiSamplePeriod
+	}
+
+	m.sigMu.Lock()
+	defer m.sigMu.Unlock()
+
+	if !m.lastWifiSampleAt.IsZero() && now.Sub(m.lastWifiSampleAt) < period {
+		return m.lastWifiPct, m.lastWifiOK
+	}
+
+	pct, connected, err := m.deps.WifiSignal()
+	m.lastWifiSampleAt = now
+	if err != nil || !connected {
+		m.lastWifiPct = 0
+		m.lastWifiOK = false
+		return 0, false
+	}
+	if pct < 0 {
+		pct = 0
+	} else if pct > 100 {
+		pct = 100
+	}
+	m.lastWifiPct = uint8(pct)
+	m.lastWifiOK = true
+	return m.lastWifiPct, true
 }
 
 // ---- read side ----
@@ -474,9 +535,10 @@ type Status struct {
 	LogDir      string         `json:"log_dir,omitempty"`
 	LogError    string         `json:"log_error,omitempty"`
 	LogDropped  uint64         `json:"log_dropped,omitempty"`
-	OKTotal     uint64         `json:"ok_total"`
-	FailTotal   uint64         `json:"fail_total"`
-	Targets     []TargetStatus `json:"targets"`
+	OKTotal           uint64         `json:"ok_total"`
+	FailTotal         uint64         `json:"fail_total"`
+	WifiSignalPercent *int           `json:"wifi_signal_percent,omitempty"`
+	Targets           []TargetStatus `json:"targets"`
 }
 
 func blockedNote(source string) string {
@@ -495,6 +557,14 @@ func (m *Monitor) Status() Status {
 
 	if c.IntervalMs < heavyRateWarnMs {
 		st.RateWarning = "Pinging faster than 2 per second can trigger ICMP rate limiting on routers and show false packet loss."
+	}
+	if st.Running {
+		m.sigMu.Lock()
+		if m.lastWifiOK {
+			v := int(m.lastWifiPct)
+			st.WifiSignalPercent = &v
+		}
+		m.sigMu.Unlock()
 	}
 	if lw != nil {
 		st.LogDir, st.LogError, st.LogDropped = lw.Dir(), lw.LastError(), lw.Dropped()
@@ -528,8 +598,9 @@ func (m *Monitor) Status() Status {
 }
 
 // History returns samples of one target newer than since (unix ms), oldest
-// first, as compact triples [t_ms, rtt_ms or -1, status_code].
-func (m *Monitor) History(id string, since int64) ([][3]float64, bool) {
+// first, as compact tuples [t_ms, rtt_ms or -1, status_code] (with optional
+// 4th element wifi_signal_percent when connected).
+func (m *Monitor) History(id string, since int64) ([][]float64, bool) {
 	t := m.target(id)
 	if t == nil {
 		return nil, false
@@ -540,25 +611,29 @@ func (m *Monitor) History(id string, since int64) ([][3]float64, bool) {
 	return compact(ss), true
 }
 
-func compact(ss []Sample) [][3]float64 {
-	out := make([][3]float64, len(ss))
+func compact(ss []Sample) [][]float64 {
+	out := make([][]float64, len(ss))
 	for i, s := range ss {
 		rtt := float64(-1)
 		if s.Status == StatusOK {
 			rtt = float64(s.RTT)
 		}
-		out[i] = [3]float64{float64(s.T), rtt, float64(s.Status)}
+		if s.HasWifi {
+			out[i] = []float64{float64(s.T), rtt, float64(s.Status), float64(s.WifiSignal)}
+		} else {
+			out[i] = []float64{float64(s.T), rtt, float64(s.Status)}
+		}
 	}
 	return out
 }
 
 // Delta returns new compact samples per target since the cursors map and
 // advances the cursors. Used by the SSE stream.
-func (m *Monitor) Delta(cursors map[string]int64) map[string][][3]float64 {
+func (m *Monitor) Delta(cursors map[string]int64) map[string][][]float64 {
 	m.mu.RLock()
 	ts := append([]*target(nil), m.targets...)
 	m.mu.RUnlock()
-	out := map[string][][3]float64{}
+	out := map[string][][]float64{}
 	for _, t := range ts {
 		cur, ok := cursors[t.id]
 		t.mu.RLock()
@@ -601,7 +676,16 @@ func (m *Monitor) ExportRows() [][]string {
 		}
 		for i := 0; i < t.ring.Len(); i++ {
 			s := t.ring.At(i)
-			e := LogEntry{T: time.UnixMilli(s.T), Target: t.host, IP: ip, Source: src, Status: s.Status, RTT: s.RTT}
+			e := LogEntry{
+				T:             time.UnixMilli(s.T),
+				Target:        t.host,
+				IP:            ip,
+				Source:        src,
+				Status:        s.Status,
+				RTT:           s.RTT,
+				WifiSignal:    s.WifiSignal,
+				HasWifiSignal: s.HasWifi,
+			}
 			rows = append(rows, row{s.T, e.record()})
 		}
 		t.mu.RUnlock()

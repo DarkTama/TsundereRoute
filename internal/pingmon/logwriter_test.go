@@ -104,6 +104,25 @@ func TestLogWriterCSVFormat(t *testing.T) {
 		Status: StatusOK,
 		RTT:    12.345,
 	})
+	lw.Log(LogEntry{
+		T:             now.Add(time.Second),
+		Target:        "1.1.1.1",
+		IP:            "1.1.1.1",
+		Source:        "Wi-Fi",
+		Status:        StatusOK,
+		RTT:           8.5,
+		WifiSignal:    78,
+		HasWifiSignal: true,
+	})
+	lw.Log(LogEntry{
+		T:             now.Add(2 * time.Second),
+		Target:        "1.1.1.1",
+		IP:            "1.1.1.1",
+		Source:        "Wi-Fi",
+		Status:        StatusTimeout,
+		WifiSignal:    0,
+		HasWifiSignal: true,
+	})
 	lw.Close()
 
 	fPath := filepath.Join(dir, "pingtracer-2026-10-25.csv")
@@ -118,17 +137,28 @@ func TestLogWriterCSVFormat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadAll failed: %v", err)
 	}
-	if len(records) != 2 {
-		t.Fatalf("expected 2 records, got %d", len(records))
+	if len(records) != 4 {
+		t.Fatalf("expected 4 records, got %d", len(records))
 	}
 	// Header check
 	if strings.Join(records[0], ",") != strings.Join(LogHeader, ",") {
 		t.Errorf("header mismatch: %v vs %v", records[0], LogHeader)
 	}
-	// Row check
+	if records[0][len(records[0])-1] != "wifi_signal_percent" {
+		t.Errorf("expected last header column wifi_signal_percent, got %q", records[0][len(records[0])-1])
+	}
+	// Row check: no Wi-Fi signal -> empty trailing column
 	row := records[1]
-	if row[1] != "example.com" || row[2] != "93.184.216.34" || row[3] != "Ethernet" || row[4] != "ok" || row[5] != "12.35" {
-		t.Errorf("unexpected row values: %v", row)
+	if row[1] != "example.com" || row[2] != "93.184.216.34" || row[3] != "Ethernet" || row[4] != "ok" || row[5] != "12.35" || row[6] != "" {
+		t.Errorf("unexpected row values without wifi: %v", row)
+	}
+	// Row check: connected Wi-Fi signal -> 78
+	if records[2][6] != "78" {
+		t.Errorf("expected wifi_signal_percent 78, got %q", records[2][6])
+	}
+	// Row check: connected Wi-Fi signal at 0% -> "0"
+	if records[3][6] != "0" {
+		t.Errorf("expected wifi_signal_percent 0, got %q", records[3][6])
 	}
 }
 

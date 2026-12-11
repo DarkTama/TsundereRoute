@@ -40,10 +40,12 @@ const (
 
 // Sample is one ping result. T is the send time in unix milliseconds.
 type Sample struct {
-	T      int64
-	RTT    float32 // milliseconds; meaningful only when Status == StatusOK
-	Status SampleStatus
-	Code   uint32
+	T          int64
+	RTT        float32 // milliseconds; meaningful only when Status == StatusOK
+	Status     SampleStatus
+	Code       uint32
+	WifiSignal uint8 // 0-100 when HasWifi is true
+	HasWifi    bool
 }
 
 // Ring is a fixed-capacity, time-ordered sample buffer that overwrites the

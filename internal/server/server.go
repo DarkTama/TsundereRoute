@@ -828,14 +828,14 @@ func (s *Server) handlePingMonHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hist == nil {
-		hist = [][3]float64{}
+		hist = [][]float64{}
 	}
 	writeJSON(w, http.StatusOK, hist)
 }
 
 type ssePingMonPayload struct {
-	Delta  map[string][][3]float64 `json:"delta"`
-	Status pingmon.Status          `json:"status"`
+	Delta  map[string][][]float64 `json:"delta"`
+	Status pingmon.Status         `json:"status"`
 }
 
 func (s *Server) handlePingMonStream(w http.ResponseWriter, r *http.Request) {
@@ -859,7 +859,7 @@ func (s *Server) handlePingMonStream(w http.ResponseWriter, r *http.Request) {
 	_ = s.pingmon.Delta(cursors)
 
 	initialPayload := ssePingMonPayload{
-		Delta:  map[string][][3]float64{},
+		Delta:  map[string][][]float64{},
 		Status: s.pingmon.Status(),
 	}
 	initialData, _ := json.Marshal(initialPayload)

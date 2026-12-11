@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -813,5 +814,144 @@ func TestSavingConfigUpdatesRunningPingMonSettings(t *testing.T) {
 	}
 	if got := pmon.Config().HighPingMs; got != 250 {
 		t.Fatalf("pingmon high_ping_ms after save = %d, want 250", got)
+	}
+}
+
+func TestPingMonWifiSignalAPIAndStream(t *testing.T) {
+	const testToken = "test-secret-token"
+	cfg := config.DefaultConfig()
+	eng := engine.NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil))
+
+	var connected atomic.Bool
+	connected.Store(true)
+	pmon := pingmon.New(pingmon.Deps{
+		Pinger: icmp.PingerFunc(func(src, dst net.IP, ttl int, timeout time.Duration) icmp.Result {
+			return icmp.Result{Status: icmp.StatusOK, RTT: 11.25}
+		}),
+		WifiSignal: func() (int, bool, error) {
+			if !connected.Load() {
+				return 0, false, nil
+			}
+			return 64, true, nil
+		},
+		Now: time.Now,
+	})
+	defer pmon.Close()
+
+	pmCfg := config.DefaultPingMon()
+	pmCfg.IntervalMs = 50
+	pmCfg.LogMode = config.LogOff
+	pmCfg.Presets = []config.PingPreset{{Name: "Default", Targets: []string{"1.1.1.1"}}}
+	pmon.Apply(pmCfg)
+	pmon.Start()
+
+	srv := NewServer(cfg, filepath.Join(t.TempDir(), "tsundereroute.json"), eng, nil, pmon, WithToken(testToken))
+	handler := srv.Handler()
+
+	// Wait for at least one sample.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if h, ok := pmon.History("1.1.1.1", 0); ok && len(h) > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// 1. /api/pingmon/status includes wifi_signal_percent when connected.
+	recStatus := httptest.NewRecorder()
+	handler.ServeHTTP(recStatus, authedReq(http.MethodGet, "/api/pingmon/status", testToken, nil))
+	if recStatus.Code != http.StatusOK {
+		t.Fatalf("status HTTP %d", recStatus.Code)
+	}
+	var statusBody map[string]any
+	if err := json.Unmarshal(recStatus.Body.Bytes(), &statusBody); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
+	if statusBody["wifi_signal_percent"] != float64(64) {
+		t.Fatalf("expected status.wifi_signal_percent=64, got %v", statusBody["wifi_signal_percent"])
+	}
+
+	// 2. /api/pingmon/history returns 4-element tuple [t, rtt, status, 64].
+	recHist := httptest.NewRecorder()
+	handler.ServeHTTP(recHist, authedReq(http.MethodGet, "/api/pingmon/history?target=1.1.1.1", testToken, nil))
+	if recHist.Code != http.StatusOK {
+		t.Fatalf("history HTTP %d", recHist.Code)
+	}
+	var hist [][]float64
+	if err := json.Unmarshal(recHist.Body.Bytes(), &hist); err != nil {
+		t.Fatalf("decode history: %v", err)
+	}
+	if len(hist) == 0 || len(hist[0]) != 4 || hist[0][3] != 64 {
+		t.Fatalf("expected 4-element history tuple with signal 64, got %v", hist)
+	}
+
+	// 3. /api/pingmon/export.csv appends wifi_signal_percent column at the end.
+	recCSV := httptest.NewRecorder()
+	handler.ServeHTTP(recCSV, authedReq(http.MethodGet, "/api/pingmon/export.csv", testToken, nil))
+	if recCSV.Code != http.StatusOK {
+		t.Fatalf("export.csv HTTP %d", recCSV.Code)
+	}
+	csvLines := strings.Split(strings.TrimSpace(recCSV.Body.String()), "\n")
+	if len(csvLines) < 2 {
+		t.Fatalf("expected header + rows in CSV, got:\n%s", recCSV.Body.String())
+	}
+	if !strings.HasSuffix(strings.TrimSpace(csvLines[0]), ",wifi_signal_percent") {
+		t.Fatalf("expected CSV header to end with wifi_signal_percent, got %q", csvLines[0])
+	}
+	if !strings.HasSuffix(strings.TrimSpace(csvLines[1]), ",64") {
+		t.Fatalf("expected CSV row to end with ,64, got %q", csvLines[1])
+	}
+
+	// 4. /api/pingmon/stream initial snapshot carries status.wifi_signal_percent.
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	reqStream, err := http.NewRequest(http.MethodGet, ts.URL+"/api/pingmon/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqStream.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := ts.Client().Do(reqStream)
+	if err != nil {
+		t.Fatalf("stream GET failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	buf := make([]byte, 4096)
+	n, err := resp.Body.Read(buf)
+	if err != nil && n == 0 {
+		t.Fatalf("stream read failed: %v", err)
+	}
+	firstChunk := string(buf[:n])
+	if !strings.Contains(firstChunk, `"wifi_signal_percent":64`) {
+		t.Fatalf("expected stream payload to contain wifi_signal_percent:64, got %s", firstChunk)
+	}
+
+	// 5. When Wi-Fi disconnects, wifi_signal_percent is omitted and history tuples have 3 elements.
+	pmon.Stop()
+	connected.Store(false)
+	pmon.Start()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if h, ok := pmon.History("1.1.1.1", 0); ok && len(h) > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	recStatusOff := httptest.NewRecorder()
+	handler.ServeHTTP(recStatusOff, authedReq(http.MethodGet, "/api/pingmon/status", testToken, nil))
+	if strings.Contains(recStatusOff.Body.String(), "wifi_signal_percent") {
+		t.Fatalf("expected wifi_signal_percent to be omitted when disconnected, got %s", recStatusOff.Body.String())
+	}
+
+	recHistOff := httptest.NewRecorder()
+	handler.ServeHTTP(recHistOff, authedReq(http.MethodGet, "/api/pingmon/history?target=1.1.1.1", testToken, nil))
+	var histOff [][]float64
+	if err := json.Unmarshal(recHistOff.Body.Bytes(), &histOff); err != nil {
+		t.Fatalf("decode history off: %v", err)
+	}
+	if len(histOff) == 0 || len(histOff[0]) != 3 {
+		t.Fatalf("expected 3-element tuple when disconnected, got %v", histOff)
 	}
 }

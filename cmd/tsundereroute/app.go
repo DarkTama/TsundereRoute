@@ -96,6 +96,7 @@ func startBackend(spec backendSpec) (*backend, error) {
 	})
 
 	deps := pingmon.SystemDeps(func() string { return cfg.Clone().PrimaryAdapter })
+	deps.WifiSignal = pingmon.WifiSignalFromManager(wifiMgr)
 	if spec.pingLogDirLocked {
 		deps.NewLog = func(o pingmon.LogOptions) *pingmon.LogWriter {
 			o.Dir = ""
