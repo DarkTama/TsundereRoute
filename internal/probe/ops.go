@@ -56,15 +56,38 @@ func detectVPNFromAdapters(adapters []routing.AdapterDetail, checkNCSI func(uint
 			strings.Contains(nl, "wireguard") || strings.Contains(dl, "wireguard") ||
 			strings.Contains(nl, "vpn") || strings.Contains(dl, "vpn")
 	}
+	isAnyVirtual := func(a *routing.AdapterDetail) bool {
+		return true
+	}
 
-	// 1. Look for Cloudflare WARP first, then 2. other active tunnels (including up PPP/RAS VPNs).
-	if name, idx := pickActiveVPN(adapters, isWarp, checkNCSI); name != "" {
+	// 1. Cloudflare WARP (with or without NCSI fallback).
+	if name, idx, _ := pickActiveVPN(adapters, isWarp, checkNCSI, true); name != "" {
 		return name, idx
 	}
-	return pickActiveVPN(adapters, isOtherVPN, checkNCSI)
+	// 2. Keyword/PPP VPN with NCSI Internet wins over generic virtual adapters;
+	// keep a non-NCSI keyword/PPP fallback only if pass 3 also finds no Internet.
+	var keywordFallbackName string
+	var keywordFallbackIdx uint32
+	if name, idx, ncsiOK := pickActiveVPN(adapters, isOtherVPN, checkNCSI, true); name != "" {
+		if ncsiOK {
+			return name, idx
+		}
+		keywordFallbackName, keywordFallbackIdx = name, idx
+	}
+	// 3. Generic virtual/tunnel adapters (e.g. Cisco AnyConnect, PANGP) require
+	// NCSI Internet so idle Hyper-V vEthernet/ZeroTier/Tailscale are never picked.
+	if name, idx, _ := pickActiveVPN(adapters, isAnyVirtual, checkNCSI, false); name != "" {
+		return name, idx
+	}
+	return keywordFallbackName, keywordFallbackIdx
 }
 
-func pickActiveVPN(adapters []routing.AdapterDetail, match func(*routing.AdapterDetail) bool, checkNCSI func(uint32) (bool, error)) (string, uint32) {
+func pickActiveVPN(
+	adapters []routing.AdapterDetail,
+	match func(*routing.AdapterDetail) bool,
+	checkNCSI func(uint32) (bool, error),
+	allowFallback bool,
+) (name string, ifIndex uint32, ncsiOK bool) {
 	var fallback *routing.AdapterDetail
 	for i := range adapters {
 		a := &adapters[i]
@@ -73,17 +96,17 @@ func pickActiveVPN(adapters []routing.AdapterDetail, match func(*routing.Adapter
 		}
 		if checkNCSI != nil {
 			if ok, _ := checkNCSI(a.IfIndex); ok {
-				return a.Name, a.IfIndex
+				return a.Name, a.IfIndex, true
 			}
 		}
-		if fallback == nil {
+		if allowFallback && fallback == nil {
 			fallback = a
 		}
 	}
 	if fallback != nil {
-		return fallback.Name, fallback.IfIndex
+		return fallback.Name, fallback.IfIndex, false
 	}
-	return "", 0
+	return "", 0, false
 }
 
 func (d *DefaultProbeOps) DialTarget(ctx context.Context, localIP net.IP, target string, timeout time.Duration) (float64, error) {

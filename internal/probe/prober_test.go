@@ -474,27 +474,75 @@ func TestLayeredHealthCheck_VPNFallbackTable(t *testing.T) {
 }
 
 func TestDetectVPNFromAdapters(t *testing.T) {
-	adapters := []routing.AdapterDetail{
-		{Name: "Wi-Fi", IfIndex: 11, IfType: 71, OperStatus: 1, IsVirtualOrTunnel: false},
-		{Name: "Tailscale", IfIndex: 7, IfType: 53, OperStatus: 1, IsVirtualOrTunnel: true},
-		{Name: "Office Dialup", Description: "WAN Miniport (IKEv2)", IfIndex: 55, IfType: 23, OperStatus: 1, IsVirtualOrTunnel: true},
-		{Name: "Down PPP", IfIndex: 56, IfType: 23, OperStatus: 2, IsVirtualOrTunnel: true},
+	tests := []struct {
+		name         string
+		adapters     []routing.AdapterDetail
+		ncsiInternet map[uint32]bool
+		wantName     string
+		wantIfIndex  uint32
+	}{
+		{
+			name: "prefers active PPP adapter with NCSI Internet over idle keyword adapter",
+			adapters: []routing.AdapterDetail{
+				{Name: "Wi-Fi", IfIndex: 11, IfType: 71, OperStatus: 1, IsVirtualOrTunnel: false},
+				{Name: "Tailscale", IfIndex: 7, IfType: 53, OperStatus: 1, IsVirtualOrTunnel: true},
+				{Name: "Office Dialup", Description: "WAN Miniport (IKEv2)", IfIndex: 55, IfType: 23, OperStatus: 1, IsVirtualOrTunnel: true},
+				{Name: "Down PPP", IfIndex: 56, IfType: 23, OperStatus: 2, IsVirtualOrTunnel: true},
+			},
+			ncsiInternet: map[uint32]bool{55: true},
+			wantName:     "Office Dialup",
+			wantIfIndex:  55,
+		},
+		{
+			name: "accepts up PPP adapter lacking vpn keyword when NCSI is false",
+			adapters: []routing.AdapterDetail{
+				{Name: "Corporate Link", Description: "WAN Miniport (SSTP)", IfIndex: 60, IfType: 23, OperStatus: 1, IsVirtualOrTunnel: true},
+			},
+			ncsiInternet: map[uint32]bool{},
+			wantName:     "Corporate Link",
+			wantIfIndex:  60,
+		},
+		{
+			name: "generic virtual adapter with NCSI Internet is picked",
+			adapters: []routing.AdapterDetail{
+				{Name: "vEthernet (Default Switch)", Description: "Hyper-V Virtual Ethernet Adapter", IfIndex: 20, IfType: 6, OperStatus: 1, IsVirtualOrTunnel: true},
+				{Name: "ZeroTier One", Description: "ZeroTier Virtual Port", IfIndex: 14, IfType: 6, OperStatus: 1, IsVirtualOrTunnel: true},
+				{Name: "Ethernet 3", Description: "Cisco AnyConnect Secure Mobility Client Virtual Miniport Adapter", IfIndex: 42, IfType: 6, OperStatus: 1, IsVirtualOrTunnel: true},
+			},
+			ncsiInternet: map[uint32]bool{42: true},
+			wantName:     "Ethernet 3",
+			wantIfIndex:  42,
+		},
+		{
+			name: "generic virtual adapter without NCSI Internet is not picked",
+			adapters: []routing.AdapterDetail{
+				{Name: "vEthernet (Default Switch)", Description: "Hyper-V Virtual Ethernet Adapter", IfIndex: 20, IfType: 6, OperStatus: 1, IsVirtualOrTunnel: true},
+				{Name: "Ethernet 4", Description: "PANGP Virtual Ethernet Adapter", IfIndex: 43, IfType: 6, OperStatus: 1, IsVirtualOrTunnel: true},
+			},
+			ncsiInternet: map[uint32]bool{},
+			wantName:     "",
+			wantIfIndex:  0,
+		},
+		{
+			name: "WARP is still preferred over generic virtual adapter with NCSI Internet",
+			adapters: []routing.AdapterDetail{
+				{Name: "Ethernet 3", Description: "Cisco AnyConnect Secure Mobility Client Virtual Miniport Adapter", IfIndex: 42, IfType: 6, OperStatus: 1, IsVirtualOrTunnel: true},
+				{Name: "CloudflareWARP", Description: "Cloudflare WARP", IfIndex: 31, IfType: 53, OperStatus: 1, IsVirtualOrTunnel: true},
+			},
+			ncsiInternet: map[uint32]bool{42: true},
+			wantName:     "CloudflareWARP",
+			wantIfIndex:  31,
+		},
 	}
 
-	// Prefers the active VPN adapter with NCSI Internet (even if PPP lacks "vpn" in name).
-	name, idx := detectVPNFromAdapters(adapters, func(ifIndex uint32) (bool, error) {
-		return ifIndex == 55, nil
-	})
-	if name != "Office Dialup" || idx != 55 {
-		t.Fatalf("got (%q, %d), want (\"Office Dialup\", 55)", name, idx)
-	}
-
-	// Accepts up PPP adapter lacking "vpn" in name even when NCSI is false.
-	pppOnly := []routing.AdapterDetail{
-		{Name: "Corporate Link", Description: "WAN Miniport (SSTP)", IfIndex: 60, IfType: 23, OperStatus: 1, IsVirtualOrTunnel: true},
-	}
-	name, idx = detectVPNFromAdapters(pppOnly, func(uint32) (bool, error) { return false, nil })
-	if name != "Corporate Link" || idx != 60 {
-		t.Fatalf("got (%q, %d), want (\"Corporate Link\", 60)", name, idx)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			name, idx := detectVPNFromAdapters(tc.adapters, func(ifIndex uint32) (bool, error) {
+				return tc.ncsiInternet[ifIndex], nil
+			})
+			if name != tc.wantName || idx != tc.wantIfIndex {
+				t.Fatalf("detectVPNFromAdapters() = (%q, %d), want (%q, %d)", name, idx, tc.wantName, tc.wantIfIndex)
+			}
+		})
 	}
 }
