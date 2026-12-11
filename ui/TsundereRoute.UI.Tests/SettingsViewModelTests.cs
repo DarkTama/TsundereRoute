@@ -6,6 +6,10 @@ using TsundereRoute.UI.Core.Services;
 using TsundereRoute.UI.Core.Settings;
 using Xunit;
 
+using TsundereRoute.UI.Core.Dashboard;
+using TsundereRoute.UI.Core.Tray;
+using TsundereRoute.UI.Core.Widget;
+
 namespace TsundereRoute.UI.Tests;
 
 public sealed class SettingsViewModelTests
@@ -209,6 +213,80 @@ public sealed class SettingsViewModelTests
         AdapterOption? wifiInPrimary = vm.PrimaryAdapterOptions.FirstOrDefault(a => a.Name == "Wi-Fi");
         Assert.NotNull(wifiInPrimary);
         Assert.False(wifiInPrimary.IsEnabled);
+    }
+
+    [Fact]
+    public async Task NonePrimary_LoadsWithoutWarningOrError_AndStaysEmpty()
+    {
+        FakeSettingsApiClient api = new()
+        {
+            ConfigToReturn = new AppConfig
+            {
+                PrimaryAdapter = string.Empty,
+                SecondaryAdapter = "Wi-Fi",
+                ProbeTargets = ["1.1.1.1:53"]
+            },
+            AdaptersToReturn = [new AdapterInfo { Name = "Wi-Fi", Type = "wifi", Status = "up" }]
+        };
+
+        SettingsViewModel vm = new(api, new Localizer());
+        await vm.LoadAsync();
+
+        Assert.Equal(string.Empty, vm.PrimaryAdapter);
+        Assert.False(vm.PrimaryAdapterMissing);
+        Assert.Null(vm.AdaptersErrorKey);
+        Assert.True(Assert.Single(vm.SecondaryAdapterOptions).IsEnabled);
+
+        // Restoring defaults on a PC without Ethernet keeps None.
+        vm.RestoreDefaults();
+        Assert.Equal(string.Empty, vm.PrimaryAdapter);
+    }
+
+    [Fact]
+    public async Task ChoosingNonePrimary_SavesEmptyString()
+    {
+        FakeSettingsApiClient api = new()
+        {
+            ConfigToReturn = new AppConfig
+            {
+                PrimaryAdapter = "Ethernet",
+                SecondaryAdapter = "Wi-Fi",
+                ProbeTargets = ["1.1.1.1:53"]
+            }
+        };
+
+        SettingsViewModel vm = new(api, new Localizer());
+        await vm.LoadAsync();
+        vm.PrimaryAdapter = string.Empty;
+
+        Assert.True(vm.IsDirty);
+        Assert.True(await vm.SaveAsync());
+        Assert.Equal(string.Empty, api.LastSavedConfig!.PrimaryAdapter);
+        Assert.Contains("\"primary_adapter\":\"\"", System.Text.Json.JsonSerializer.Serialize(api.LastSavedConfig));
+    }
+
+    [Theory]
+    [InlineData("", "Wi-Fi", null)]
+    [InlineData("", "", "Settings.Error.SecondaryAdapterRequired")]
+    [InlineData("Wi-Fi", "wi-fi", "Settings.Error.AdaptersMustDiffer")]
+    public void ValidateAdapters_AllowsNoPrimary(string primary, string secondary, string? expected) =>
+        Assert.Equal(expected, SettingsValidator.ValidateAdapters(primary, secondary));
+
+    [Fact]
+    public void WifiOnly_IsNotPresentedAsFailover()
+    {
+        SummarySnapshot summary = new()
+        {
+            WifiOnly = true,
+            ActiveLink = ActiveLinkKind.Secondary,
+            SecondaryName = "Wi-Fi",
+            SecondaryState = ProbeStateKind.Healthy
+        };
+        Localizer loc = new();
+
+        Assert.Equal(string.Empty, DashboardFormatting.BuildFailoverReason(loc, summary));
+        Assert.Equal(TrayIconState.Ok, TrayPresentation.Build(summary, connected: true, isAdmin: true, loc).State);
+        Assert.False(WidgetPresentation.MapVisualState(summary, ConnectionState.Connected).IsFailoverActive);
     }
 
     [Fact]
@@ -529,5 +607,9 @@ public sealed class SettingsViewModelTests
         public Task<PingMonConfig> SavePingMonPresetAsync(string name, IReadOnlyList<string>? targets = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<PingMonConfig> DeletePingMonPresetAsync(string name, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<string> ExportPingMonCsvAsync(CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<TraceStatus> StartTraceAsync(TraceStartRequest request, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<TraceStatus> StopTraceAsync(CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<TraceStatus> GetTraceStatusAsync(CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<HistoryResponse> GetHistoryAsync(int days = 7, CancellationToken ct = default) => throw new NotImplementedException();
     }
 }

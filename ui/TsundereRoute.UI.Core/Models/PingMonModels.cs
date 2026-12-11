@@ -118,6 +118,9 @@ public sealed record PingMonStatus
     [JsonPropertyName("fail_total")]
     public ulong FailTotal { get; init; }
 
+    [JsonPropertyName("wifi_signal_percent")]
+    public int? WifiSignalPercent { get; init; }
+
     private readonly IReadOnlyList<PingMonTargetStatus> _targets = [];
 
     [JsonPropertyName("targets")]

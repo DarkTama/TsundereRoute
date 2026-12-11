@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using TsundereRoute.UI.Core.Notifications;
 using TsundereRoute.UI.Core.Updates;
 using TsundereRoute.UI.Core.Widget;
 
@@ -28,4 +29,22 @@ public sealed record WindowBoundsState
     [JsonPropertyName("update")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public UpdateState? Update { get; init; }
+
+    [JsonPropertyName("traceroute")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TracerouteState? Traceroute { get; init; }
+
+    [JsonPropertyName("ping_tracer")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PingTracerUiState? PingTracer { get; init; }
+
+    [JsonPropertyName("notifications")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NotificationPreferences? Notifications { get; init; }
+}
+
+public sealed record PingTracerUiState
+{
+    [JsonPropertyName("show_wifi_signal")]
+    public bool ShowWifiSignal { get; init; } = true;
 }

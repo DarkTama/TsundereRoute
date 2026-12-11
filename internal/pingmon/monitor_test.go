@@ -276,3 +276,167 @@ func TestMonitorSaveDeletePreset(t *testing.T) {
 	}
 }
 
+func TestMonitorWifiSignalSamplingCadence(t *testing.T) {
+	type step struct {
+		offset    time.Duration
+		wantCalls int
+		wantPct   uint8
+		wantOK    bool
+	}
+	base := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name     string
+		interval time.Duration
+		steps    []step
+	}{
+		{
+			name:     "sub-second interval enforces 1s floor across targets",
+			interval: 200 * time.Millisecond,
+			steps: []step{
+				{0 * time.Millisecond, 1, 90, true},
+				{5 * time.Millisecond, 1, 90, true}, // second target same tick
+				{200 * time.Millisecond, 1, 90, true},
+				{500 * time.Millisecond, 1, 90, true},
+				{999 * time.Millisecond, 1, 90, true},
+				{1000 * time.Millisecond, 2, 85, true},
+				{1005 * time.Millisecond, 2, 85, true}, // second target same tick
+				{1400 * time.Millisecond, 2, 85, true},
+				{2000 * time.Millisecond, 3, 80, true},
+			},
+		},
+		{
+			name:     "2s interval samples once per 2s interval",
+			interval: 2 * time.Second,
+			steps: []step{
+				{0 * time.Millisecond, 1, 90, true},
+				{10 * time.Millisecond, 1, 90, true},
+				{1000 * time.Millisecond, 1, 90, true},
+				{1999 * time.Millisecond, 1, 90, true},
+				{2000 * time.Millisecond, 2, 85, true},
+				{2005 * time.Millisecond, 2, 85, true},
+				{4000 * time.Millisecond, 3, 80, true},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			readings := []int{90, 85, 80, 75}
+			calls := 0
+			m := New(Deps{
+				WifiSignal: func() (int, bool, error) {
+					v := readings[calls]
+					calls++
+					return v, true, nil
+				},
+			})
+
+			for i, s := range tc.steps {
+				pct, ok := m.sampleWifiSignal(base.Add(s.offset), tc.interval)
+				if calls != s.wantCalls || pct != s.wantPct || ok != s.wantOK {
+					t.Fatalf("step %d (+%v): got calls=%d pct=%d ok=%v, want calls=%d pct=%d ok=%v",
+						i, s.offset, calls, pct, ok, s.wantCalls, s.wantPct, s.wantOK)
+				}
+			}
+		})
+	}
+}
+
+func TestMonitorWifiSignalInHistoryDeltaStatusAndCSV(t *testing.T) {
+	var connected atomic.Bool
+	var signalPct atomic.Int32
+	var readerCalls atomic.Int32
+	connected.Store(true)
+	signalPct.Store(76)
+
+	var pingCalls atomic.Int32
+	base := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+
+	d := Deps{
+		Pinger: icmp.PingerFunc(func(src, dst net.IP, ttl int, timeout time.Duration) icmp.Result {
+			pingCalls.Add(1)
+			return icmp.Result{Status: icmp.StatusOK, RTT: 14.5}
+		}),
+		WifiSignal: func() (int, bool, error) {
+			readerCalls.Add(1)
+			if !connected.Load() {
+				return 0, false, nil
+			}
+			return int(signalPct.Load()), true, nil
+		},
+		Now: func() time.Time {
+			// Advance by 1s per ping call would create equal timestamps across 2 targets only if grouped,
+			// so keep a monotonic microsecond bump per call while staying < 1s for the initial burst.
+			return base.Add(time.Duration(pingCalls.Load()) * 10 * time.Millisecond)
+		},
+	}
+
+	m := New(d)
+	m.Apply(config.PingMonConfig{
+		IntervalMs:     100,
+		TimeoutMs:      100,
+		Source:         "auto",
+		RetentionMin:   10,
+		StatsWindowSec: 60,
+		LogMode:        config.LogOff,
+		ActivePreset:   "test",
+		Presets:        []config.PingPreset{{Name: "test", Targets: []string{"1.1.1.1", "8.8.8.8"}}},
+	})
+	m.Start()
+	for pingCalls.Load() < 4 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	st := m.Status()
+	m.Stop()
+
+	if st.WifiSignalPercent == nil || *st.WifiSignalPercent != 76 {
+		t.Fatalf("expected Status.WifiSignalPercent = 76, got %v", st.WifiSignalPercent)
+	}
+	// Sub-second fake clock stays within 1s, so reader should only be invoked once across both targets.
+	if got := readerCalls.Load(); got != 1 {
+		t.Fatalf("expected WifiSignal reader called once within 1s window, got %d", got)
+	}
+
+	hist, ok := m.History("1.1.1.1", 0)
+	if !ok || len(hist) == 0 {
+		t.Fatalf("expected history for 1.1.1.1")
+	}
+	if len(hist[0]) != 4 || hist[0][3] != 76 {
+		t.Fatalf("expected 4-element history tuple with signal 76, got %v", hist[0])
+	}
+
+	cursors := map[string]int64{"1.1.1.1": 0}
+	delta := m.Delta(cursors)
+	if len(delta["1.1.1.1"]) == 0 || len(delta["1.1.1.1"][0]) != 4 || delta["1.1.1.1"][0][3] != 76 {
+		t.Fatalf("expected 4-element delta tuple with signal 76, got %v", delta["1.1.1.1"])
+	}
+
+	rows := m.ExportRows()
+	if len(rows) == 0 || len(rows[0]) != 7 || rows[0][6] != "76" {
+		t.Fatalf("expected export row with trailing column '76', got %v", rows)
+	}
+
+	// Now test when Wi-Fi is disconnected: Status field omitted, tuples length 3, CSV column empty.
+	connected.Store(false)
+	pingCalls.Store(0)
+	m.Start()
+	for pingCalls.Load() < 2 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stOff := m.Status()
+	m.Stop()
+
+	if stOff.WifiSignalPercent != nil {
+		t.Fatalf("expected nil WifiSignalPercent when disconnected, got %v", *stOff.WifiSignalPercent)
+	}
+	histOff, _ := m.History("1.1.1.1", 0)
+	if len(histOff) == 0 || len(histOff[0]) != 3 {
+		t.Fatalf("expected 3-element history tuple without Wi-Fi, got %v", histOff)
+	}
+	rowsOff := m.ExportRows()
+	if len(rowsOff) == 0 || len(rowsOff[0]) != 7 || rowsOff[0][6] != "" {
+		t.Fatalf("expected empty wifi_signal_percent CSV column when disconnected, got %v", rowsOff)
+	}
+}
+

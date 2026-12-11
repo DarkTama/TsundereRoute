@@ -57,6 +57,7 @@ public sealed partial class SettingsPage : Page
         UpdateResponsiveLayout(ActualWidth);
 
         SyncAutostartToggle();
+        HoldFullscreenToggleSwitch.IsOn = _services.Notifications.HoldDuringFullscreen;
         AutoUpdateToggleSwitch.IsOn = _services.Updates.AutoCheck;
 
         await _viewModel.LoadAsync();
@@ -107,6 +108,14 @@ public sealed partial class SettingsPage : Page
             FeedbackInfoBar.Message = _services.Localizer.Format("Settings.AutostartError", ex.Message);
             FeedbackInfoBar.IsOpen = true;
             SyncAutostartToggle();
+        }
+    }
+
+    private void HoldFullscreenToggleSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_services is not null && HoldFullscreenToggleSwitch.IsOn != _services.Notifications.HoldDuringFullscreen)
+        {
+            _services.Notifications.HoldDuringFullscreen = HoldFullscreenToggleSwitch.IsOn;
         }
     }
 
@@ -275,6 +284,8 @@ public sealed partial class SettingsPage : Page
         ToastCard.Description = loc["Settings.ToastDescription"];
         RecoveryNotifyCard.Header = loc["Settings.RecoveryNotifyLabel"];
         RecoveryNotifyCard.Description = loc["Settings.RecoveryNotifyDescription"];
+        HoldFullscreenCard.Header = loc["Settings.HoldFullscreenLabel"];
+        HoldFullscreenCard.Description = loc["Settings.HoldFullscreenDescription"];
         TsundereQuotesCard.Header = loc["Settings.TsundereQuotesLabel"];
         TsundereQuotesCard.Description = loc["Settings.TsundereQuotesDescription"];
         AutostartCard.Header = loc["Settings.AutostartLabel"];
@@ -518,6 +529,12 @@ public sealed partial class SettingsPage : Page
         try
         {
             PopulateAdapterComboBox(PrimaryAdapterComboBox, _viewModel.PrimaryAdapterOptions, _viewModel.PrimaryAdapter);
+            var noPrimary = new ComboBoxItem { Tag = string.Empty, Content = _services.Localizer["Settings.PrimaryAdapterNone"] };
+            PrimaryAdapterComboBox.Items.Insert(0, noPrimary);
+            if (_viewModel.IsLoaded && string.IsNullOrEmpty(_viewModel.PrimaryAdapter))
+            {
+                PrimaryAdapterComboBox.SelectedItem = noPrimary;
+            }
             PopulateAdapterComboBox(SecondaryAdapterComboBox, _viewModel.SecondaryAdapterOptions, _viewModel.SecondaryAdapter);
             ShowAllAdaptersCheckBox.IsChecked = _viewModel.ShowAllAdapters;
         }
@@ -620,6 +637,9 @@ public sealed partial class SettingsPage : Page
         }
 
         var loc = _services.Localizer;
+
+        // Routing mode only means something with two adapters.
+        ModeCard.Visibility = string.IsNullOrEmpty(_viewModel.PrimaryAdapter) ? Visibility.Collapsed : Visibility.Visible;
 
         // Adapter missing warnings
         if (_viewModel.PrimaryAdapterMissing)
@@ -1106,6 +1126,7 @@ public sealed partial class SettingsPage : Page
         {
             // The widget stays open across a save, so it is told directly.
             App.CurrentApp?.Services.NotifyHighPingLimitSaved((int)_viewModel.HighPingMs);
+            App.CurrentApp?.Services.SummaryStore.SetTsundereQuotesEnabled(_viewModel.TsundereQuotes);
         }
 
         SyncAllControlsFromViewModel();

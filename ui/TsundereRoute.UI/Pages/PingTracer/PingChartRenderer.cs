@@ -22,7 +22,9 @@ internal sealed record PingChartScene(
     long IntervalMs,
     double HighPingMs,
     string LimitLabel,
-    CultureInfo Culture);
+    CultureInfo Culture,
+    IReadOnlyList<IReadOnlyList<WifiSignalPoint>>? WifiSignalSegments = null,
+    int? CurrentWifiSignalPercent = null);
 
 internal sealed record PingChartStyle(
     Brush Grid,
@@ -31,7 +33,10 @@ internal sealed record PingChartStyle(
     Brush Caution,
     Brush LabelBackground,
     double FontSize,
-    bool ScaleText = true);
+    bool ScaleText = true,
+    Brush? WifiSignal = null,
+    Brush? WifiSignalWarning = null,
+    Brush? WifiSignalCritical = null);
 
 /// <summary>The dashed bridge of one lost span, for the hover tooltip.</summary>
 internal sealed record PingChartHit(string Host, int Seconds, Point From, Point To);
@@ -256,6 +261,78 @@ internal static class PingChartRenderer
         plot.Children.Add(limitHost);
 
         return hits;
+    }
+
+    public static void DrawWifiSignalLane(
+        Canvas lane,
+        double width,
+        double height,
+        PingChartScene scene,
+        PingChartStyle style)
+    {
+        if (scene.WifiSignalSegments is not { Count: > 0 } segments ||
+            width <= 0.0 ||
+            height <= 0.0)
+        {
+            return;
+        }
+
+        long windowMs = Math.Max(1000L, scene.EndMs - scene.StartMs);
+        Brush normalBrush = style.WifiSignal ?? style.Text;
+        Brush warningBrush = style.WifiSignalWarning ?? style.Caution;
+        Brush criticalBrush = style.WifiSignalCritical ?? style.Critical;
+
+        foreach (IReadOnlyList<WifiSignalPoint> segment in segments)
+        {
+            IReadOnlyList<WifiSignalAreaSpan> spans = WifiSignalSeries.BuildLaneSpans(
+                segment,
+                scene.StartMs,
+                windowMs,
+                width,
+                height);
+
+            foreach (WifiSignalAreaSpan span in spans)
+            {
+                if (span.Points.Count == 0)
+                {
+                    continue;
+                }
+
+                Brush brush = span.Quality switch
+                {
+                    WifiSignalQuality.Warning => warningBrush,
+                    WifiSignalQuality.Critical => criticalBrush,
+                    _ => normalBrush
+                };
+
+                Polygon area = new()
+                {
+                    Fill = brush,
+                    Opacity = 0.40
+                };
+                Polyline topEdge = new()
+                {
+                    Stroke = brush,
+                    StrokeThickness = 1.5,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    Opacity = 0.9
+                };
+
+                area.Points.Add(new Point(span.Points[0].X, height));
+                foreach (WifiSignalLanePoint pt in span.Points)
+                {
+                    Point p = new(pt.X, pt.Y);
+                    area.Points.Add(p);
+                    topEdge.Points.Add(p);
+                }
+                area.Points.Add(new Point(span.Points[^1].X, height));
+
+                lane.Children.Add(area);
+                lane.Children.Add(topEdge);
+            }
+        }
     }
 
     public static void AddCross(Canvas canvas, double x, double y, double half, Brush brush)

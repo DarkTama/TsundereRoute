@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/DarkTama/TsundereRoute/internal/routing"
 )
 
 // DefaultConfigFileName is the standard configuration file name
@@ -21,7 +23,8 @@ type Config struct {
 	// ListenAddr is the HTTP server address (e.g. 127.0.0.1:9099)
 	ListenAddr string `json:"listen_addr"`
 
-	// PrimaryAdapter is the preferred network adapter name (e.g. "Ethernet" or "Ethernet 2")
+	// PrimaryAdapter is the preferred network adapter name (e.g. "Ethernet" or "Ethernet 2").
+	// "" means none: Wi-Fi-only mode, without failover or metric changes.
 	PrimaryAdapter string `json:"primary_adapter"`
 
 	// SecondaryAdapter is the fallback network adapter name (e.g. "Wi-Fi")
@@ -276,9 +279,6 @@ func (c *Config) Validate() error {
 	if !IsLoopbackAddr(c.ListenAddr) {
 		return errors.New("listen_addr must be a loopback address (e.g. 127.0.0.1:9099)")
 	}
-	if c.PrimaryAdapter == "" {
-		return errors.New("primary_adapter cannot be empty")
-	}
 	if c.SecondaryAdapter == "" {
 		return errors.New("secondary_adapter cannot be empty")
 	}
@@ -385,7 +385,11 @@ func (c *Config) migrateFallbackSSIDs() {
 	c.FallbackSSIDs = nil
 }
 
-// Load loads config from JSON file; if file does not exist, it saves DefaultConfig() and returns it
+// hasEthernet is replaced by tests.
+var hasEthernet = routing.HasPhysicalEthernet
+
+// Load loads config from JSON file; if file does not exist, it saves a first-run config and returns it:
+// DefaultConfig(), without a primary adapter on a PC that has no Ethernet.
 func Load(path string) (*Config, error) {
 	if path == "" {
 		path = DefaultConfigFileName
@@ -395,6 +399,9 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		if os.IsNotExist(err) {
 			cfg := DefaultConfig()
+			if !hasEthernet() {
+				cfg.PrimaryAdapter = ""
+			}
 			if saveErr := Save(path, cfg); saveErr != nil {
 				return nil, fmt.Errorf("failed to create default config %s: %w", path, saveErr)
 			}

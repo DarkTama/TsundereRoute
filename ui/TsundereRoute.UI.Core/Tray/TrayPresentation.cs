@@ -63,9 +63,20 @@ public sealed record TrayPresentation(TrayIconState State, string Status, string
 
         if (s.ActiveLink == ActiveLinkKind.Secondary)
         {
-            return IsDown(s.SecondaryState)
-                ? none
-                : (TrayIconState.Failover, loc.Format("Tray.Status.Secondary", s.SecondaryName));
+            if (IsDown(s.SecondaryState))
+            {
+                return none;
+            }
+
+            if (!s.WifiOnly)
+            {
+                return (TrayIconState.Failover, loc.Format("Tray.Status.Secondary", s.SecondaryName));
+            }
+
+            // Wi-Fi is the normal link here, not a failover.
+            return s.SecondaryState == ProbeStateKind.Degraded
+                ? (TrayIconState.Failover, loc.Format("Tray.Status.Degraded", s.SecondaryName))
+                : (TrayIconState.Ok, loc.Format("Tray.Status.Primary", s.SecondaryName));
         }
 
         return s.PrimaryState switch

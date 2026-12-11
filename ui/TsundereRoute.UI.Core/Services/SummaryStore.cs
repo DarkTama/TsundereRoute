@@ -34,6 +34,8 @@ public sealed partial class SummaryStore : ObservableObject, IDisposable
     [ObservableProperty]
     private string? _lastErrorMessage;
 
+    private volatile bool _tsundereQuotesEnabled = true;
+
     public SummaryStore(
         IApiClient apiClient,
         IRuntimeInfoProvider runtimeInfoProvider,
@@ -60,6 +62,10 @@ public sealed partial class SummaryStore : ObservableObject, IDisposable
     public bool IsBackendNotRunning => ConnectionState == ConnectionState.BackendNotRunning;
 
     public bool IsUnauthorized => ConnectionState == ConnectionState.Unauthorized;
+
+    public bool TsundereQuotesEnabled => _tsundereQuotesEnabled;
+
+    public void SetTsundereQuotesEnabled(bool enabled) => _tsundereQuotesEnabled = enabled;
 
     public void Start()
     {
@@ -206,6 +212,7 @@ public sealed partial class SummaryStore : ObservableObject, IDisposable
         try
         {
             AppConfig config = await _apiClient.GetConfigAsync().ConfigureAwait(false);
+            _tsundereQuotesEnabled = config.TsundereQuotes;
             _localizer?.SetLanguage(config.Language);
         }
         catch (Exception)

@@ -88,6 +88,7 @@ public sealed partial class PingTracerPage : Page
     private bool? _isHeaderStacked;
     private bool? _isControlsStacked;
     private bool _showAllEvents;
+    private bool _showWifiSignal = true;
     private string? _eventsSignature;
 
     // The one place the high ping limit comes from.
@@ -120,6 +121,7 @@ public sealed partial class PingTracerPage : Page
         }
 
         _pageCts = new CancellationTokenSource();
+        _showWifiSignal = _services.WindowStateStore.LoadPingTracerState().ShowWifiSignal;
         _services.Localizer.LanguageChanged += OnLanguageChanged;
         _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
 
@@ -477,6 +479,7 @@ public sealed partial class PingTracerPage : Page
         DeletePresetButton.Content = loc["PingTracer.Action.DeletePreset"];
         CopyImageButtonText.Text = loc["PingTracer.Action.CopyImage"];
         SaveImageButtonText.Text = loc["PingTracer.Action.SaveImage"];
+        ShowWifiSignalCheckBox.Content = loc["PingTracer.Chart.ShowWifiSignal"];
         _eventsSignature = null;
 
         ColTargetText.Text = loc["PingTracer.Table.Target"];
@@ -603,15 +606,49 @@ public sealed partial class PingTracerPage : Page
 
         _statsTable.Update(statsSnapshots);
 
+        IReadOnlyList<IReadOnlyList<WifiSignalPoint>> allWifiSegments = WifiSignalSeries.ExtractSegments(
+            chartSeries.Select(s => s.Samples),
+            sinceMs,
+            nowMs,
+            IntervalMs);
+        int? liveWifiSignal = _currentStatus?.WifiSignalPercent;
+        bool hasWifiData = allWifiSegments.Count > 0 || liveWifiSignal.HasValue;
+
+        ShowWifiSignalCheckBox.Visibility = hasWifiData ? Visibility.Visible : Visibility.Collapsed;
+        _suppressSelectionEvents = true;
+        ShowWifiSignalCheckBox.IsChecked = _showWifiSignal;
+        _suppressSelectionEvents = false;
+
+        IReadOnlyList<IReadOnlyList<WifiSignalPoint>> chartWifiSegments =
+            hasWifiData && _showWifiSignal ? allWifiSegments : [];
+        int? chartLiveWifi = hasWifiData && _showWifiSignal ? liveWifiSignal : null;
+
         LatencyChart.UpdateData(
             chartSeries,
             _selectedWindowMs,
             nowMs,
             IntervalMs,
             HighPingLimitMs,
-            loc);
+            loc,
+            chartWifiSegments,
+            chartLiveWifi);
 
         RenderSummaryAndEvents(ToTargetSamples(chartSeries), sinceMs, nowMs);
+    }
+
+    private void ShowWifiSignalCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_suppressSelectionEvents || _services is null)
+        {
+            return;
+        }
+
+        _showWifiSignal = ShowWifiSignalCheckBox.IsChecked == true;
+        _services.WindowStateStore.SavePingTracerState(new PingTracerUiState
+        {
+            ShowWifiSignal = _showWifiSignal
+        });
+        RenderChartAndTable();
     }
 
     private long IntervalMs => _currentStatus?.IntervalMs > 0 ? _currentStatus.IntervalMs : 1000;
@@ -786,6 +823,9 @@ public sealed partial class PingTracerPage : Page
                     DateTimeOffset.Now),
                 loc,
                 culture);
+            IReadOnlyList<IReadOnlyList<WifiSignalPoint>> reportWifiSegments = _showWifiSignal
+                ? WifiSignalSeries.ExtractSegments(series.Select(s => s.Samples), sinceMs, nowMs, IntervalMs)
+                : [];
             PingChartScene scene = new(
                 series,
                 sinceMs,
@@ -793,7 +833,9 @@ public sealed partial class PingTracerPage : Page
                 IntervalMs,
                 HighPingLimitMs,
                 string.Format(culture, loc["PingTracer.Chart.Limit"], HighPingLimitMs),
-                culture);
+                culture,
+                reportWifiSegments,
+                _showWifiSignal ? _currentStatus?.WifiSignalPercent : null);
 
             using InMemoryRandomAccessStream png =
                 await LatencyReportImage.RenderPngAsync(ReportHost, report, scene, isDark);

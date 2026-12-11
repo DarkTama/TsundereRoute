@@ -32,7 +32,8 @@ public sealed record LatencyReport(
     string? EventsNote,
     string Footer,
     string Exported,
-    string FileName);
+    string FileName,
+    string? WifiSignalLegend = null);
 
 public static class LatencyReportBuilder
 {
@@ -110,6 +111,7 @@ public static class LatencyReportBuilder
             EventsNote: note,
             Footer: Text("Report.Footer", input.AppVersion),
             Exported: Text("Report.Exported", input.ExportedAt.ToString("d MMM yyyy HH:mm:ss", culture)),
-            FileName: FileName(input.ExportedAt));
+            FileName: FileName(input.ExportedAt),
+            WifiSignalLegend: loc["PingTracer.Chart.WifiSignal"]);
     }
 }

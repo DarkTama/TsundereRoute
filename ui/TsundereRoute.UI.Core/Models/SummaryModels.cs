@@ -29,6 +29,10 @@ public sealed record SummarySnapshot
     [JsonPropertyName("failover_policy")]
     public string FailoverPolicy { get; init; } = FailoverPolicyKind.Auto;
 
+    /// <summary>No primary adapter is configured; Wi-Fi is the only link.</summary>
+    [JsonPropertyName("wifi_only")]
+    public bool WifiOnly { get; init; }
+
     [JsonPropertyName("primary_name")]
     public string PrimaryName { get; init; } = string.Empty;
 

@@ -10,6 +10,7 @@ public static class DashboardFormatting
         ArgumentNullException.ThrowIfNull(localizer);
 
         if (summary is null ||
+            summary.WifiOnly ||
             !string.Equals(summary.ActiveLink, ActiveLinkKind.Secondary, StringComparison.OrdinalIgnoreCase))
         {
             return string.Empty;
@@ -69,5 +70,43 @@ public static class DashboardFormatting
             "roam_wifi" => localizer["Dashboard.Action.SwitchWifi"],
             _ => localizer["Dashboard.Action.Confirm"]
         };
+    }
+
+    public static string FormatDowntime(long totalSeconds)
+    {
+        if (totalSeconds <= 0)
+        {
+            return "0 s";
+        }
+
+        if (totalSeconds < 60)
+        {
+            return $"{totalSeconds} s";
+        }
+
+        if (totalSeconds < 3600)
+        {
+            long m = totalSeconds / 60;
+            long s = totalSeconds % 60;
+            return s == 0 ? $"{m} m" : $"{m} m {s} s";
+        }
+
+        long h = totalSeconds / 3600;
+        long rem = totalSeconds % 3600;
+        long mins = rem / 60;
+        long secs = rem % 60;
+        if (mins == 0 && secs == 0)
+        {
+            return $"{h} h";
+        }
+        if (secs == 0)
+        {
+            return $"{h} h {mins} m";
+        }
+        if (mins == 0)
+        {
+            return $"{h} h {secs} s";
+        }
+        return $"{h} h {mins} m {secs} s";
     }
 }

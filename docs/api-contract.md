@@ -96,6 +96,7 @@ This is a cheap snapshot built from `engine.Summary()`. Add json tags to that st
 - `quote` is the Dashboard line for the current state, in the user's language; `""` when `tsundere_quotes` is off or the state is still unknown. It only changes when the state category changes: both links down, forced primary, forced secondary, degraded (the active link is degraded or down) or healthy. Right after the mode changes back to `auto` it is an auto-mode line, until the next category change.
 - `active_ssid` is `""` when the active link is not Wi-Fi or the SSID is unknown.
 - `active_ssid` must come from a cached value, not a fresh netsh call per request.
+- Wi-Fi-only mode (`primary_adapter` is `""`): the extra field `wifi_only: true` is present (it is omitted otherwise), `primary_name` and `primary_state` are `""`, `mode` is `auto`, `active_link` is `secondary`, `/api/status` has `primary: null`, and forcing a link answers `409`. `POST /api/config` keeps the current primary when `primary_adapter` is omitted.
 
 ### `GET /api/summary/stream` (SSE)
 - `event: summary`, `data:` the same object as `GET /api/summary`.
@@ -146,3 +147,82 @@ The service has no desktop, so it publishes notifications and the UI shows them 
 - Notifications are not replayed: one published while no UI is connected is lost.
 - `enable_windows_toast`, `toast_cooldown_sec` and `notify_on_recovery` are applied by the backend.
 - In `auto` mode, the recovery notification (primary is back) must not offer a "switch back to cable" button, because auto mode switches back by itself.
+- Holding notifications during full-screen games (`SHQueryUserNotificationState`) and showing a single summary afterward is handled in the UI process, controlled by the per-user `notifications.hold_during_fullscreen` preference in `ui-state.json` (default `true`).
+
+## Traceroute / MTR
+
+### `POST /api/trace/start`
+Starts an MTR trace across the selected adapters (one trace runs at a time; a new start replaces any running trace).
+- Request: `{"target": "1.1.1.1", "adapters": ["Ethernet", "Wi-Fi"], "max_hops": 30}`
+  - `target` (required): hostname or IPv4 address (IPv6 rejected with `400`).
+  - `adapters` (optional): adapter names to bind; if omitted or empty, defaults to all connected non-virtual IPv4 adapters (falling back to any connected IPv4 adapter).
+  - `max_hops` (optional, default `30`): valid range `1`..`64`.
+- Response: `200` with the `/api/trace/status` payload.
+
+### `POST /api/trace/stop`
+Stops the active trace while retaining the last collected hops and verdicts.
+- Response: `200` with the `/api/trace/status` payload (`running: false`).
+
+### `GET /api/trace/status`
+Returns the current or most recent trace snapshot:
+```json
+{
+  "running": true,
+  "gen": 12,
+  "target": "1.1.1.1",
+  "target_ip": "1.1.1.1",
+  "max_hops": 30,
+  "started_at_ms": 1700000000000,
+  "updated_at_ms": 1700000020000,
+  "sessions": [
+    {
+      "adapter": "Ethernet",
+      "source_ip": "192.168.1.10",
+      "rounds": 20,
+      "reached": true,
+      "verdict": {"kind": "healthy"},
+      "hops": [
+        {"hop": 1, "address": "192.168.1.1", "sent": 20, "received": 20, "loss_pct": 0, "last_ms": 1.2, "avg_ms": 1.3, "best_ms": 0.9, "worst_ms": 2.1, "jitter_ms": 0.3}
+      ]
+    }
+  ]
+}
+```
+- `verdict.kind`: `collecting` (fewer than 20 rounds) | `healthy` | `local_network` (`hop: 1`) | `isp_or_beyond` (`hop: N`) | `destination_unanswered`.
+- Unanswered hops have `address: "*"`, `received: 0`, `loss_pct: 100`, and `-1` for latency/jitter fields.
+
+### `GET /api/trace/stream` (SSE)
+- `event: snapshot`, `data:` the same object as `GET /api/trace/status`.
+- Sends one snapshot immediately on connect, then on each completed round / state change, plus `: ping\n\n` every 15 s.
+- If no stream subscriber is connected for 60 s while a trace is running, the backend automatically stops the trace.
+
+### `GET /api/history?days=7`
+Returns daily per-link outage counters (`failovers`, `downtime_sec`, `rto_count`) for the last `days` local calendar days (`1`..`30`, default `7`, newest first).
+```json
+{
+  "days": 7,
+  "primary_name": "Ethernet",
+  "secondary_name": "Wi-Fi",
+  "history": [
+    {
+      "date": "2026-12-11",
+      "links": [
+        {"name": "Ethernet", "role": "primary", "failovers": 2, "downtime_sec": 192, "rto_count": 14},
+        {"name": "Wi-Fi", "role": "secondary", "failovers": 0, "downtime_sec": 0, "rto_count": 1}
+      ]
+    }
+  ]
+}
+```
+- Invalid `days` (not an integer in `1..30`) -> `400 {"error": "days must be between 1 and 30"}`.
+- History is persisted for 30 days in `outage-history.json` next to `runtime.json` and is not cleared by `POST /api/events/clear`.
+- Empty configured link names (e.g. Wi-Fi-only mode) are omitted.
+
+## Ping Tracer Wi-Fi signal extensions
+
+- `GET /api/pingmon/status` and `status` in `GET /api/pingmon/stream`:
+  - Optional `wifi_signal_percent` (`int`, `0..100`) on the `Status` object when Ping Tracer is running and a Wi-Fi adapter is connected; omitted when disconnected or stopped.
+- `GET /api/pingmon/history` and `delta` in `GET /api/pingmon/stream`:
+  - Each sample tuple is `[t_ms, rtt_ms, status_code]` when no Wi-Fi connection is active, or `[t_ms, rtt_ms, status_code, wifi_signal_percent]` when connected.
+- Daily CSV log (`pingtracer-YYYY-MM-DD.csv`) and `GET /api/pingmon/export.csv`:
+  - Appends `wifi_signal_percent` as the final column (`0..100`, empty when no Wi-Fi connection is active).

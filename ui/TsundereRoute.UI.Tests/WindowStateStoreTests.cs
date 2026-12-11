@@ -128,6 +128,54 @@ public sealed class WindowStateStoreTests : IDisposable
         Assert.True(loaded.IsOpen);
         Assert.Null(loaded.PinnedTargetIds);
         Assert.Null(loaded.IgnoredTargetIds);
+        Assert.True(store.LoadNotificationPreferences().HoldDuringFullscreen);
+    }
+
+    [Fact]
+    public void NotificationPreferences_DefaultOn_RoundTrips_AndPreservedAcrossWindowBoundsSave()
+    {
+        WindowStateStore store = new(_statePath);
+
+        Assert.True(store.LoadNotificationPreferences().HoldDuringFullscreen);
+
+        store.UpdateNotificationPreferences(prefs => prefs with { HoldDuringFullscreen = false });
+        Assert.False(store.LoadNotificationPreferences().HoldDuringFullscreen);
+
+        // Saving window bounds without Notifications must preserve the saved preference.
+        store.Save(new WindowBoundsState
+        {
+            X = 10,
+            Y = 20,
+            Width = 1000,
+            Height = 700,
+            IsMaximized = false
+        });
+
+        Assert.False(store.LoadNotificationPreferences().HoldDuringFullscreen);
+    }
+
+    [Fact]
+    public void SaveAndSavePingTracerState_PreserveEachOtherAndDefaultToShowWifiSignal()
+    {
+        WindowStateStore store = new(_statePath);
+        Assert.True(store.LoadPingTracerState().ShowWifiSignal);
+
+        store.SavePingTracerState(new PingTracerUiState { ShowWifiSignal = false });
+        store.Save(new WindowBoundsState
+        {
+            X = 50,
+            Y = 60,
+            Width = 900,
+            Height = 600,
+            IsMaximized = false
+        });
+
+        Assert.False(store.LoadPingTracerState().ShowWifiSignal);
+        WindowBoundsState? bounds = store.Load();
+        Assert.NotNull(bounds);
+        Assert.Equal(50, bounds.X);
+        Assert.NotNull(bounds.PingTracer);
+        Assert.False(bounds.PingTracer.ShowWifiSignal);
     }
 
     public void Dispose()

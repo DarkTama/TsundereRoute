@@ -45,17 +45,13 @@ public static class SettingsValidator
 
     public static string? ValidateAdapters(string? primary, string? secondary)
     {
-        if (string.IsNullOrWhiteSpace(primary))
-        {
-            return "Settings.Error.PrimaryAdapterRequired";
-        }
-
         if (string.IsNullOrWhiteSpace(secondary))
         {
             return "Settings.Error.SecondaryAdapterRequired";
         }
 
-        if (string.Equals(primary.Trim(), secondary.Trim(), StringComparison.OrdinalIgnoreCase))
+        // An empty primary means "None (Wi-Fi only)".
+        if (string.Equals(primary?.Trim(), secondary.Trim(), StringComparison.OrdinalIgnoreCase))
         {
             return "Settings.Error.AdaptersMustDiffer";
         }

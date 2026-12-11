@@ -1345,6 +1345,7 @@ public sealed partial class WidgetWindow : Window
         ReconcileAlertRows();
 
         // Expanded rows
+        PrimaryLinkRow.Visibility = summary?.WifiOnly == true ? Visibility.Collapsed : Visibility.Visible;
         if (summary is not null && !visual.IsOffline)
         {
             PrimaryLinkNameText.Text = string.IsNullOrWhiteSpace(summary.PrimaryName)

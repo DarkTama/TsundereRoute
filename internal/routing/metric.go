@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -56,6 +57,15 @@ type MetricManager struct {
 
 	// restoreOverride replaces the real metric restore. Tests set it so they never touch real adapters.
 	restoreOverride func(*SavedMetric) error
+	// setOverride replaces the real metric change, for the same reason.
+	setOverride func(name string, metric int) error
+}
+
+// SetMetricHook replaces the real metric change (useful for testing)
+func (m *MetricManager) SetMetricHook(fn func(name string, metric int) error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.setOverride = fn
 }
 
 // NewMetricManager creates a new MetricManager
@@ -234,6 +244,8 @@ func (m *MetricManager) BackupOriginalMetrics(primaryName, secondaryName string)
 
 	m.primaryName = primaryName
 	m.secondaryName = secondaryName
+	// A missing adapter must not keep the previous one's saved metric.
+	m.primarySaved, m.secondarySaved = nil, nil
 
 	if pDetail, err := ResolveAdapterDetail(primaryName); err == nil {
 		m.primarySaved = &SavedMetric{
@@ -334,7 +346,11 @@ func (m *MetricManager) restoreAdapterMetric(saved *SavedMetric) error {
 	}
 
 	// Fallback using adapter name
-	if detail, err := ResolveAdapterDetail(saved.AdapterName); err == nil {
+	detail, err := ResolveAdapterDetail(saved.AdapterName)
+	if errors.Is(err, ErrAdapterNotFound) {
+		return nil // adapter is gone (e.g. unplugged dongle): nothing to restore
+	}
+	if err == nil {
 		errNative := setIpInterfaceMetricNative(detail.IfIndex, saved.OriginalMetric, saved.UseAutomaticMetric)
 		if errNative == nil {
 			return nil
@@ -354,13 +370,22 @@ func (m *MetricManager) restoreAdapterMetric(saved *SavedMetric) error {
 	return m.setInterfaceMetricNetsh(saved.AdapterName, saved.OriginalMetric)
 }
 
-// SetInterfaceMetric updates an interface IPv4 metric (disabling automatic metric)
+// SetInterfaceMetric updates an interface IPv4 metric (disabling automatic metric).
+// An empty or non-existent adapter is skipped without an error.
 func (m *MetricManager) SetInterfaceMetric(name string, metric int) error {
+	detail, err := ResolveAdapterDetail(name)
+	if errors.Is(err, ErrAdapterNotFound) {
+		return nil
+	}
+
+	if m.setOverride != nil {
+		return m.setOverride(name, metric)
+	}
+
 	if runtime.GOOS != "windows" {
 		return nil
 	}
 
-	detail, err := ResolveAdapterDetail(name)
 	if err == nil {
 		errNative := setIpInterfaceMetricNative(detail.IfIndex, metric, false)
 		if errNative == nil {

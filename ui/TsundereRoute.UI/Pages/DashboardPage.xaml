@@ -204,6 +204,7 @@
 
                     <!-- Mode Segmented Control -->
                     <Border
+                        x:Name="ModeSectionCard"
                         Grid.Row="1"
                         Grid.ColumnSpan="2"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -546,6 +547,187 @@
                         </StackPanel>
                     </Border>
                 </Grid>
+
+                <!-- Outage History: Today + 7-day Expander -->
+                <StackPanel x:Name="OutageHistorySection" Visibility="Collapsed" Spacing="12">
+                    <Border
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="16">
+                        <StackPanel Spacing="12">
+                            <TextBlock
+                                x:Name="TodayHistoryHeadingText"
+                                Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="72" />
+                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="64" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    x:Name="TodayColLinkText"
+                                    Grid.Column="0"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock
+                                    x:Name="TodayColFailoversText"
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Right"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock
+                                    x:Name="TodayColDowntimeText"
+                                    Grid.Column="2"
+                                    HorizontalAlignment="Right"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock
+                                    x:Name="TodayColRtoText"
+                                    Grid.Column="3"
+                                    HorizontalAlignment="Right"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+
+                            <TextBlock
+                                x:Name="TodayHistoryEmptyText"
+                                Visibility="Collapsed"
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                            <ItemsControl x:Name="TodayHistoryItems">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnSpacing="12" Margin="0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="72" />
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="64" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                Text="{Binding LinkName}"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                Text="{Binding FailoversText}"
+                                                HorizontalAlignment="Right"
+                                                Style="{StaticResource BodyTextBlockStyle}" />
+                                            <TextBlock
+                                                Grid.Column="2"
+                                                Text="{Binding DowntimeText}"
+                                                HorizontalAlignment="Right"
+                                                Style="{StaticResource BodyTextBlockStyle}" />
+                                            <TextBlock
+                                                Grid.Column="3"
+                                                Text="{Binding RtoText}"
+                                                HorizontalAlignment="Right"
+                                                Style="{StaticResource BodyTextBlockStyle}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Expander
+                        x:Name="SevenDayExpander"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        IsExpanded="False">
+                        <Expander.Header>
+                            <TextBlock
+                                x:Name="SevenDayHistoryHeadingText"
+                                Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        </Expander.Header>
+                        <StackPanel Spacing="8">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="72" />
+                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="64" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    x:Name="SevenDayColDateText"
+                                    Grid.Column="0"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock
+                                    x:Name="SevenDayColLinkText"
+                                    Grid.Column="1"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock
+                                    x:Name="SevenDayColFailoversText"
+                                    Grid.Column="2"
+                                    HorizontalAlignment="Right"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock
+                                    x:Name="SevenDayColDowntimeText"
+                                    Grid.Column="3"
+                                    HorizontalAlignment="Right"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock
+                                    x:Name="SevenDayColRtoText"
+                                    Grid.Column="4"
+                                    HorizontalAlignment="Right"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+
+                            <ItemsControl x:Name="SevenDayHistoryItems">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnSpacing="12" Margin="0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="72" />
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="64" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                Text="{Binding DateText}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                Text="{Binding LinkName}"
+                                                Style="{StaticResource BodyTextBlockStyle}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Grid.Column="2"
+                                                Text="{Binding FailoversText}"
+                                                HorizontalAlignment="Right"
+                                                Style="{StaticResource BodyTextBlockStyle}" />
+                                            <TextBlock
+                                                Grid.Column="3"
+                                                Text="{Binding DowntimeText}"
+                                                HorizontalAlignment="Right"
+                                                Style="{StaticResource BodyTextBlockStyle}" />
+                                            <TextBlock
+                                                Grid.Column="4"
+                                                Text="{Binding RtoText}"
+                                                HorizontalAlignment="Right"
+                                                Style="{StaticResource BodyTextBlockStyle}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Expander>
+                </StackPanel>
             </StackPanel>
         </Grid>
     </ScrollViewer>

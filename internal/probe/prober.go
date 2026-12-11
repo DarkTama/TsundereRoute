@@ -89,6 +89,9 @@ func (p *Prober) SetProbeOps(ops ProbeOps) {
 }
 
 func (p *Prober) initAdapter(name string) {
+	if name == "" { // no primary adapter
+		return
+	}
 	p.stats[name] = &InterfaceStats{
 		ConfiguredName: name,
 		State:          StateUnknown,
@@ -171,6 +174,9 @@ func (p *Prober) probeAll() {
 	adapters := []string{cfg.PrimaryAdapter, cfg.SecondaryAdapter}
 
 	for _, name := range adapters {
+		if name == "" {
+			continue
+		}
 		wg.Add(1)
 		go func(adapterName string) {
 			defer wg.Done()

@@ -798,7 +798,10 @@ public sealed class SettingsViewModel : ObservableObject
             EnableWindowsToast = true;
             NotifyOnRecovery = true;
             TsundereQuotes = true;
-            PrimaryAdapter = "Ethernet";
+            // Same rule as the backend's first run: no Ethernet port, no primary.
+            bool noEthernet = _adapters.Any() && !_adapters.Any(a =>
+                !a.Virtual && string.Equals(a.Type, "ethernet", StringComparison.OrdinalIgnoreCase));
+            PrimaryAdapter = noEthernet ? string.Empty : "Ethernet";
             SecondaryAdapter = "Wi-Fi";
             AutoConnectFallbackWifi = true;
             AutoWifiRoaming = true;

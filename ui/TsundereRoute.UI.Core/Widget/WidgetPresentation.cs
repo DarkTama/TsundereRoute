@@ -127,7 +127,7 @@ public static class WidgetPresentation
         }
 
         string activeLink = summary.ActiveLink?.Trim().ToLowerInvariant() ?? ActiveLinkKind.None;
-        bool isFailover = activeLink == ActiveLinkKind.Secondary;
+        bool isFailover = activeLink == ActiveLinkKind.Secondary && !summary.WifiOnly;
         bool isPending = summary.Pending;
 
         string activeState = activeLink switch

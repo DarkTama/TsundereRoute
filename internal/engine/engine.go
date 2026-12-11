@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
+	"github.com/DarkTama/TsundereRoute/internal/history"
 	"github.com/DarkTama/TsundereRoute/internal/i18n"
 	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
@@ -33,6 +34,23 @@ const (
 	LinkSecondary ActiveLink = "secondary"
 	LinkNone      ActiveLink = "none"
 )
+
+// ErrNoPrimary rejects routing switches when no primary adapter is configured (Wi-Fi-only mode).
+var ErrNoPrimary = errors.New("no primary adapter configured (Wi-Fi only)")
+
+// isElevated is replaced by tests.
+var isElevated = routing.IsElevated
+
+func wifiOnly(cfg *config.Config) bool { return cfg.PrimaryAdapter == "" }
+
+// effectiveState is the routing mode and active link to act on. Without a
+// primary adapter, Wi-Fi is the only link whatever was chosen before.
+func effectiveState(cfg *config.Config, mode Mode, link ActiveLink) (Mode, ActiveLink) {
+	if wifiOnly(cfg) {
+		return ModeAuto, LinkSecondary
+	}
+	return mode, link
+}
 
 // Event represents a system or failover event
 type Event struct {
@@ -60,6 +78,7 @@ type Engine struct {
 	wifiMgr   *wifi.WifiManager
 	prober    *probe.Prober
 	notifier  notify.Notifier
+	history   *history.Tracker
 
 	mode                  Mode
 	activeLink            ActiveLink
@@ -101,6 +120,7 @@ func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wi
 		wifiMgr:     wifiMgr,
 		prober:      prober,
 		notifier:    n,
+		history:     history.NewTracker(""),
 		mode:        modeFromConfig(cfg.GetMode()),
 		activeLink:  LinkPrimary,
 		startTime:   time.Now(),
@@ -112,6 +132,7 @@ func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wi
 	if e.mode == ModeForceSecondary {
 		e.activeLink = LinkSecondary
 	}
+	e.mode, e.activeLink = effectiveState(cfg, e.mode, e.activeLink)
 
 	// Connect prober callback
 	prober.SetOnCycleDone(func(stats map[string]*probe.InterfaceStats) {
@@ -142,7 +163,8 @@ func (e *Engine) SetOnModeChange(fn func(Mode)) {
 func (e *Engine) Mode() Mode {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.mode
+	mode, _ := effectiveState(e.cfg.Clone(), e.mode, e.activeLink)
+	return mode
 }
 
 // SetNotifier updates the engine's notifier
@@ -150,6 +172,25 @@ func (e *Engine) SetNotifier(n notify.Notifier) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.notifier = n
+}
+
+// SetHistory replaces the outage history tracker (e.g. with a disk-backed one).
+func (e *Engine) SetHistory(h *history.Tracker) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.history = h
+}
+
+// HistorySnapshot returns the last days (1..30) of outage history along with the configured link names.
+func (e *Engine) HistorySnapshot(days int) (entries []history.DayEntry, primaryName, secondaryName string) {
+	cfg := e.cfg.Clone()
+	e.mu.RLock()
+	h := e.history
+	e.mu.RUnlock()
+	if h == nil {
+		return nil, cfg.PrimaryAdapter, cfg.SecondaryAdapter
+	}
+	return h.Snapshot(days, cfg.PrimaryAdapter, cfg.SecondaryAdapter), cfg.PrimaryAdapter, cfg.SecondaryAdapter
 }
 
 // notificationQuote returns a line for a notification, "" when quotes are off.
@@ -184,12 +225,19 @@ func (e *Engine) ExecuteAction(cmd, ssid string) error {
 	defer e.mu.Unlock()
 
 	cfg := e.cfg.Clone()
-	switch strings.ToLower(cmd) {
+	action := strings.ToLower(cmd)
+	if wifiOnly(cfg) && (action == "switch_secondary" || action == "switch_primary") {
+		return ErrNoPrimary
+	}
+	switch action {
 	case "switch_secondary":
+		if e.activeLink != LinkSecondary && e.history != nil {
+			e.history.RecordFailover(cfg.PrimaryAdapter)
+		}
 		e.activeLink = LinkSecondary
 		e.pendingRecommendation = nil
 		e.addEventLocked("warn", "Action Executed", "Switched active metric to Secondary (Wi-Fi) per user request")
-		if e.metricMgr != nil && routing.IsElevated() {
+		if e.metricMgr != nil && isElevated() {
 			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric, cfg.SecondaryAdapter, cfg.SecondaryActiveMetric); err != nil {
 				e.addEventLocked("error", "Metric Apply Error", fmt.Sprintf("Failed to apply secondary metric: %v", err))
 			}
@@ -199,7 +247,7 @@ func (e *Engine) ExecuteAction(cmd, ssid string) error {
 		e.activeLink = LinkPrimary
 		e.pendingRecommendation = nil
 		e.addEventLocked("success", "Action Executed", "Restored active metric to Primary (Ethernet) per user request")
-		if e.metricMgr != nil && routing.IsElevated() {
+		if e.metricMgr != nil && isElevated() {
 			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryActiveMetric, cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric); err != nil {
 				e.addEventLocked("error", "Metric Restore Error", fmt.Sprintf("Failed to restore primary metric: %v", err))
 			}
@@ -242,11 +290,11 @@ func (e *Engine) Start() {
 	cfg := e.cfg.Clone()
 
 	// Backup original metrics first
-	if e.metricMgr != nil {
+	if e.metricMgr != nil && !wifiOnly(cfg) {
 		e.metricMgr.BackupOriginalMetrics(cfg.PrimaryAdapter, cfg.SecondaryAdapter)
 
 		// Set initial priority if admin (a restored "force Wi-Fi" mode starts on Wi-Fi)
-		if routing.IsElevated() {
+		if isElevated() {
 			pm, sm := cfg.PrimaryActiveMetric, cfg.SecondaryInactiveMetric
 			if e.mode == ModeForceSecondary {
 				pm, sm = cfg.PrimaryInactiveMetric, cfg.SecondaryActiveMetric
@@ -266,6 +314,12 @@ func (e *Engine) Start() {
 // Stop shuts down the engine and restores original metrics
 func (e *Engine) Stop() {
 	e.prober.Stop()
+	e.mu.RLock()
+	h := e.history
+	e.mu.RUnlock()
+	if h != nil {
+		h.Close()
+	}
 	if e.metricMgr != nil {
 		e.metricMgr.Restore()
 	}
@@ -285,6 +339,7 @@ func (e *Engine) Reconfigure() {
 	if e.mode == ModeForceSecondary {
 		e.activeLink = LinkSecondary
 	}
+	e.mode, e.activeLink = effectiveState(cfg, e.mode, e.activeLink)
 	e.pendingRecommendation = nil
 	e.lastToastTime = time.Time{}
 	e.resetDashboardQuote(false)
@@ -294,8 +349,10 @@ func (e *Engine) Reconfigure() {
 
 	if e.metricMgr != nil {
 		e.metricMgr.Restore()
-		e.metricMgr.BackupOriginalMetrics(cfg.PrimaryAdapter, cfg.SecondaryAdapter)
-		if routing.IsElevated() {
+		if !wifiOnly(cfg) {
+			e.metricMgr.BackupOriginalMetrics(cfg.PrimaryAdapter, cfg.SecondaryAdapter)
+		}
+		if !wifiOnly(cfg) && isElevated() {
 			pm, sm := cfg.PrimaryActiveMetric, cfg.SecondaryInactiveMetric
 			if e.mode == ModeForceSecondary {
 				pm, sm = cfg.PrimaryInactiveMetric, cfg.SecondaryActiveMetric
@@ -330,6 +387,9 @@ func (e *Engine) setMode(m Mode) error {
 
 	cfg := e.cfg.Clone()
 	backToAuto := m == ModeAuto && e.mode != ModeAuto
+	if wifiOnly(cfg) && (m == ModeForcePrimary || m == ModeForceSecondary) {
+		return ErrNoPrimary
+	}
 
 	switch m {
 	case ModeAuto:
@@ -340,7 +400,7 @@ func (e *Engine) setMode(m Mode) error {
 		e.mode = ModeForcePrimary
 		e.activeLink = LinkPrimary
 		e.addEventLocked("warn", "Manual Override", "Forced Primary (Ethernet) link active")
-		if e.metricMgr != nil && routing.IsElevated() {
+		if e.metricMgr != nil && isElevated() {
 			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryActiveMetric, cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric); err != nil {
 				e.addEventLocked("error", "Metric Override Error", fmt.Sprintf("Failed to force primary metric: %v", err))
 			}
@@ -350,7 +410,7 @@ func (e *Engine) setMode(m Mode) error {
 		e.mode = ModeForceSecondary
 		e.activeLink = LinkSecondary
 		e.addEventLocked("warn", "Manual Override", "Forced Secondary (Wi-Fi) link active")
-		if e.metricMgr != nil && routing.IsElevated() {
+		if e.metricMgr != nil && isElevated() {
 			if err := e.metricMgr.ApplyPair(cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric, cfg.SecondaryAdapter, cfg.SecondaryActiveMetric); err != nil {
 				e.addEventLocked("error", "Metric Override Error", fmt.Sprintf("Failed to force secondary metric: %v", err))
 			}
@@ -546,6 +606,20 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 	pStat := stats[cfg.PrimaryAdapter]
 	sStat := stats[cfg.SecondaryAdapter]
 
+	if e.history != nil {
+		if cfg.PrimaryAdapter != "" && pStat != nil {
+			e.history.ObserveLink(cfg.PrimaryAdapter, pStat.State, probeFailed(pStat))
+		}
+		if cfg.SecondaryAdapter != "" && sStat != nil {
+			e.history.ObserveLink(cfg.SecondaryAdapter, sStat.State, probeFailed(sStat))
+		}
+	}
+
+	if wifiOnly(cfg) {
+		e.handleWifiOnlyCycleLocked(cfg, sStat)
+		return
+	}
+
 	if pStat == nil || sStat == nil {
 		return
 	}
@@ -563,16 +637,7 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 
 	// Monitor active Wi-Fi health for smart Wi-Fi to Wi-Fi roaming
 	wiFiIsActive := e.activeLink == LinkSecondary || primaryIsDown
-	wifiFailThresh := cfg.WifiFailoverThreshold
-	if wifiFailThresh <= 0 {
-		wifiFailThresh = 3
-	}
-	wiFiIsUnresponsive := sStat.State == probe.StateDown ||
-		sStat.State == probe.StateDisconnected ||
-		sStat.PacketLoss >= 80.0 ||
-		sStat.ConsecutiveFailures >= wifiFailThresh
-
-	if wiFiIsActive && wiFiIsUnresponsive {
+	if wiFiIsActive && wifiUnresponsive(cfg, sStat) {
 		e.checkWifiRoamingLocked(cfg, sStat)
 	}
 
@@ -614,12 +679,15 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 				// Failover condition: Primary is down, and Secondary is UP (auto mode)
 				if e.activeLink != LinkSecondary {
 					e.activeLink = LinkSecondary
+					if e.history != nil {
+						e.history.RecordFailover(cfg.PrimaryAdapter)
+					}
 
 					msg := fmt.Sprintf("Primary (%s) is %s and Secondary (%s) is %s. Switching active metric to Secondary",
 						pStat.ConfiguredName, pStat.State, sStat.ConfiguredName, sStat.State)
 					e.addEventLocked("warn", "Failover Engaged", msg)
 
-					if e.metricMgr != nil && routing.IsElevated() {
+					if e.metricMgr != nil && isElevated() {
 						if err := e.metricMgr.ApplyPair(
 							cfg.PrimaryAdapter, cfg.PrimaryInactiveMetric,
 							cfg.SecondaryAdapter, cfg.SecondaryActiveMetric,
@@ -648,7 +716,7 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 			// Do NOT switch metrics to dead secondary! Keep primary priority.
 			if e.activeLink == LinkSecondary {
 				e.activeLink = LinkPrimary
-				if e.metricMgr != nil && routing.IsElevated() {
+				if e.metricMgr != nil && isElevated() {
 					if err := e.metricMgr.ApplyPair(
 						cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
 						cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
@@ -702,7 +770,7 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 					pStat.ConfiguredName, pStat.ConsecutiveSuccesses)
 				e.addEventLocked("success", "Failback Restored", msg)
 
-				if e.metricMgr != nil && routing.IsElevated() {
+				if e.metricMgr != nil && isElevated() {
 					if err := e.metricMgr.ApplyPair(
 						cfg.PrimaryAdapter, cfg.PrimaryActiveMetric,
 						cfg.SecondaryAdapter, cfg.SecondaryInactiveMetric,
@@ -730,6 +798,47 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 	}
 
 	e.notifySubscribersLocked()
+}
+
+func wifiUnresponsive(cfg *config.Config, sStat *probe.InterfaceStats) bool {
+	thresh := cfg.WifiFailoverThreshold
+	if thresh <= 0 {
+		thresh = 3
+	}
+	return sStat.State == probe.StateDown ||
+		sStat.State == probe.StateDisconnected ||
+		sStat.PacketLoss >= 80.0 ||
+		sStat.ConsecutiveFailures >= thresh
+}
+
+// handleWifiOnlyCycleLocked keeps Wi-Fi roaming and auto-connect running when
+// there is no primary adapter: no failover, metric changes or failover toasts.
+func (e *Engine) handleWifiOnlyCycleLocked(cfg *config.Config, sStat *probe.InterfaceStats) {
+	e.activeLink = LinkSecondary
+	if r := e.pendingRecommendation; r != nil && r.Action != "roam_wifi" {
+		e.pendingRecommendation = nil
+	}
+	if sStat == nil {
+		return
+	}
+	if wifiUnresponsive(cfg, sStat) {
+		e.checkWifiRoamingLocked(cfg, sStat)
+	}
+	up := sStat.State == probe.StateHealthy || sStat.State == probe.StateDegraded
+	if !up && cfg.AutoConnectFallbackWifi && !cfg.AutoWifiRoaming {
+		go e.TriggerFallbackWifi()
+	}
+	e.notifySubscribersLocked()
+}
+
+func probeFailed(st *probe.InterfaceStats) bool {
+	if st == nil {
+		return false
+	}
+	if st.ConsecutiveFailures > 0 {
+		return true
+	}
+	return len(st.History) > 0 && !st.History[len(st.History)-1].Success
 }
 
 func (e *Engine) addEvent(level, title, message string) {
@@ -829,6 +938,7 @@ func (e *Engine) GetStatus() EngineStatus {
 	}
 	cfg := e.cfg.Clone()
 	e.mu.RUnlock()
+	mode, activeLink = effectiveState(cfg, mode, activeLink)
 
 	pStat := e.prober.GetStats(cfg.PrimaryAdapter)
 	sStat := e.prober.GetStats(cfg.SecondaryAdapter)
@@ -869,7 +979,7 @@ func (e *Engine) GetStatus() EngineStatus {
 		FailoverPolicy:        cfg.FailoverPolicy,
 		PendingRecommendation: pendingRec,
 		TsundereQuote:         e.Summary().Quote,
-		IsAdmin:               routing.IsElevated(),
+		IsAdmin:               isElevated(),
 		UptimeSeconds:         uptime,
 		Primary:               pStat,
 		Secondary:             sStat,
@@ -899,6 +1009,8 @@ type Summary struct {
 	LatencyMs  float64 `json:"latency_ms"`
 	Pending    bool    `json:"pending"`
 	ActiveSSID string  `json:"active_ssid"`
+	// WifiOnly means no primary adapter is configured; primary_name and primary_state are "".
+	WifiOnly bool `json:"wifi_only,omitempty"`
 	// Quote is the Dashboard line for the current state ("" when quotes are off).
 	Quote string `json:"quote"`
 }
@@ -907,16 +1019,16 @@ type Summary struct {
 func (e *Engine) Summary() Summary {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	cfg := e.cfg.Clone()
 	sum := Summary{
-		Mode:       e.mode,
-		ActiveLink: e.activeLink,
-		Pending:    e.pendingRecommendation != nil,
+		Pending:  e.pendingRecommendation != nil,
+		WifiOnly: wifiOnly(cfg),
 	}
-	if e.activeLink == LinkSecondary {
+	sum.Mode, sum.ActiveLink = effectiveState(cfg, e.mode, e.activeLink)
+	if sum.ActiveLink == LinkSecondary {
 		sum.ActiveSSID = e.cachedActiveSSID
 	}
 
-	cfg := e.cfg.Clone()
 	sum.FailoverPolicy = cfg.FailoverPolicy
 	sum.PrimaryName = cfg.PrimaryAdapter
 	sum.SecondaryName = cfg.SecondaryAdapter

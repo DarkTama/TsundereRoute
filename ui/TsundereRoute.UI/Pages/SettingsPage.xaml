@@ -67,6 +67,12 @@
                                 Toggled="RecoveryNotifyToggleSwitch_Toggled" />
                         </local:SettingsRowCard>
 
+                        <local:SettingsRowCard x:Name="HoldFullscreenCard" Glyph="&#xE7FC;">
+                            <ToggleSwitch
+                                x:Name="HoldFullscreenToggleSwitch"
+                                Toggled="HoldFullscreenToggleSwitch_Toggled" />
+                        </local:SettingsRowCard>
+
                         <local:SettingsRowCard x:Name="TsundereQuotesCard" Glyph="&#xEB51;">
                             <ToggleSwitch
                                 x:Name="TsundereQuotesToggleSwitch"
