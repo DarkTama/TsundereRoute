@@ -146,3 +146,25 @@ The service has no desktop, so it publishes notifications and the UI shows them 
 - Notifications are not replayed: one published while no UI is connected is lost.
 - `enable_windows_toast`, `toast_cooldown_sec` and `notify_on_recovery` are applied by the backend.
 - In `auto` mode, the recovery notification (primary is back) must not offer a "switch back to cable" button, because auto mode switches back by itself.
+
+### `GET /api/history?days=7`
+Returns daily per-link outage counters (`failovers`, `downtime_sec`, `rto_count`) for the last `days` local calendar days (`1`..`30`, default `7`, newest first).
+```json
+{
+  "days": 7,
+  "primary_name": "Ethernet",
+  "secondary_name": "Wi-Fi",
+  "history": [
+    {
+      "date": "2026-12-11",
+      "links": [
+        {"name": "Ethernet", "role": "primary", "failovers": 2, "downtime_sec": 192, "rto_count": 14},
+        {"name": "Wi-Fi", "role": "secondary", "failovers": 0, "downtime_sec": 0, "rto_count": 1}
+      ]
+    }
+  ]
+}
+```
+- Invalid `days` (not an integer in `1..30`) -> `400 {"error": "days must be between 1 and 30"}`.
+- History is persisted for 30 days in `outage-history.json` next to `runtime.json` and is not cleared by `POST /api/events/clear`.
+- Empty configured link names (e.g. Wi-Fi-only mode) are omitted.
