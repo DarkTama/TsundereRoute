@@ -264,7 +264,6 @@ func (p *Prober) probeAdapter(configuredName string, cfg *config.Config) {
 	gwLatency, gwErr := ops.PingGateway(detail.IPv4, detail.GatewayIPv4, timeout)
 	if gwErr != nil {
 		p.mu.Lock()
-		stat.State = StateDown
 		stat.LastError = fmt.Sprintf("Default gateway (%s) unreachable: %v", detail.GatewayIPv4, gwErr)
 		stat.ProbeMode = "direct"
 		stat.VPNDetected = ""
@@ -272,7 +271,6 @@ func (p *Prober) probeAdapter(configuredName string, cfg *config.Config) {
 		stat.ConsecutiveFailures++
 		stat.recordSample(Sample{Timestamp: now, LatencyMs: 0, Success: false}, p.maxHistory)
 		stat.recomputeMetrics(cfg)
-		stat.State = StateDown // Force StateDown on gateway unreachable
 		p.mu.Unlock()
 		return
 	}
@@ -295,8 +293,8 @@ func (p *Prober) probeAdapter(configuredName string, cfg *config.Config) {
 		stat.recordSample(Sample{Timestamp: now, LatencyMs: latency, Success: true}, p.maxHistory)
 		stat.recomputeMetrics(cfg)
 
-	} else if isAcc, isUnreach := IsWSAEACCES(probeErr), IsWSAENETUNREACH(probeErr); isAcc || isUnreach {
-		vpnName, vpnIfIndex := ops.DetectVPN()
+	} else if isAcc, isUnreach := IsWSAEACCES(probeErr), IsWSAENETUNREACH(probeErr) || IsWSAEHOSTUNREACH(probeErr); isAcc || isUnreach {
+		vpnName, vpnIfIndex := detectVPNForProbe(ops, detail.IfIndex, cfg.ProbeTargets)
 		if isAcc && vpnName == "" {
 			vpnName = "CloudflareWARP"
 		}
@@ -450,6 +448,7 @@ func (p *Prober) probeTargets(localIP net.IP, targets []string, timeout time.Dur
 	var bestLatency float64 = 999999
 	var hasSuccess bool
 	var lastErr error
+	var vpnErr error
 
 	for i := 0; i < len(targets); i++ {
 		res := <-resCh
@@ -460,6 +459,9 @@ func (p *Prober) probeTargets(localIP net.IP, targets []string, timeout time.Dur
 			}
 		} else {
 			lastErr = res.err
+			if IsWSAEACCES(res.err) || (vpnErr == nil && IsVPNBlockedError(res.err)) {
+				vpnErr = res.err
+			}
 		}
 	}
 
@@ -467,6 +469,9 @@ func (p *Prober) probeTargets(localIP net.IP, targets []string, timeout time.Dur
 		return bestLatency, nil
 	}
 
+	if vpnErr != nil {
+		return 0, vpnErr
+	}
 	if lastErr != nil {
 		return 0, lastErr
 	}

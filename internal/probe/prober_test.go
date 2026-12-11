@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -186,8 +187,12 @@ type MockProbeOps struct {
 	NCSIErr       error
 	VPNName       string
 	VPNIfIndex    uint32
+	BestIfName    string
+	BestIfIndex   uint32
+	BestIfErr     error
 	DialLatency   float64
 	DialErr       error
+	DialFunc      func(target string) (float64, error)
 }
 
 func (m *MockProbeOps) GetAdapterDetail(name string) (*routing.AdapterDetail, error) {
@@ -209,7 +214,14 @@ func (m *MockProbeOps) DetectVPN() (string, uint32) {
 	return m.VPNName, m.VPNIfIndex
 }
 
+func (m *MockProbeOps) BestInterfaceAdapter(dstIP net.IP) (string, uint32, error) {
+	return m.BestIfName, m.BestIfIndex, m.BestIfErr
+}
+
 func (m *MockProbeOps) DialTarget(ctx context.Context, localIP net.IP, target string, timeout time.Duration) (float64, error) {
+	if m.DialFunc != nil {
+		return m.DialFunc(target)
+	}
 	return m.DialLatency, m.DialErr
 }
 
@@ -278,19 +290,227 @@ func TestLayeredHealthCheck_GatewayDown(t *testing.T) {
 	}
 	prober.SetProbeOps(mock)
 
+	// Start with healthy history so threshold transition is exercised cleanly.
+	mock.PingErr = nil
+	mock.PingLatency = 1.0
+	mock.DialLatency = 5.0
+	prober.ProbeAll()
+
+	mock.PingErr = fmt.Errorf("request timed out")
 	prober.ProbeAll()
 
 	st := prober.GetStats(cfg.PrimaryAdapter)
 	if st == nil {
 		t.Fatalf("expected stats for primary adapter")
 	}
-
-	if st.State != StateDown {
-		t.Errorf("expected state DOWN when gateway unreachable, got %s", st.State)
+	if st.State == StateDown {
+		t.Fatalf("single gateway failure after healthy history should not force DOWN immediately")
 	}
 	if st.ConsecutiveFailures != 1 {
-		t.Errorf("expected 1 consecutive failure, got %d", st.ConsecutiveFailures)
+		t.Fatalf("expected ConsecutiveFailures=1 after single gateway failure, got %d", st.ConsecutiveFailures)
 	}
+	if !strings.Contains(st.LastError, "Default gateway (192.168.1.1) unreachable") {
+		t.Errorf("unexpected LastError: %q", st.LastError)
+	}
+
+	prober.ProbeAll()
+	if st = prober.GetStats(cfg.PrimaryAdapter); st.State == StateDown {
+		t.Fatalf("2 consecutive gateway failures below threshold 3 should not be DOWN, got %s", st.State)
+	}
+
+	prober.ProbeAll()
+	st = prober.GetStats(cfg.PrimaryAdapter)
+	if st.State != StateDown {
+		t.Errorf("expected state DOWN after %d consecutive gateway failures, got %s", cfg.FailoverThreshold, st.State)
+	}
+	if st.ConsecutiveFailures != cfg.FailoverThreshold {
+		t.Errorf("expected ConsecutiveFailures=%d, got %d", cfg.FailoverThreshold, st.ConsecutiveFailures)
+	}
+}
+
+func TestIsWSAEHOSTUNREACH(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "windows errno", err: windows.WSAEHOSTUNREACH, want: true},
+		{name: "wrapped errno", err: fmt.Errorf("connectex: %w", &net.OpError{Op: "dial", Err: &os.SyscallError{Syscall: "connectex", Err: windows.WSAEHOSTUNREACH}}), want: true},
+		{name: "syscall errno numeric", err: syscall.Errno(10065), want: true},
+		{name: "unreachable host string", err: errors.New("connectex: No route to unreachable host"), want: true},
+		{name: "code string", err: errors.New("socket error 10065"), want: true},
+		{name: "timeout", err: errors.New("i/o timeout"), want: false},
+		{name: "nil", err: nil, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsWSAEHOSTUNREACH(tc.err); got != tc.want {
+				t.Fatalf("IsWSAEHOSTUNREACH(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProbeTargets_ErrorPreference(t *testing.T) {
+	tests := []struct {
+		name      string
+		delays    map[string]time.Duration
+		errs      map[string]error
+		latencies map[string]float64
+		wantOK    bool
+		wantVPN   bool
+	}{
+		{
+			name:   "timeout before 10065 prefers VPN error",
+			delays: map[string]time.Duration{"1.1.1.1:443": 0, "9.9.9.9:53": 20 * time.Millisecond},
+			errs: map[string]error{
+				"1.1.1.1:443": errors.New("i/o timeout"),
+				"9.9.9.9:53":  windows.WSAEHOSTUNREACH,
+			},
+			wantVPN: true,
+		},
+		{
+			name:   "10065 before timeout still returns VPN error",
+			delays: map[string]time.Duration{"1.1.1.1:443": 20 * time.Millisecond, "9.9.9.9:53": 0},
+			errs: map[string]error{
+				"1.1.1.1:443": errors.New("i/o timeout"),
+				"9.9.9.9:53":  windows.WSAEHOSTUNREACH,
+			},
+			wantVPN: true,
+		},
+		{
+			name:   "mixed timeout 10065 10051 returns VPN error regardless of order",
+			delays: map[string]time.Duration{"1.1.1.1:443": 0, "8.8.8.8:443": 10 * time.Millisecond, "9.9.9.9:53": 25 * time.Millisecond},
+			errs: map[string]error{
+				"1.1.1.1:443": errors.New("i/o timeout"),
+				"8.8.8.8:443": windows.WSAEHOSTUNREACH,
+				"9.9.9.9:53":  windows.WSAENETUNREACH,
+			},
+			wantVPN: true,
+		},
+		{
+			name:   "one target succeeds despite 10065 on others returns success",
+			delays: map[string]time.Duration{"1.1.1.1:443": 20 * time.Millisecond, "9.9.9.9:53": 0},
+			errs: map[string]error{
+				"1.1.1.1:443": nil,
+				"9.9.9.9:53":  windows.WSAEHOSTUNREACH,
+			},
+			latencies: map[string]float64{"1.1.1.1:443": 12.5},
+			wantOK:    true,
+		},
+		{
+			name: "only non-VPN timeouts returns non-VPN error",
+			errs: map[string]error{
+				"1.1.1.1:443": errors.New("i/o timeout"),
+				"9.9.9.9:53":  errors.New("dial timeout"),
+			},
+			wantVPN: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			targets := make([]string, 0, len(tc.errs))
+			for tgt := range tc.errs {
+				targets = append(targets, tgt)
+			}
+			prober := NewProber(cfg, nil)
+			mock := &MockProbeOps{
+				DialFunc: func(target string) (float64, error) {
+					if d := tc.delays[target]; d > 0 {
+						time.Sleep(d)
+					}
+					return tc.latencies[target], tc.errs[target]
+				},
+			}
+			prober.SetProbeOps(mock)
+
+			lat, err := prober.probeTargets(net.ParseIP("192.168.1.50"), targets, time.Second)
+			if tc.wantOK {
+				if err != nil {
+					t.Fatalf("expected success, got err=%v", err)
+				}
+				if lat != 12.5 {
+					t.Fatalf("latency = %v, want 12.5", lat)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error, got nil")
+			}
+			if gotVPN := IsVPNBlockedError(err); gotVPN != tc.wantVPN {
+				t.Fatalf("IsVPNBlockedError(%v) = %v, want %v", err, gotVPN, tc.wantVPN)
+			}
+		})
+	}
+}
+
+func TestLayeredHealthCheck_10065_And_BestInterfaceSelection(t *testing.T) {
+	t.Run("10065 + gateway OK + VPN NCSI Internet -> HEALTHY vpn_fallback", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.FailoverThreshold = 3
+		prober := NewProber(cfg, nil)
+		mock := &MockProbeOps{
+			AdapterDetail: &routing.AdapterDetail{
+				Name:        "Wi-Fi",
+				IfIndex:     12,
+				OperStatus:  1,
+				IPv4:        net.ParseIP("192.168.1.50"),
+				GatewayIPv4: net.ParseIP("192.168.1.1"),
+			},
+			PingLatency:   2.1,
+			DialErr:       windows.WSAEHOSTUNREACH,
+			BestIfName:    "CloudflareWARP",
+			BestIfIndex:   44,
+			VPNName:       "Tailscale",
+			VPNIfIndex:    99,
+			NCSIByIfIndex: map[uint32]bool{12: false, 44: true, 99: true},
+		}
+		prober.SetProbeOps(mock)
+
+		prober.ProbeAll()
+
+		st := prober.GetStats(cfg.PrimaryAdapter)
+		if st == nil {
+			t.Fatalf("expected primary stats")
+		}
+		if st.State != StateHealthy {
+			t.Errorf("State = %s, want %s", st.State, StateHealthy)
+		}
+		if st.ProbeMode != "vpn_fallback" {
+			t.Errorf("ProbeMode = %q, want %q", st.ProbeMode, "vpn_fallback")
+		}
+		if st.VPNDetected != "CloudflareWARP" {
+			t.Errorf("VPNDetected = %q, want %q (best interface should override Tailscale fallback)", st.VPNDetected, "CloudflareWARP")
+		}
+	})
+
+	t.Run("detectVPNFromBestInterface prefers up best interface over Tailscale fallback", func(t *testing.T) {
+		adapters := []routing.AdapterDetail{
+			{Name: "Wi-Fi", IfIndex: 12, OperStatus: 1, IsVirtualOrTunnel: false},
+			{Name: "Tailscale", IfIndex: 99, OperStatus: 1, IsVirtualOrTunnel: true, Description: "Tailscale Tunnel"},
+			{Name: "WAN Miniport (IKEv2)", IfIndex: 44, OperStatus: 1, IsVirtualOrTunnel: true, Description: "WAN Miniport (IKEv2)"},
+		}
+		checkAlwaysOK := func(uint32) (bool, error) { return true, nil }
+
+		name, idx := detectVPNFromBestInterface(44, nil, 12, adapters, checkAlwaysOK)
+		if name != "WAN Miniport (IKEv2)" || idx != 44 {
+			t.Fatalf("got (%q, %d), want (%q, %d)", name, idx, "WAN Miniport (IKEv2)", 44)
+		}
+
+		// When BestInterface returns physical adapter itself, fall back to detectVPNFromAdapters.
+		name, idx = detectVPNFromBestInterface(12, nil, 12, adapters, checkAlwaysOK)
+		if name != "Tailscale" || idx != 99 {
+			t.Fatalf("fallback on physical ifIndex got (%q, %d), want (%q, %d)", name, idx, "Tailscale", 99)
+		}
+
+		// When BestInterface fails, fall back to detectVPNFromAdapters.
+		name, idx = detectVPNFromBestInterface(0, errors.New("failed"), 12, adapters, checkAlwaysOK)
+		if name != "Tailscale" || idx != 99 {
+			t.Fatalf("fallback on error got (%q, %d), want (%q, %d)", name, idx, "Tailscale", 99)
+		}
+	})
 }
 
 func TestLayeredHealthCheck_NormalInternetDown(t *testing.T) {

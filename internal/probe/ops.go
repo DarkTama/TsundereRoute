@@ -15,6 +15,7 @@ type ProbeOps interface {
 	PingGateway(srcIP, gwIP net.IP, timeout time.Duration) (float64, error)
 	CheckNCSI(ifIndex uint32) (bool, error)
 	DetectVPN() (name string, ifIndex uint32)
+	BestInterfaceAdapter(dstIP net.IP) (name string, ifIndex uint32, err error)
 	DialTarget(ctx context.Context, localIP net.IP, target string, timeout time.Duration) (float64, error)
 }
 

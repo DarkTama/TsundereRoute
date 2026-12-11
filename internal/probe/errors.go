@@ -24,6 +24,19 @@ func IsWSAENETUNREACH(err error) bool {
 	return isWSAError(err, windows.WSAENETUNREACH, 10051, "10051", "WSAENETUNREACH", "unreachable network")
 }
 
+// IsWSAEHOSTUNREACH checks if the error is or wraps WSAEHOSTUNREACH (10065),
+// which Windows returns when a socket bound to a physical adapter cannot reach
+// the target host due to a VPN routing override or firewall filter.
+func IsWSAEHOSTUNREACH(err error) bool {
+	return isWSAError(err, windows.WSAEHOSTUNREACH, 10065, "10065", "WSAEHOSTUNREACH", "unreachable host")
+}
+
+// IsVPNBlockedError reports whether err is a socket error consistent with a
+// VPN tunnel blocking or overriding traffic from a bound physical adapter.
+func IsVPNBlockedError(err error) bool {
+	return IsWSAEACCES(err) || IsWSAENETUNREACH(err) || IsWSAEHOSTUNREACH(err)
+}
+
 func isWSAError(err error, targetErr syscall.Errno, code syscall.Errno, substrings ...string) bool {
 	if err == nil {
 		return false
