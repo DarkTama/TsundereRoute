@@ -7,6 +7,8 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-11
+
 ### Added
 
 - Wi-Fi-only mode for PCs without an Ethernet port: choose "None (Wi-Fi only)" as the primary adapter. A fresh install on such a PC selects it automatically; saved settings are not changed.
@@ -52,5 +54,6 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 - Console windows of child processes are hidden, so launching network commands no longer flashes terminal windows.
 
-[Unreleased]: https://github.com/DarkTama/TsundereRoute/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/DarkTama/TsundereRoute/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/DarkTama/TsundereRoute/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/DarkTama/TsundereRoute/releases/tag/v0.1.0
