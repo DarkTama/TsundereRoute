@@ -934,4 +934,42 @@ public sealed class PingTracerLogicTests
         Assert.True(allHighScale.YMax >= 500);
         Assert.False(allHighScale.HasOutliers);
     }
+
+    [Fact]
+    public void WifiSignal_ShouldRenderWifiLane_HandlesWifiEthernetAndMixedWindows()
+    {
+        SummarySnapshot wifiSummary = new()
+        {
+            ActiveLink = ActiveLinkKind.Secondary,
+            PrimaryName = "Ethernet",
+            SecondaryName = "Wi-Fi"
+        };
+        SummarySnapshot ethernetSummary = new()
+        {
+            ActiveLink = ActiveLinkKind.Primary,
+            PrimaryName = "Ethernet",
+            SecondaryName = "Wi-Fi"
+        };
+
+        // 1. Pure Wi-Fi window -> renders when checkbox is on, hides when checkbox is off.
+        ActiveLinkTimeline wifiTimeline = new();
+        wifiTimeline.Record(1_000, ActiveLinkKind.Secondary);
+        Assert.True(WifiSignalSeries.ShouldRenderWifiLane(true, true, wifiTimeline, 1_000, 10_000, wifiSummary));
+        Assert.False(WifiSignalSeries.ShouldRenderWifiLane(true, false, wifiTimeline, 1_000, 10_000, wifiSummary));
+
+        // 2. Pure Ethernet window (standby Wi-Fi still supplies samples) -> never renders even when checkbox is on.
+        ActiveLinkTimeline ethTimeline = new();
+        ethTimeline.Record(1_000, ActiveLinkKind.Primary);
+        Assert.False(WifiSignalSeries.ShouldRenderWifiLane(true, true, ethTimeline, 1_000, 10_000, ethernetSummary));
+        Assert.False(WifiSignalSeries.ShouldRenderWifiLane(true, true, null, 1_000, 10_000, ethernetSummary));
+
+        // 3. Mixed window (Ethernet -> Wi-Fi failover -> Ethernet) while currently back on Ethernet -> keeps lane.
+        ActiveLinkTimeline mixedTimeline = new();
+        mixedTimeline.Record(1_000, ActiveLinkKind.Primary);
+        mixedTimeline.Record(3_000, ActiveLinkKind.Secondary);
+        mixedTimeline.Record(5_000, ActiveLinkKind.Primary);
+        Assert.True(WifiSignalSeries.ShouldRenderWifiLane(true, true, mixedTimeline, 1_000, 10_000, ethernetSummary));
+        // Once the Wi-Fi failover interval scrolls out of the window -> hides again.
+        Assert.False(WifiSignalSeries.ShouldRenderWifiLane(true, true, mixedTimeline, 6_000, 12_000, ethernetSummary));
+    }
 }

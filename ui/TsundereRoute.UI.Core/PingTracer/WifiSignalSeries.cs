@@ -1,3 +1,5 @@
+using TsundereRoute.UI.Core.Models;
+
 namespace TsundereRoute.UI.Core.PingTracer;
 
 public enum WifiSignalQuality
@@ -259,5 +261,135 @@ public static class WifiSignalSeries
         }
 
         return best;
+    }
+
+    public static bool IsTrafficOnWifi(SummarySnapshot? summary) =>
+        summary is not null &&
+        (string.Equals(summary.ActiveLink, ActiveLinkKind.Secondary, StringComparison.OrdinalIgnoreCase) ||
+         (summary.WifiOnly && !string.Equals(summary.ActiveLink, ActiveLinkKind.None, StringComparison.OrdinalIgnoreCase)));
+
+    public static bool ShouldRenderWifiLane(
+        bool hasWifiData,
+        bool userShowWifiSignal,
+        ActiveLinkTimeline? linkTimeline,
+        long startMs,
+        long endMs,
+        SummarySnapshot? currentSummary)
+    {
+        if (!hasWifiData)
+        {
+            return false;
+        }
+
+        bool wifiInWindow = linkTimeline is not null
+            ? linkTimeline.WasSecondaryActiveInWindow(startMs, endMs, currentSummary?.ActiveLink)
+            : IsTrafficOnWifi(currentSummary);
+
+        return wifiInWindow && userShowWifiSignal;
+    }
+}
+
+/// <summary>
+/// Tracks active-link transitions across time so Ping Tracer knows whether Wi-Fi carried traffic
+/// anywhere inside a chart window even after failing back to Ethernet.
+/// </summary>
+public sealed class ActiveLinkTimeline
+{
+    private readonly List<(long TimestampMs, string Link)> _events = [];
+    private readonly object _gate = new();
+
+    public void Record(long timestampMs, string? link, long trimCutoffMs = 0)
+    {
+        string normalized = string.IsNullOrWhiteSpace(link) ? ActiveLinkKind.None : link.Trim();
+        lock (_gate)
+        {
+            if (_events.Count > 0 && string.Equals(_events[^1].Link, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                TrimLocked(trimCutoffMs);
+                return;
+            }
+
+            if (_events.Count > 0 && timestampMs < _events[^1].TimestampMs)
+            {
+                timestampMs = _events[^1].TimestampMs;
+            }
+
+            _events.Add((timestampMs, normalized));
+            TrimLocked(trimCutoffMs);
+        }
+    }
+
+    public bool WasSecondaryActiveInWindow(long startMs, long endMs, string? fallbackCurrent = null)
+    {
+        if (endMs < startMs)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            if (_events.Count == 0)
+            {
+                return string.Equals(fallbackCurrent, ActiveLinkKind.Secondary, StringComparison.OrdinalIgnoreCase);
+            }
+
+            string stateAtStart = ActiveLinkKind.None;
+            bool hasBeforeStart = false;
+            for (int i = 0; i < _events.Count; i++)
+            {
+                if (_events[i].TimestampMs <= startMs)
+                {
+                    stateAtStart = _events[i].Link;
+                    hasBeforeStart = true;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (hasBeforeStart && string.Equals(stateAtStart, ActiveLinkKind.Secondary, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            for (int i = 0; i < _events.Count; i++)
+            {
+                long t = _events[i].TimestampMs;
+                if (t > startMs && t <= endMs &&
+                    string.Equals(_events[i].Link, ActiveLinkKind.Secondary, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    private void TrimLocked(long cutoffMs)
+    {
+        if (cutoffMs <= 0 || _events.Count <= 1)
+        {
+            return;
+        }
+
+        int lastBeforeOrAt = -1;
+        for (int i = 0; i < _events.Count; i++)
+        {
+            if (_events[i].TimestampMs <= cutoffMs)
+            {
+                lastBeforeOrAt = i;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        if (lastBeforeOrAt > 0)
+        {
+            _events.RemoveRange(0, lastBeforeOrAt);
+        }
     }
 }

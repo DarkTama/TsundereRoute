@@ -413,10 +413,7 @@ public sealed partial class PingTracerPage : Page
 
         if (e.PropertyName == nameof(SummaryStore.Summary))
         {
-            SummaryConnectionText.Text = string.Format(
-                CultureInfo.CurrentCulture,
-                _services.Localizer["PingTracer.Summary.Connection"],
-                LatencyReportBuilder.ConnectionName(_services.SummaryStore.Summary, _services.Localizer));
+            RenderChartAndTable();
         }
 
         if (e.PropertyName == nameof(SummaryStore.IsConnected))
@@ -614,22 +611,14 @@ public sealed partial class PingTracerPage : Page
 
         _statsTable.Update(statsSnapshots);
 
-        IReadOnlyList<IReadOnlyList<WifiSignalPoint>> allWifiSegments = WifiSignalSeries.ExtractSegments(
-            chartSeries.Select(s => s.Samples),
-            sinceMs,
-            nowMs,
-            IntervalMs);
         int? liveWifiSignal = _currentStatus?.WifiSignalPercent;
-        bool hasWifiData = allWifiSegments.Count > 0 || liveWifiSignal.HasValue;
+        (IReadOnlyList<IReadOnlyList<WifiSignalPoint>> chartWifiSegments, int? chartLiveWifi, bool canShowWifi) =
+            ResolveWifiOverlay(chartSeries, liveWifiSignal, sinceMs, nowMs);
 
-        ShowWifiSignalCheckBox.Visibility = hasWifiData ? Visibility.Visible : Visibility.Collapsed;
+        ShowWifiSignalCheckBox.Visibility = canShowWifi ? Visibility.Visible : Visibility.Collapsed;
         _suppressSelectionEvents = true;
         ShowWifiSignalCheckBox.IsChecked = _showWifiSignal;
         _suppressSelectionEvents = false;
-
-        IReadOnlyList<IReadOnlyList<WifiSignalPoint>> chartWifiSegments =
-            hasWifiData && _showWifiSignal ? allWifiSegments : [];
-        int? chartLiveWifi = hasWifiData && _showWifiSignal ? liveWifiSignal : null;
         IReadOnlyList<PingVpnChange> vpnChanges = _vpnTransitions.GetChanges();
         IReadOnlyList<PingVpnMarker> vpnMarkers = PingVpnMarkers.ComputeMarkers(vpnChanges, IntervalMs, sinceMs, nowMs);
         IReadOnlyList<PingVpnSpan> vpnSpans = PingVpnMarkers.ComputeSpans(vpnChanges, IntervalMs, sinceMs, nowMs);
@@ -647,6 +636,38 @@ public sealed partial class PingTracerPage : Page
             vpnSpans);
 
         RenderSummaryAndEvents(ToTargetSamples(chartSeries), sinceMs, nowMs);
+    }
+
+    private (IReadOnlyList<IReadOnlyList<WifiSignalPoint>> Segments, int? LivePercent, bool CanToggle) ResolveWifiOverlay(
+        IEnumerable<ChartTargetSeries> series,
+        int? liveWifiSignal,
+        long sinceMs,
+        long nowMs)
+    {
+        IReadOnlyList<IReadOnlyList<WifiSignalPoint>> allSegments = WifiSignalSeries.ExtractSegments(
+            series.Select(s => s.Samples),
+            sinceMs,
+            nowMs,
+            IntervalMs);
+        bool hasWifiData = allSegments.Count > 0 || liveWifiSignal.HasValue;
+        SummarySnapshot? summary = _services?.SummaryStore.Summary;
+        ActiveLinkTimeline? timeline = _services?.SummaryStore.LinkTimeline;
+
+        bool wifiInWindow = hasWifiData && (timeline is not null
+            ? timeline.WasSecondaryActiveInWindow(sinceMs, nowMs, summary?.ActiveLink)
+            : WifiSignalSeries.IsTrafficOnWifi(summary));
+
+        bool render = WifiSignalSeries.ShouldRenderWifiLane(
+            hasWifiData,
+            _showWifiSignal,
+            timeline,
+            sinceMs,
+            nowMs,
+            summary);
+
+        return render
+            ? (allSegments, liveWifiSignal, wifiInWindow)
+            : ([], null, wifiInWindow);
     }
 
     private void ShowWifiSignalCheckBox_Click(object sender, RoutedEventArgs e)
@@ -876,9 +897,8 @@ public sealed partial class PingTracerPage : Page
                     vpnChanges),
                 loc,
                 culture);
-            IReadOnlyList<IReadOnlyList<WifiSignalPoint>> reportWifiSegments = _showWifiSignal
-                ? WifiSignalSeries.ExtractSegments(series.Select(s => s.Samples), sinceMs, nowMs, IntervalMs)
-                : [];
+            (IReadOnlyList<IReadOnlyList<WifiSignalPoint>> reportWifiSegments, int? reportLiveWifi, _) =
+                ResolveWifiOverlay(series, _currentStatus?.WifiSignalPercent, sinceMs, nowMs);
             IReadOnlyList<PingVpnMarker> reportVpnMarkers = PingVpnMarkers
                 .ComputeMarkers(vpnChanges, IntervalMs, sinceMs, nowMs);
             IReadOnlyList<PingVpnSpan> reportVpnSpans = PingVpnMarkers.ComputeSpans(vpnChanges, IntervalMs, sinceMs, nowMs);
@@ -891,7 +911,7 @@ public sealed partial class PingTracerPage : Page
                 string.Format(culture, loc["PingTracer.Chart.Limit"], HighPingLimitMs),
                 culture,
                 reportWifiSegments,
-                _showWifiSignal ? _currentStatus?.WifiSignalPercent : null,
+                reportLiveWifi,
                 reportVpnMarkers,
                 reportVpnSpans,
                 cluster => PingVpnMarkers.FormatClusterLabel(cluster, loc));
