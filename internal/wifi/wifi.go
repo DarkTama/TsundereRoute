@@ -22,6 +22,24 @@ type NetworkInfo struct {
 	SignalPercent  int    `json:"signal_percent"`
 }
 
+// SignalInfo represents the current Wi-Fi connection's signal quality.
+type SignalInfo struct {
+	Connected     bool `json:"connected"`
+	SignalPercent int  `json:"signal_percent"`
+	RSSIdBm       int  `json:"rssi_dbm,omitempty"`
+	HasRSSI       bool `json:"has_rssi,omitempty"`
+}
+
+func clampSignalPercent(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
 // WifiManager handles Wi-Fi connections, profiles, and scanning
 type WifiManager struct {
 	mu sync.Mutex
@@ -36,6 +54,7 @@ type WifiManager struct {
 	// Custom profile fetcher for testing
 	profileFetcher func() ([]string, error)
 	ssidFetcher    func(iface string) (string, string, error)
+	signalFetcher  func(iface string) (SignalInfo, error)
 	connectHandler func(profile, ssid, iface string) error
 }
 
@@ -62,6 +81,35 @@ func (w *WifiManager) SetConnectHandler(ch func(profile, ssid, iface string) err
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.connectHandler = ch
+}
+
+// SetSignalFetcher sets a mock signal fetcher for unit testing.
+func (w *WifiManager) SetSignalFetcher(sf func(iface string) (SignalInfo, error)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.signalFetcher = sf
+}
+
+// GetCurrentSignal returns the current connection's signal quality (0-100) and
+// optional RSSI (dBm) for the given Wi-Fi interface (or any connected WLAN
+// interface when iface is empty).
+func (w *WifiManager) GetCurrentSignal(iface string) (SignalInfo, error) {
+	w.mu.Lock()
+	sf := w.signalFetcher
+	w.mu.Unlock()
+
+	var sig SignalInfo
+	var err error
+	if sf != nil {
+		sig, err = sf(iface)
+	} else {
+		sig, err = queryCurrentSignalNative(iface)
+	}
+	if err != nil || !sig.Connected {
+		return SignalInfo{}, err
+	}
+	sig.SignalPercent = clampSignalPercent(sig.SignalPercent)
+	return sig, nil
 }
 
 // ListProfiles returns all configured Wi-Fi profiles, cached for up to 30 seconds

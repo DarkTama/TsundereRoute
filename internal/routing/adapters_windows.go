@@ -21,6 +21,7 @@ var (
 type AdapterDetail struct {
 	Name               string
 	Description        string
+	AdapterGUID        string
 	IfIndex            uint32
 	OperStatus         uint32
 	IPv4               net.IP
@@ -171,6 +172,7 @@ func GetAdaptersAddressesNative() ([]AdapterDetail, error) {
 	for addr := (*windows.IpAdapterAddresses)(unsafe.Pointer(&b[0])); addr != nil; addr = addr.Next {
 		name := windows.UTF16PtrToString(addr.FriendlyName)
 		desc := windows.UTF16PtrToString(addr.Description)
+		adapterGUID := windows.BytePtrToString(addr.AdapterName)
 		ifIndex := addr.IfIndex
 		operStatus := addr.OperStatus
 
@@ -211,6 +213,7 @@ func GetAdaptersAddressesNative() ([]AdapterDetail, error) {
 		adapters = append(adapters, AdapterDetail{
 			Name:               name,
 			Description:        desc,
+			AdapterGUID:        adapterGUID,
 			IfIndex:            ifIndex,
 			OperStatus:         operStatus,
 			IPv4:               ip,
