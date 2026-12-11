@@ -368,11 +368,24 @@ public static class StringCatalog
         ["Widget.Alert.NoReply"] = "{0} \u00B7 no reply {1} s",
         ["Widget.Alert.NoReplySuffix"] = " \u00B7 no reply {0} s",
         ["Widget.Alert.MoreCount"] = "+{0} more",
-        ["Dashboard.History.Col.Rto"] = "RTOs",
-        ["PingTracer.Chart.ShowWifiSignal"] = "Show Wi-Fi signal",
-        ["PingTracer.Chart.WifiSignal"] = "Wi-Fi signal",
-        ["PingTracer.Chart.WifiSignalValue"] = "Wi-Fi signal ({0}%)",
-        ["PingTracer.Chart.WifiSignalTooltip"] = "{0} \u00B7 Wi-Fi signal: {1}%"
+        ["PingTracer.Chart.WifiSignalTooltip"] = "{0} \u00B7 Wi-Fi signal: {1}%",
+
+        ["Settings.HoldFullscreenLabel"] = "Hold notifications while a game is full screen",
+        ["Settings.HoldFullscreenDescription"] = "Queue notifications during full-screen games and show one summary afterward.",
+        ["Notify.Summary.Title"] = "While you were playing",
+        ["Notify.Summary.TsundereTitle"] = "While you were busy playing...",
+        ["Notify.Summary.TsundereQuote"] = "I-it's not like I held these back so you wouldn't lose your match or anything, baka!",
+        ["Notify.Summary.FailoverOne"] = "1 failover",
+        ["Notify.Summary.FailoverMany"] = "{0} failovers",
+        ["Notify.Summary.RecoveredOne"] = "1 recovery",
+        ["Notify.Summary.RecoveredMany"] = "{0} recoveries",
+        ["Notify.Summary.OtherOne"] = "1 alert",
+        ["Notify.Summary.OtherMany"] = "{0} alerts",
+        ["Notify.Summary.StateBackOn"] = "back on {0}",
+        ["Notify.Summary.StateNowOn"] = "now on {0}",
+        ["Notify.Summary.StateBackPrimary"] = "back on primary",
+        ["Notify.Summary.StateOnSecondary"] = "on secondary",
+        ["Notify.Summary.StateNone"] = "no active connection"
     };
 
     public static readonly IReadOnlyDictionary<string, string> Indonesian = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -741,10 +754,23 @@ public static class StringCatalog
         ["Widget.Alert.NoReply"] = "{0} \u00B7 tidak ada balasan {1} dtk",
         ["Widget.Alert.NoReplySuffix"] = " \u00B7 tidak ada balasan {0} dtk",
         ["Widget.Alert.MoreCount"] = "+{0} lainnya",
-        ["Dashboard.History.Col.Rto"] = "RTO",
-        ["PingTracer.Chart.ShowWifiSignal"] = "Tampilkan sinyal Wi-Fi",
-        ["PingTracer.Chart.WifiSignal"] = "Sinyal Wi-Fi",
-        ["PingTracer.Chart.WifiSignalValue"] = "Sinyal Wi-Fi ({0}%)",
-        ["PingTracer.Chart.WifiSignalTooltip"] = "{0} \u00B7 Sinyal Wi-Fi: {1}%"
+        ["PingTracer.Chart.WifiSignalTooltip"] = "{0} \u00B7 Sinyal Wi-Fi: {1}%",
+
+        ["Settings.HoldFullscreenLabel"] = "Tahan notifikasi saat game layar penuh",
+        ["Settings.HoldFullscreenDescription"] = "Simpan notifikasi selama game layar penuh dan tampilkan satu ringkasan setelahnya.",
+        ["Notify.Summary.Title"] = "Saat kamu bermain",
+        ["Notify.Summary.TsundereTitle"] = "Pas kamu asyik main tadi...",
+        ["Notify.Summary.TsundereQuote"] = "B-bukan berarti aku tahan notifikasinya biar kamu nggak kalah main ya, baka!",
+        ["Notify.Summary.FailoverOne"] = "1 failover",
+        ["Notify.Summary.FailoverMany"] = "{0} failover",
+        ["Notify.Summary.RecoveredOne"] = "1 pemulihan",
+        ["Notify.Summary.RecoveredMany"] = "{0} pemulihan",
+        ["Notify.Summary.OtherOne"] = "1 notifikasi",
+        ["Notify.Summary.OtherMany"] = "{0} notifikasi",
+        ["Notify.Summary.StateBackOn"] = "kembali ke {0}",
+        ["Notify.Summary.StateNowOn"] = "sekarang di {0}",
+        ["Notify.Summary.StateBackPrimary"] = "kembali ke jalur utama",
+        ["Notify.Summary.StateOnSecondary"] = "di jalur cadangan",
+        ["Notify.Summary.StateNone"] = "tidak ada koneksi aktif"
     };
 }

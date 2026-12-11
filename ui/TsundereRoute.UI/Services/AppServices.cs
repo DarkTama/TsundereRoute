@@ -52,7 +52,7 @@ public sealed class AppServices : IDisposable
                 Application.Current.Exit();
             });
         WidgetHost.AttachServices(this);
-        Notifications = new NotificationService(this);
+        Notifications = new NotificationService(this, uiDispatcherQueue);
 
         // Infinite: an installer download may take long; checks have their own timeout.
         _updateHttpClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };

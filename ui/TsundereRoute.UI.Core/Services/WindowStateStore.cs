@@ -1,5 +1,6 @@
 using System.Text.Json;
 using TsundereRoute.UI.Core.Models;
+using TsundereRoute.UI.Core.Notifications;
 using TsundereRoute.UI.Core.Updates;
 using TsundereRoute.UI.Core.Widget;
 
@@ -37,7 +38,7 @@ public sealed class WindowStateStore
         lock (_sync)
         {
             WindowBoundsState toWrite = state;
-            if (toWrite.Widget is null || toWrite.Update is null || toWrite.Traceroute is null || toWrite.PingTracer is null)
+            if (toWrite.Widget is null || toWrite.Update is null || toWrite.Traceroute is null || toWrite.PingTracer is null || toWrite.Notifications is null)
             {
                 WindowBoundsState? existing = LoadCore();
                 toWrite = toWrite with
@@ -45,7 +46,8 @@ public sealed class WindowStateStore
                     Widget = toWrite.Widget ?? existing?.Widget,
                     Update = toWrite.Update ?? existing?.Update,
                     Traceroute = toWrite.Traceroute ?? existing?.Traceroute,
-                    PingTracer = toWrite.PingTracer ?? existing?.PingTracer
+                    PingTracer = toWrite.PingTracer ?? existing?.PingTracer,
+                    Notifications = toWrite.Notifications ?? existing?.Notifications
                 };
             }
 
@@ -167,6 +169,25 @@ public sealed class WindowStateStore
         {
             WindowBoundsState existing = LoadCore() ?? new WindowBoundsState();
             WriteCore(existing with { PingTracer = pingTracerState });
+        }
+    }
+
+    public NotificationPreferences LoadNotificationPreferences()
+    {
+        lock (_sync)
+        {
+            return LoadCore()?.Notifications ?? new NotificationPreferences();
+        }
+    }
+
+    public void UpdateNotificationPreferences(Func<NotificationPreferences, NotificationPreferences> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+
+        lock (_sync)
+        {
+            WindowBoundsState existing = LoadCore() ?? new WindowBoundsState();
+            WriteCore(existing with { Notifications = change(existing.Notifications ?? new NotificationPreferences()) });
         }
     }
 

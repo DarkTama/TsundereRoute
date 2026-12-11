@@ -65,7 +65,7 @@ public sealed class SummaryStoreTests
             {
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent("""{"language":"id"}""", Encoding.UTF8, "application/json")
+                    Content = new StringContent("""{"language":"id","tsundere_quotes":false}""", Encoding.UTF8, "application/json")
                 };
             }
 
@@ -107,6 +107,10 @@ public sealed class SummaryStoreTests
         Assert.Equal("CafeWifi", store.Summary?.ActiveSsid);
         Assert.Equal(LinkMode.ForceSecondary, store.Summary?.Mode);
         Assert.Equal("id", localizer.CurrentLanguage);
+        Assert.False(store.TsundereQuotesEnabled);
+
+        store.SetTsundereQuotesEnabled(true);
+        Assert.True(store.TsundereQuotesEnabled);
     }
 
     private sealed class StaticRuntimeInfoProvider : IRuntimeInfoProvider

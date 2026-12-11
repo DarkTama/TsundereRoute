@@ -30,6 +30,16 @@ public sealed record BackendNotification
     public string? Quote { get; init; }
 }
 
+public static class NotificationKinds
+{
+    public const string Failover = "failover";
+    public const string FailoverAsk = "failover_ask";
+    public const string Recovered = "recovered";
+    public const string RecoveredAsk = "recovered_ask";
+    public const string WifiRoamAsk = "wifi_roam_ask";
+    public const string Summary = "summary";
+}
+
 public static class NotificationActions
 {
     public const string Dismiss = "dismiss";

@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using TsundereRoute.UI.Core.Notifications;
 using TsundereRoute.UI.Core.Updates;
 using TsundereRoute.UI.Core.Widget;
 
@@ -36,6 +37,10 @@ public sealed record WindowBoundsState
     [JsonPropertyName("ping_tracer")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PingTracerUiState? PingTracer { get; init; }
+
+    [JsonPropertyName("notifications")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NotificationPreferences? Notifications { get; init; }
 }
 
 public sealed record PingTracerUiState

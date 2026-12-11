@@ -147,6 +147,7 @@ The service has no desktop, so it publishes notifications and the UI shows them 
 - Notifications are not replayed: one published while no UI is connected is lost.
 - `enable_windows_toast`, `toast_cooldown_sec` and `notify_on_recovery` are applied by the backend.
 - In `auto` mode, the recovery notification (primary is back) must not offer a "switch back to cable" button, because auto mode switches back by itself.
+- Holding notifications during full-screen games (`SHQueryUserNotificationState`) and showing a single summary afterward is handled in the UI process, controlled by the per-user `notifications.hold_during_fullscreen` preference in `ui-state.json` (default `true`).
 
 ## Traceroute / MTR
 
