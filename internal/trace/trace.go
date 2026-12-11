@@ -629,25 +629,47 @@ func (s *session) run(ctx context.Context) {
 }
 
 func (s *session) runRound(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+
+	s.mu.RLock()
+	knownDestTTL := s.destTTL
+	s.mu.RUnlock()
+
+	probeCount := s.maxHops
+	if knownDestTTL > 0 && knownDestTTL+2 < probeCount {
+		probeCount = knownDestTTL + 2
+	}
+
+	// Probe all TTLs for this round concurrently so silent hops don't multiply round duration.
+	results := make([]icmp.Result, probeCount)
+	var wg sync.WaitGroup
+	wg.Add(probeCount)
+	for i := 0; i < probeCount; i++ {
+		go func(idx, ttl int) {
+			defer wg.Done()
+			results[idx] = s.mgr.deps.Pinger.Echo(s.srcIP, s.dstIP, ttl, s.mgr.probeTimeout)
+		}(i, i+1)
+	}
+	wg.Wait()
+
+	if ctx.Err() != nil {
+		return false
+	}
+
 	newDestTTL := 0
 	maxProbedThisRound := 0
 	roundBlocked := false
 	var roundErr string
 
-	for ttl := 1; ttl <= s.maxHops; ttl++ {
-		if ctx.Err() != nil {
-			return false
-		}
-
-		res := s.mgr.deps.Pinger.Echo(s.srcIP, s.dstIP, ttl, s.mgr.probeTimeout)
-		if ctx.Err() != nil {
-			return false
-		}
+	s.mu.Lock()
+	for i := 0; i < probeCount; i++ {
+		ttl := i + 1
+		res := results[i]
 		maxProbedThisRound = ttl
 
-		idx := ttl - 1
-		s.mu.Lock()
-		h := &s.hops[idx]
+		h := &s.hops[i]
 		h.sent++
 
 		answeredFromDest := false
@@ -699,23 +721,23 @@ func (s *session) runRound(ctx context.Context) bool {
 		}
 
 		// If this TTL was already established as the destination hop and simply dropped
-		// one echo, stop here rather than probing TTL+1 (which would double-count dest).
+		// one echo, stop folding here rather than exposing TTL+1.
 		stopAtKnownDest := !answeredFromDest && h.isDest && res.Status != icmp.StatusTTLExpired
 		if stopAtKnownDest {
 			newDestTTL = ttl
 		}
-		s.mu.Unlock()
-
 		if answeredFromDest || stopAtKnownDest {
 			break
 		}
 	}
 
-	s.mu.Lock()
 	s.rounds++
 	if newDestTTL > 0 {
 		s.destTTL = newDestTTL
 		s.reached = true
+		for j := newDestTTL; j < len(s.hops); j++ {
+			s.hops[j].isDest = false
+		}
 	} else {
 		s.destTTL = 0
 	}

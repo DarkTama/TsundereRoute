@@ -20,9 +20,17 @@ const (
 // verdict is produced (before this, VerdictCollecting is returned).
 const MinVerdictRounds = 20
 
-// minPersistentLossPct is the minimum loss percentage at the final hop (and
-// preceding hops) treated as real loss rather than single-packet noise.
-const minPersistentLossPct = 1.0
+const (
+	// minPersistentLossCount and minPersistentLossPct ensure a single stray dropped
+	// packet does not trigger a loss verdict on noise.
+	minPersistentLossCount = 2
+	minPersistentLossPct   = 2.0
+)
+
+func isLossy(h HopStats) bool {
+	lost := h.Sent - h.Received
+	return lost >= minPersistentLossCount && h.LossPct >= minPersistentLossPct
+}
 
 // HopStats holds cumulative MTR statistics for one TTL hop.
 type HopStats struct {
@@ -50,6 +58,7 @@ type Verdict struct {
 // Rules:
 //   - Before MinVerdictRounds (20) rounds, returns VerdictCollecting.
 //   - If the final hop has zero replies, returns VerdictDestinationUnanswered.
+//   - A hop counts as lossy only when it lost at least 2 packets AND >= 2% loss.
 //   - Loss on intermediate hops that does not continue to the final hop is ignored
 //     (ICMP rate limiting on transit routers).
 //   - Persistent loss continuing to the final hop starting at hop 1 returns
@@ -66,7 +75,7 @@ func ComputeVerdict(hops []HopStats, rounds int) Verdict {
 	if final.Received == 0 {
 		return Verdict{Kind: VerdictDestinationUnanswered}
 	}
-	if final.LossPct < minPersistentLossPct {
+	if !isLossy(final) {
 		return Verdict{Kind: VerdictHealthy}
 	}
 
@@ -82,7 +91,7 @@ func ComputeVerdict(hops []HopStats, rounds int) Verdict {
 			}
 			break
 		}
-		if h.LossPct < minPersistentLossPct {
+		if !isLossy(h) {
 			break
 		}
 		startIdx = i
@@ -100,7 +109,7 @@ func hasEarlierLoss(prefix []HopStats) bool {
 		if prefix[i].Received == 0 {
 			continue
 		}
-		return prefix[i].LossPct >= minPersistentLossPct
+		return isLossy(prefix[i])
 	}
 	return false
 }

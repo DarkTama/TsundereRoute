@@ -15,6 +15,19 @@ import (
 )
 
 func TestComputeVerdict(t *testing.T) {
+	hopN := func(n, sent, recv int) HopStats {
+		addr := "10.0.0.1"
+		if recv == 0 {
+			addr = "*"
+		}
+		return HopStats{
+			Hop:      n,
+			Address:  addr,
+			Sent:     sent,
+			Received: recv,
+			LossPct:  float64(sent-recv) * 100.0 / float64(sent),
+		}
+	}
 	hop := func(n int, recv int, loss float64) HopStats {
 		addr := "10.0.0.1"
 		if recv == 0 {
@@ -107,6 +120,48 @@ func TestComputeVerdict(t *testing.T) {
 			hops:   []HopStats{hop(1, 20, 0), hop(2, 20, 0), hop(3, 0, 100), hop(4, 0, 100)},
 			want:   Verdict{Kind: VerdictDestinationUnanswered},
 		},
+		{
+			name:   "one stray loss at the destination is healthy",
+			rounds: 20,
+			hops:   []HopStats{hopN(1, 20, 20), hopN(2, 20, 20), hopN(3, 20, 19)},
+			want:   Verdict{Kind: VerdictHealthy},
+		},
+		{
+			name:   "one stray loss at hop 1 and destination is healthy",
+			rounds: 20,
+			hops:   []HopStats{hopN(1, 20, 19), hopN(2, 20, 20), hopN(3, 20, 19)},
+			want:   Verdict{Kind: VerdictHealthy},
+		},
+		{
+			name:   "one stray loss at hop 1 ignored when destination has real loss",
+			rounds: 20,
+			hops:   []HopStats{hopN(1, 20, 19), hopN(2, 20, 20), hopN(3, 20, 18)},
+			want:   Verdict{Kind: VerdictIspOrBeyond, Hop: 3},
+		},
+		{
+			name:   "two losses below 2 percent over 200 rounds is healthy",
+			rounds: 200,
+			hops:   []HopStats{hopN(1, 200, 198), hopN(2, 200, 198)},
+			want:   Verdict{Kind: VerdictHealthy},
+		},
+		{
+			name:   "two or more losses continuing from hop 1 is local network",
+			rounds: 20,
+			hops:   []HopStats{hopN(1, 20, 18), hopN(2, 20, 18), hopN(3, 20, 18)},
+			want:   Verdict{Kind: VerdictLocalNetwork, Hop: 1},
+		},
+		{
+			name:   "loss beginning at hop 4 continuing to destination is isp_or_beyond hop 4",
+			rounds: 20,
+			hops:   []HopStats{hopN(1, 20, 20), hopN(2, 20, 20), hopN(3, 20, 20), hopN(4, 20, 17), hopN(5, 20, 17)},
+			want:   Verdict{Kind: VerdictIspOrBeyond, Hop: 4},
+		},
+		{
+			name:   "heavy loss only at an intermediate hop is healthy",
+			rounds: 25,
+			hops:   []HopStats{hopN(1, 25, 25), hopN(2, 25, 5), hopN(3, 25, 25)},
+			want:   Verdict{Kind: VerdictHealthy},
+		},
 	}
 
 	for _, tc := range tests {
@@ -175,20 +230,17 @@ func testAdapters() ([]routing.AdapterDetail, error) {
 }
 
 func TestMTRLoopDiscoveryLossStatsAndReverseDNS(t *testing.T) {
-	var ttlCalls [10]atomic.Int32
+	var ttlCalls [11]atomic.Int32
 	var rdnsCalls atomic.Int32
-	var seenTTL4 atomic.Bool
 
 	// Path:
 	// TTL 1 -> 192.168.1.1 (0% loss, RTTs 10, 20, ...)
 	// TTL 2 -> "*" (timeout)
-	// TTL 3 -> 1.1.1.1 (destination, stops here; never calls TTL 4)
+	// TTL 3 -> 1.1.1.1 (destination; hops beyond 3 must not appear in snapshot,
+	//                   and once destTTL=3 is known only TTL 1..5 are probed)
 	pinger := icmp.PingerFunc(func(src, dst net.IP, ttl int, timeout time.Duration) icmp.Result {
 		if ttl < len(ttlCalls) {
 			ttlCalls[ttl].Add(1)
-		}
-		if ttl > 3 {
-			seenTTL4.Store(true)
 		}
 		switch ttl {
 		case 1:
@@ -247,8 +299,11 @@ func TestMTRLoopDiscoveryLossStatsAndReverseDNS(t *testing.T) {
 	}
 	st = mgr.Stop()
 
-	if seenTTL4.Load() {
-		t.Fatalf("expected trace to stop at TTL 3, but TTL > 3 was probed")
+	// Once destTTL=3 was learned on round 1, TTLs > knownDestTTL+2 (6..10) must not be probed again.
+	for ttl := 6; ttl <= 10; ttl++ {
+		if got := ttlCalls[ttl].Load(); got > 1 {
+			t.Fatalf("expected TTL %d to be probed at most once (round 1), got %d calls", ttl, got)
+		}
 	}
 	if len(st.Sessions) != 1 {
 		t.Fatalf("expected 1 session, got %d", len(st.Sessions))
@@ -368,5 +423,66 @@ func TestParallelAdapterSessionsAndReplaceAndIdleStop(t *testing.T) {
 	}
 	if mgr.Status().Running {
 		t.Fatalf("expected trace to auto-stop after subscriber disconnected")
+	}
+}
+
+func TestConcurrentRoundWithSilentHops(t *testing.T) {
+	const probeTimeout = 120 * time.Millisecond
+
+	// 8 silent hops sleeping probeTimeout each, followed by 1 router and destination at TTL 10.
+	// Sequential probing would take >= 640 ms; concurrent probing finishes in ~80 ms (< 2 * probeTimeout).
+	pinger := icmp.PingerFunc(func(src, dst net.IP, ttl int, timeout time.Duration) icmp.Result {
+		if ttl <= 8 {
+			time.Sleep(timeout)
+			return icmp.Result{Status: icmp.StatusTimeout}
+		}
+		if ttl == 9 {
+			return icmp.Result{Status: icmp.StatusTTLExpired, Addr: net.ParseIP("10.0.0.9").To4(), RTT: 2.0}
+		}
+		return icmp.Result{Status: icmp.StatusOK, Addr: dst, RTT: 5.0}
+	})
+
+	mgr := New(Deps{
+		Pinger:   pinger,
+		Adapters: testAdapters,
+	}, WithRoundInterval(time.Millisecond), WithProbeTimeout(probeTimeout))
+	defer mgr.Close()
+
+	ch, unsub := mgr.Subscribe()
+	defer unsub()
+
+	start := time.Now()
+	if _, err := mgr.Start(context.Background(), StartRequest{
+		Target:   "1.1.1.1",
+		Adapters: []string{"Ethernet"},
+		MaxHops:  10,
+	}); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+
+	var st Status
+	deadline := time.After(2 * time.Second)
+	for {
+		st = mgr.Status()
+		if len(st.Sessions) == 1 && st.Sessions[0].Rounds >= 1 {
+			break
+		}
+		select {
+		case <-ch:
+		case <-deadline:
+			t.Fatalf("timed out waiting for round 1")
+		}
+	}
+	elapsed := time.Since(start)
+	mgr.Stop()
+
+	if elapsed >= 2*probeTimeout {
+		t.Fatalf("round with 8 silent hops took %v, expected < %v (2x probeTimeout)", elapsed, 2*probeTimeout)
+	}
+	if len(st.Sessions[0].Hops) != 10 {
+		t.Fatalf("expected 10 hops, got %d", len(st.Sessions[0].Hops))
+	}
+	if !st.Sessions[0].Reached {
+		t.Fatalf("expected Reached=true")
 	}
 }
