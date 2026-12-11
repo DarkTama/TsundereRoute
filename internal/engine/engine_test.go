@@ -808,3 +808,44 @@ func TestDashboardAutoModeQuote(t *testing.T) {
 		t.Fatalf("expected a healthy line, got %q", got)
 	}
 }
+
+func TestEngineOutageHistoryTracking(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.FailoverPolicy = "auto"
+	cfg.FailoverThreshold = 1
+	cfg.RecoveryThreshold = 1
+
+	prober := probe.NewProber(cfg, nil)
+	eng := NewEngine(cfg, nil, nil, prober)
+
+	eng.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg.PrimaryAdapter:   {ConfiguredName: cfg.PrimaryAdapter, State: probe.StateDown, ConsecutiveFailures: 1},
+		cfg.SecondaryAdapter: {ConfiguredName: cfg.SecondaryAdapter, State: probe.StateHealthy, ConsecutiveSuccesses: 1},
+	})
+
+	days, pName, sName := eng.HistorySnapshot(1)
+	if pName != cfg.PrimaryAdapter || sName != cfg.SecondaryAdapter {
+		t.Fatalf("unexpected link names: %q, %q", pName, sName)
+	}
+	if len(days) != 1 || len(days[0].Links) != 2 {
+		t.Fatalf("unexpected history snapshot: %+v", days)
+	}
+	if days[0].Links[0].Failovers != 1 || days[0].Links[0].RTOCount != 1 {
+		t.Fatalf("expected 1 failover and 1 RTO on primary, got %+v", days[0].Links[0])
+	}
+
+	// Empty primary adapter (Wi-Fi-only mode) must be skipped without crashing.
+	cfg2 := config.DefaultConfig()
+	cfg2.PrimaryAdapter = ""
+	eng2 := NewEngine(cfg2, nil, nil, probe.NewProber(cfg2, nil))
+	eng2.handleProbeCycle(map[string]*probe.InterfaceStats{
+		cfg2.SecondaryAdapter: {ConfiguredName: cfg2.SecondaryAdapter, State: probe.StateDown, ConsecutiveFailures: 1},
+	})
+	days2, pName2, sName2 := eng2.HistorySnapshot(1)
+	if pName2 != "" || sName2 != cfg2.SecondaryAdapter {
+		t.Fatalf("unexpected link names for wifi-only: %q, %q", pName2, sName2)
+	}
+	if len(days2) != 1 || len(days2[0].Links) != 1 || days2[0].Links[0].RTOCount != 1 {
+		t.Fatalf("expected 1 link with 1 RTO for wifi-only, got %+v", days2)
+	}
+}

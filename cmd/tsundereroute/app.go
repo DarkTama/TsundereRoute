@@ -20,6 +20,7 @@ import (
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/desktop"
 	"github.com/DarkTama/TsundereRoute/internal/engine"
+	"github.com/DarkTama/TsundereRoute/internal/history"
 	"github.com/DarkTama/TsundereRoute/internal/i18n"
 	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/pingmon"
@@ -89,6 +90,7 @@ func startBackend(spec backendSpec) (*backend, error) {
 	wifiMgr := wifi.NewWifiManager()
 	prober := probe.NewProber(cfg, metricMgr)
 	eng := engine.NewEngine(cfg, metricMgr, wifiMgr, prober, hub)
+	eng.SetHistory(history.NewTracker(spec.runtimeDir, history.WithSecureCallbacks(spec.secure...)))
 	eng.SetOnModeChange(func(_ engine.Mode) {
 		if err := spec.save(); err != nil {
 			log.Printf("⚠️  Failed to save settings: %v", err)
