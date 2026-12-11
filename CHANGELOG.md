@@ -10,6 +10,7 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 
 - Traceroute / MTR page with per-adapter parallel traces, packet-loss origin verdict, and copyable text/image reports for ISPs.
+- Daily per-link outage history (`GET /api/history?days=7`, 30-day persistence in `outage-history.json`) with a Dashboard "Today" summary card and 7-day table.
 
 ## [0.1.1] - 2026-12-11
 

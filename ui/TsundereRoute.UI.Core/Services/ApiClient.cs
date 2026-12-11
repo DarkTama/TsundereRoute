@@ -31,10 +31,10 @@ public interface IApiClient
     Task<PingMonConfig> SavePingMonPresetAsync(string name, IReadOnlyList<string>? targets = null, CancellationToken ct = default);
     Task<PingMonConfig> DeletePingMonPresetAsync(string name, CancellationToken ct = default);
     Task<string> ExportPingMonCsvAsync(CancellationToken ct = default);
-
     Task<TraceStatus> StartTraceAsync(TraceStartRequest request, CancellationToken ct = default);
     Task<TraceStatus> StopTraceAsync(CancellationToken ct = default);
     Task<TraceStatus> GetTraceStatusAsync(CancellationToken ct = default);
+    Task<HistoryResponse> GetHistoryAsync(int days = 7, CancellationToken ct = default);
 }
 
 public sealed class ApiClient : IApiClient
@@ -152,6 +152,9 @@ public sealed class ApiClient : IApiClient
 
     public Task<TraceStatus> GetTraceStatusAsync(CancellationToken ct = default) =>
         SendJsonAsync<TraceStatus>(HttpMethod.Get, "/api/trace/status", body: null, ct);
+
+    public Task<HistoryResponse> GetHistoryAsync(int days = 7, CancellationToken ct = default) =>
+        SendJsonAsync<HistoryResponse>(HttpMethod.Get, $"/api/history?days={days}", null, ct);
 
     private async Task<T> SendJsonAsync<T>(HttpMethod method, string relativePath, object? body, CancellationToken ct)
     {

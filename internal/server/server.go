@@ -16,6 +16,7 @@ import (
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
 	"github.com/DarkTama/TsundereRoute/internal/engine"
+	"github.com/DarkTama/TsundereRoute/internal/history"
 	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/pingmon"
 	"github.com/DarkTama/TsundereRoute/internal/routing"
@@ -208,6 +209,9 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/trace/stop", s.handleTraceStop)
 	mux.HandleFunc("/api/trace/status", s.handleTraceStatus)
 	mux.HandleFunc("/api/trace/stream", s.handleTraceStream)
+
+	// Outage History API
+	mux.HandleFunc("/api/history", s.handleHistory)
 }
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
@@ -1101,4 +1105,39 @@ func (s *Server) handlePingMonExportCSV(w http.ResponseWriter, r *http.Request) 
 		_ = cw.Write(row)
 	}
 	cw.Flush()
+}
+
+type historyResponse struct {
+	Days          int                `json:"days"`
+	PrimaryName   string             `json:"primary_name"`
+	SecondaryName string             `json:"secondary_name"`
+	History       []history.DayEntry `json:"history"`
+}
+
+func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+
+	days := 7
+	if raw := strings.TrimSpace(r.URL.Query().Get("days")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > history.RetentionDays {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "days must be between 1 and 30"})
+			return
+		}
+		days = parsed
+	}
+
+	entries, primaryName, secondaryName := s.engine.HistorySnapshot(days)
+	if entries == nil {
+		entries = []history.DayEntry{}
+	}
+	writeJSON(w, http.StatusOK, historyResponse{
+		Days:          days,
+		PrimaryName:   primaryName,
+		SecondaryName: secondaryName,
+		History:       entries,
+	})
 }

@@ -194,3 +194,25 @@ Returns the current or most recent trace snapshot:
 - `event: snapshot`, `data:` the same object as `GET /api/trace/status`.
 - Sends one snapshot immediately on connect, then on each completed round / state change, plus `: ping\n\n` every 15 s.
 - If no stream subscriber is connected for 60 s while a trace is running, the backend automatically stops the trace.
+
+### `GET /api/history?days=7`
+Returns daily per-link outage counters (`failovers`, `downtime_sec`, `rto_count`) for the last `days` local calendar days (`1`..`30`, default `7`, newest first).
+```json
+{
+  "days": 7,
+  "primary_name": "Ethernet",
+  "secondary_name": "Wi-Fi",
+  "history": [
+    {
+      "date": "2026-12-11",
+      "links": [
+        {"name": "Ethernet", "role": "primary", "failovers": 2, "downtime_sec": 192, "rto_count": 14},
+        {"name": "Wi-Fi", "role": "secondary", "failovers": 0, "downtime_sec": 0, "rto_count": 1}
+      ]
+    }
+  ]
+}
+```
+- Invalid `days` (not an integer in `1..30`) -> `400 {"error": "days must be between 1 and 30"}`.
+- History is persisted for 30 days in `outage-history.json` next to `runtime.json` and is not cleared by `POST /api/events/clear`.
+- Empty configured link names (e.g. Wi-Fi-only mode) are omitted.

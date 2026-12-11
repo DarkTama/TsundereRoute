@@ -843,3 +843,63 @@ func TestWifiOnlyConfigAndModeEndpoints(t *testing.T) {
 		t.Fatalf("force primary without primary: code %d, want 409", code)
 	}
 }
+
+func TestHistoryEndpointValidationAndPersistenceAcrossClearEvents(t *testing.T) {
+	const testToken = "test-secret-token"
+	cfg := config.DefaultConfig()
+	eng := engine.NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil))
+	srv := NewServer(cfg, "", eng, nil, nil, WithToken(testToken))
+
+	// Invalid days values -> 400
+	for _, q := range []string{"?days=0", "?days=31", "?days=abc", "?days=-1"} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, authedReq(http.MethodGet, "/api/history"+q, testToken, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("GET /api/history%s: expected 400, got %d (%s)", q, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Wrong method -> 405
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, authedReq(http.MethodPost, "/api/history", testToken, nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /api/history: expected 405, got %d", rec.Code)
+	}
+
+	// Valid default (?days=7) -> 200 with 7 days
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, authedReq(http.MethodGet, "/api/history", testToken, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/history: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var resp historyResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal history: %v", err)
+	}
+	if resp.Days != 7 || len(resp.History) != 7 {
+		t.Fatalf("expected 7 days, got days=%d len=%d", resp.Days, len(resp.History))
+	}
+
+	// Clearing events must NOT clear history.
+	if err := eng.ExecuteAction("switch_secondary", ""); err != nil {
+		t.Fatal(err)
+	}
+	recClear := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recClear, authedReq(http.MethodPost, "/api/events/clear", testToken, nil))
+	if recClear.Code != http.StatusOK {
+		t.Fatalf("POST /api/events/clear: expected 200, got %d", recClear.Code)
+	}
+
+	recAfter := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recAfter, authedReq(http.MethodGet, "/api/history?days=1", testToken, nil))
+	if recAfter.Code != http.StatusOK {
+		t.Fatalf("GET /api/history?days=1: expected 200, got %d", recAfter.Code)
+	}
+	var after historyResponse
+	if err := json.Unmarshal(recAfter.Body.Bytes(), &after); err != nil {
+		t.Fatalf("unmarshal history after clear: %v", err)
+	}
+	if len(after.History) != 1 || after.History[0].Links[0].Failovers != 1 {
+		t.Fatalf("expected failover count 1 to survive /api/events/clear, got %+v", after)
+	}
+}

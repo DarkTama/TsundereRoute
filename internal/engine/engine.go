@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DarkTama/TsundereRoute/internal/config"
+	"github.com/DarkTama/TsundereRoute/internal/history"
 	"github.com/DarkTama/TsundereRoute/internal/i18n"
 	"github.com/DarkTama/TsundereRoute/internal/notify"
 	"github.com/DarkTama/TsundereRoute/internal/probe"
@@ -77,6 +78,7 @@ type Engine struct {
 	wifiMgr   *wifi.WifiManager
 	prober    *probe.Prober
 	notifier  notify.Notifier
+	history   *history.Tracker
 
 	mode                  Mode
 	activeLink            ActiveLink
@@ -118,6 +120,7 @@ func NewEngine(cfg *config.Config, metricMgr *routing.MetricManager, wifiMgr *wi
 		wifiMgr:     wifiMgr,
 		prober:      prober,
 		notifier:    n,
+		history:     history.NewTracker(""),
 		mode:        modeFromConfig(cfg.GetMode()),
 		activeLink:  LinkPrimary,
 		startTime:   time.Now(),
@@ -171,6 +174,25 @@ func (e *Engine) SetNotifier(n notify.Notifier) {
 	e.notifier = n
 }
 
+// SetHistory replaces the outage history tracker (e.g. with a disk-backed one).
+func (e *Engine) SetHistory(h *history.Tracker) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.history = h
+}
+
+// HistorySnapshot returns the last days (1..30) of outage history along with the configured link names.
+func (e *Engine) HistorySnapshot(days int) (entries []history.DayEntry, primaryName, secondaryName string) {
+	cfg := e.cfg.Clone()
+	e.mu.RLock()
+	h := e.history
+	e.mu.RUnlock()
+	if h == nil {
+		return nil, cfg.PrimaryAdapter, cfg.SecondaryAdapter
+	}
+	return h.Snapshot(days, cfg.PrimaryAdapter, cfg.SecondaryAdapter), cfg.PrimaryAdapter, cfg.SecondaryAdapter
+}
+
 // notificationQuote returns a line for a notification, "" when quotes are off.
 func notificationQuote(cfg *config.Config, c i18n.Category) string {
 	if !cfg.TsundereQuotes {
@@ -209,6 +231,9 @@ func (e *Engine) ExecuteAction(cmd, ssid string) error {
 	}
 	switch action {
 	case "switch_secondary":
+		if e.activeLink != LinkSecondary && e.history != nil {
+			e.history.RecordFailover(cfg.PrimaryAdapter)
+		}
 		e.activeLink = LinkSecondary
 		e.pendingRecommendation = nil
 		e.addEventLocked("warn", "Action Executed", "Switched active metric to Secondary (Wi-Fi) per user request")
@@ -289,6 +314,12 @@ func (e *Engine) Start() {
 // Stop shuts down the engine and restores original metrics
 func (e *Engine) Stop() {
 	e.prober.Stop()
+	e.mu.RLock()
+	h := e.history
+	e.mu.RUnlock()
+	if h != nil {
+		h.Close()
+	}
 	if e.metricMgr != nil {
 		e.metricMgr.Restore()
 	}
@@ -575,6 +606,15 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 	pStat := stats[cfg.PrimaryAdapter]
 	sStat := stats[cfg.SecondaryAdapter]
 
+	if e.history != nil {
+		if cfg.PrimaryAdapter != "" && pStat != nil {
+			e.history.ObserveLink(cfg.PrimaryAdapter, pStat.State, probeFailed(pStat))
+		}
+		if cfg.SecondaryAdapter != "" && sStat != nil {
+			e.history.ObserveLink(cfg.SecondaryAdapter, sStat.State, probeFailed(sStat))
+		}
+	}
+
 	if wifiOnly(cfg) {
 		e.handleWifiOnlyCycleLocked(cfg, sStat)
 		return
@@ -639,6 +679,9 @@ func (e *Engine) handleProbeCycle(stats map[string]*probe.InterfaceStats) {
 				// Failover condition: Primary is down, and Secondary is UP (auto mode)
 				if e.activeLink != LinkSecondary {
 					e.activeLink = LinkSecondary
+					if e.history != nil {
+						e.history.RecordFailover(cfg.PrimaryAdapter)
+					}
 
 					msg := fmt.Sprintf("Primary (%s) is %s and Secondary (%s) is %s. Switching active metric to Secondary",
 						pStat.ConfiguredName, pStat.State, sStat.ConfiguredName, sStat.State)
@@ -786,6 +829,16 @@ func (e *Engine) handleWifiOnlyCycleLocked(cfg *config.Config, sStat *probe.Inte
 		go e.TriggerFallbackWifi()
 	}
 	e.notifySubscribersLocked()
+}
+
+func probeFailed(st *probe.InterfaceStats) bool {
+	if st == nil {
+		return false
+	}
+	if st.ConsecutiveFailures > 0 {
+		return true
+	}
+	return len(st.History) > 0 && !st.History[len(st.History)-1].Success
 }
 
 func (e *Engine) addEvent(level, title, message string) {

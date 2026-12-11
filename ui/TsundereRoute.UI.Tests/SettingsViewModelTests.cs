@@ -610,5 +610,6 @@ public sealed class SettingsViewModelTests
         public Task<TraceStatus> StartTraceAsync(TraceStartRequest request, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<TraceStatus> StopTraceAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<TraceStatus> GetTraceStatusAsync(CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<HistoryResponse> GetHistoryAsync(int days = 7, CancellationToken ct = default) => throw new NotImplementedException();
     }
 }
