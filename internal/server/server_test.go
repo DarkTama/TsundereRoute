@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -1041,5 +1042,86 @@ func TestPingMonWifiSignalAPIAndStream(t *testing.T) {
 	}
 	if len(histOff) == 0 || len(histOff[0]) != 3 {
 		t.Fatalf("expected 3-element tuple when disconnected, got %v", histOff)
+	}
+}
+
+func TestWifiNetworksEndpoint(t *testing.T) {
+	const testToken = "test-secret-token"
+	cfg := config.DefaultConfig()
+	eng := engine.NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil))
+
+	// 1. Success response shape
+	wifiMgr := wifi.NewWifiManager()
+	wifiMgr.SetNetworkScanner(func(iface string) ([]wifi.VisibleNetwork, error) {
+		if iface != cfg.SecondaryAdapter {
+			t.Errorf("expected iface %q, got %q", cfg.SecondaryAdapter, iface)
+		}
+		return []wifi.VisibleNetwork{
+			{SSID: "Office_WiFi", SignalPercent: 86, HasProfile: true, Connected: true},
+			{SSID: "Guest_WiFi", SignalPercent: 44, HasProfile: false, Connected: false},
+		}, nil
+	})
+	srv := NewServer(cfg, "", eng, wifiMgr, nil, WithToken(testToken))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, authedReq(http.MethodGet, "/api/wifi/networks", testToken, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/wifi/networks HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		Networks              []wifi.VisibleNetwork `json:"networks"`
+		VisibilityUnavailable bool                  `json:"visibility_unavailable"`
+		Reason                string                `json:"reason"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if payload.VisibilityUnavailable || payload.Reason != "" {
+		t.Fatalf("expected visibility available, got unavailable=%v reason=%q", payload.VisibilityUnavailable, payload.Reason)
+	}
+	if len(payload.Networks) != 2 {
+		t.Fatalf("expected 2 networks, got %d", len(payload.Networks))
+	}
+	if payload.Networks[0].SSID != "Office_WiFi" || payload.Networks[0].SignalPercent != 86 || !payload.Networks[0].HasProfile || !payload.Networks[0].Connected {
+		t.Fatalf("unexpected network[0]: %+v", payload.Networks[0])
+	}
+	if payload.Networks[1].SSID != "Guest_WiFi" || payload.Networks[1].SignalPercent != 44 || payload.Networks[1].HasProfile || payload.Networks[1].Connected {
+		t.Fatalf("unexpected network[1]: %+v", payload.Networks[1])
+	}
+
+	// 2. Location privacy denied -> visibility_unavailable: true, reason: location_denied
+	wifiMgr.SetNetworkScanner(func(string) ([]wifi.VisibleNetwork, error) {
+		return nil, wifi.ErrVisibilityDenied
+	})
+	recDenied := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recDenied, authedReq(http.MethodGet, "/api/wifi/networks", testToken, nil))
+	if recDenied.Code != http.StatusOK {
+		t.Fatalf("GET /api/wifi/networks denied HTTP %d", recDenied.Code)
+	}
+	if err := json.Unmarshal(recDenied.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode denied response: %v", err)
+	}
+	if !payload.VisibilityUnavailable || payload.Reason != "location_denied" || len(payload.Networks) != 0 {
+		t.Fatalf("unexpected denied payload: %+v", payload)
+	}
+
+	// 3. Generic scan failure -> visibility_unavailable: true, reason: unavailable
+	wifiMgr.SetNetworkScanner(func(string) ([]wifi.VisibleNetwork, error) {
+		return nil, errors.New("wlan service stopped")
+	})
+	recErr := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recErr, authedReq(http.MethodGet, "/api/wifi/networks", testToken, nil))
+	if err := json.Unmarshal(recErr.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode error response: %v", err)
+	}
+	if !payload.VisibilityUnavailable || payload.Reason != "unavailable" || len(payload.Networks) != 0 {
+		t.Fatalf("unexpected error payload: %+v", payload)
+	}
+
+	// 4. Method not allowed
+	recPost := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recPost, authedReq(http.MethodPost, "/api/wifi/networks", testToken, nil))
+	if recPost.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /api/wifi/networks HTTP %d, want 405", recPost.Code)
 	}
 }

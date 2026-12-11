@@ -539,6 +539,41 @@ public sealed class SettingsViewModelTests
         Assert.DoesNotContain(vm.SecondaryAdapterOptions, o => o.Name == "Wi-Fi Direct Virtual");
     }
 
+    [Fact]
+    public async Task WifiNetworks_LoadsAndRefreshesVisibilityHint()
+    {
+        FakeSettingsApiClient api = new()
+        {
+            WifiNetworksToReturn = new WifiNetworksResponse
+            {
+                VisibilityUnavailable = false,
+                Networks =
+                [
+                    new VisibleWifiNetwork { Ssid = "Office_WiFi", SignalPercent = 78, HasProfile = true, Connected = true }
+                ]
+            }
+        };
+
+        SettingsViewModel vm = new(api, new Localizer());
+        await vm.LoadAsync();
+
+        Assert.Null(vm.WifiVisibilityHintKey);
+        WifiRowStatus row = vm.GetWifiRowStatus("Office_WiFi");
+        Assert.True(row.ShowSignal);
+        Assert.True(row.IsConnected);
+        Assert.Equal(4, row.SignalBars);
+
+        api.WifiNetworksToReturn = new WifiNetworksResponse
+        {
+            VisibilityUnavailable = true,
+            Reason = "location_denied"
+        };
+        await vm.RefreshWifiNetworksAsync();
+
+        Assert.Equal("Settings.WifiSignalUnavailableLocation", vm.WifiVisibilityHintKey);
+        Assert.Equal(WifiRowStatusKind.Unavailable, vm.GetWifiRowStatus("Office_WiFi").Kind);
+    }
+
     private sealed class FakeSettingsApiClient : IApiClient
     {
         public AppConfig ConfigToReturn { get; set; } = new()
@@ -555,10 +590,12 @@ public sealed class SettingsViewModelTests
         ];
 
         public IReadOnlyList<string> WifiProfilesToReturn { get; set; } = ["Office_WiFi", "Home_WiFi"];
+        public WifiNetworksResponse WifiNetworksToReturn { get; set; } = new();
 
         public Exception? ConfigException { get; set; }
         public Exception? AdaptersException { get; set; }
         public Exception? WifiProfilesException { get; set; }
+        public Exception? WifiNetworksException { get; set; }
 
         public AppConfig? LastSavedConfig { get; private set; }
         public string? LastModeSet { get; private set; }
@@ -584,6 +621,11 @@ public sealed class SettingsViewModelTests
             WifiProfilesException is not null
                 ? Task.FromException<IReadOnlyList<string>>(WifiProfilesException)
                 : Task.FromResult(WifiProfilesToReturn);
+
+        public Task<WifiNetworksResponse> GetWifiNetworksAsync(CancellationToken ct = default) =>
+            WifiNetworksException is not null
+                ? Task.FromException<WifiNetworksResponse>(WifiNetworksException)
+                : Task.FromResult(WifiNetworksToReturn);
 
         public Task<SummarySnapshot> SetModeAsync(string mode, CancellationToken ct = default)
         {

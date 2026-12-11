@@ -189,6 +189,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/action", s.handleAction)
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/wifi/profiles", s.handleWifiProfiles)
+	mux.HandleFunc("/api/wifi/networks", s.handleWifiNetworks)
 	mux.HandleFunc("/api/wifi/connect", s.handleWifiConnect)
 	mux.HandleFunc("/api/events/clear", s.handleClearEvents)
 	mux.HandleFunc("/api/events", s.handleSSE)
@@ -706,6 +707,54 @@ func (s *Server) handleWifiProfiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, profiles)
+}
+
+type wifiNetworksResponse struct {
+	Networks              []wifi.VisibleNetwork `json:"networks"`
+	VisibilityUnavailable bool                  `json:"visibility_unavailable"`
+	Reason                string                `json:"reason,omitempty"`
+}
+
+func (s *Server) handleWifiNetworks(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+
+	if s.wifiMgr == nil {
+		writeJSON(w, http.StatusOK, wifiNetworksResponse{
+			Networks:              []wifi.VisibleNetwork{},
+			VisibilityUnavailable: true,
+			Reason:                "unavailable",
+		})
+		return
+	}
+
+	iface := ""
+	if s.cfg != nil {
+		iface = s.cfg.Clone().SecondaryAdapter
+	}
+
+	networks, err := s.wifiMgr.ScanVisibleNetworks(iface)
+	if err != nil {
+		reason := "unavailable"
+		if errors.Is(err, wifi.ErrVisibilityDenied) {
+			reason = "location_denied"
+		}
+		writeJSON(w, http.StatusOK, wifiNetworksResponse{
+			Networks:              []wifi.VisibleNetwork{},
+			VisibilityUnavailable: true,
+			Reason:                reason,
+		})
+		return
+	}
+
+	if networks == nil {
+		networks = []wifi.VisibleNetwork{}
+	}
+	writeJSON(w, http.StatusOK, wifiNetworksResponse{
+		Networks: networks,
+	})
 }
 
 type wifiConnectReq struct {

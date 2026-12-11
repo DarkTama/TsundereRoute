@@ -19,6 +19,7 @@ public interface IApiClient
     Task<AppConfig> GetConfigAsync(CancellationToken ct = default);
     Task<AppConfig> SaveConfigAsync(AppConfig config, CancellationToken ct = default);
     Task<IReadOnlyList<string>> GetWifiProfilesAsync(CancellationToken ct = default);
+    Task<WifiNetworksResponse> GetWifiNetworksAsync(CancellationToken ct = default);
     Task<WifiConnectResponse> ConnectWifiAsync(string? profile, string? ssid = null, CancellationToken ct = default);
     Task<ClearEventsResponse> ClearEventsAsync(CancellationToken ct = default);
 
@@ -86,6 +87,9 @@ public sealed class ApiClient : IApiClient
 
     public async Task<IReadOnlyList<string>> GetWifiProfilesAsync(CancellationToken ct = default) =>
         await SendJsonAsync<List<string>>(HttpMethod.Get, "/api/wifi/profiles", body: null, ct).ConfigureAwait(false);
+
+    public Task<WifiNetworksResponse> GetWifiNetworksAsync(CancellationToken ct = default) =>
+        SendJsonAsync<WifiNetworksResponse>(HttpMethod.Get, "/api/wifi/networks", body: null, ct);
 
     public Task<WifiConnectResponse> ConnectWifiAsync(string? profile, string? ssid = null, CancellationToken ct = default) =>
         SendJsonAsync<WifiConnectResponse>(

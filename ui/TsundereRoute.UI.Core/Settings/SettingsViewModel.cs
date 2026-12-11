@@ -16,6 +16,7 @@ public sealed class SettingsViewModel : ObservableObject
 
     private AppConfig? _originalConfig;
     private IReadOnlyList<AdapterInfo> _adapters = [];
+    private WifiNetworksResponse? _wifiNetworks;
     private bool _isBatchUpdating;
 
     private bool _isLoaded;
@@ -122,6 +123,26 @@ public sealed class SettingsViewModel : ObservableObject
         get => _wifiProfilesLoadError;
         private set => SetProperty(ref _wifiProfilesLoadError, value);
     }
+
+    public WifiNetworksResponse? WifiNetworks
+    {
+        get => _wifiNetworks;
+        private set
+        {
+            if (SetProperty(ref _wifiNetworks, value))
+            {
+                OnPropertyChanged(nameof(WifiVisibilityHintKey));
+            }
+        }
+    }
+
+    public string? WifiVisibilityHintKey => WifiNetworkPresentation.GetUnavailableHintKey(_wifiNetworks);
+
+    public WifiRowStatus GetWifiRowStatus(string? ssid) =>
+        WifiNetworkPresentation.MapRow(ssid, _wifiNetworks);
+
+    public IReadOnlyList<WifiSuggestionItem> GetWifiSuggestions(string? query) =>
+        WifiNetworkPresentation.BuildSuggestions(AvailableWifiProfiles, WifiPrioritySsids, query, _wifiNetworks);
 
     public string? SaveError
     {
@@ -628,17 +649,20 @@ public sealed class SettingsViewModel : ObservableObject
             Task<LoadPartResult<AppConfig>> configTask = FetchPartAsync(() => _apiClient.GetConfigAsync(ct));
             Task<LoadPartResult<IReadOnlyList<AdapterInfo>>> adaptersTask = FetchPartAsync(() => _apiClient.GetAdaptersAsync(ct));
             Task<LoadPartResult<IReadOnlyList<string>>> profilesTask = FetchPartAsync(() => _apiClient.GetWifiProfilesAsync(ct));
+            Task<LoadPartResult<WifiNetworksResponse>> networksTask = FetchPartAsync(() => _apiClient.GetWifiNetworksAsync(ct));
 
-            await Task.WhenAll(configTask, adaptersTask, profilesTask);
+            await Task.WhenAll(configTask, adaptersTask, profilesTask, networksTask);
 
             LoadPartResult<AppConfig> configResult = await configTask;
             LoadPartResult<IReadOnlyList<AdapterInfo>> adaptersResult = await adaptersTask;
             LoadPartResult<IReadOnlyList<string>> profilesResult = await profilesTask;
+            LoadPartResult<WifiNetworksResponse> networksResult = await networksTask;
 
             if (ct.IsCancellationRequested ||
                 configResult.Error is OperationCanceledException ||
                 adaptersResult.Error is OperationCanceledException ||
-                profilesResult.Error is OperationCanceledException)
+                profilesResult.Error is OperationCanceledException ||
+                networksResult.Error is OperationCanceledException)
             {
                 return;
             }
@@ -649,6 +673,7 @@ public sealed class SettingsViewModel : ObservableObject
             {
                 IsLoaded = false;
                 LoadError = null; // Handled globally by MainWindow ConnectionInfoBar
+                WifiNetworks = null;
                 return;
             }
 
@@ -702,6 +727,7 @@ public sealed class SettingsViewModel : ObservableObject
                 }
 
                 RebuildAdapterOptions();
+                ApplyWifiNetworksResult(networksResult);
             }
             finally
             {
@@ -714,6 +740,37 @@ public sealed class SettingsViewModel : ObservableObject
         finally
         {
             IsLoading = false;
+        }
+    }
+
+    public async Task RefreshWifiNetworksAsync(CancellationToken ct = default)
+    {
+        LoadPartResult<WifiNetworksResponse> result = await FetchPartAsync(() => _apiClient.GetWifiNetworksAsync(ct));
+        if (ct.IsCancellationRequested || result.Error is OperationCanceledException)
+        {
+            return;
+        }
+
+        ApplyWifiNetworksResult(result);
+    }
+
+    private void ApplyWifiNetworksResult(LoadPartResult<WifiNetworksResponse> result)
+    {
+        if (result.Succeeded)
+        {
+            WifiNetworks = result.Value ?? new WifiNetworksResponse();
+        }
+        else if (result.Error is BackendNotRunningException)
+        {
+            WifiNetworks = null;
+        }
+        else if (result.Error is not null)
+        {
+            WifiNetworks = new WifiNetworksResponse
+            {
+                VisibilityUnavailable = true,
+                Reason = "unavailable"
+            };
         }
     }
 

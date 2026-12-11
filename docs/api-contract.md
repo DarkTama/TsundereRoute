@@ -123,6 +123,21 @@ Lists the network adapters that are up or present, so the UI can show a dropdown
 - Response: `200` with the `/api/summary` body.
 - Calls `engine.SetMode`, which persists the mode to config.
 
+### `GET /api/wifi/networks`
+Returns deduplicated visible Wi-Fi networks for the configured secondary Wi-Fi adapter (best signal per SSID, cached for ~10 s; active `WlanScan` refresh requested at most every 30 s).
+```json
+{
+  "networks": [
+    {"ssid": "Office_WiFi", "signal_percent": 86, "has_profile": true, "connected": true},
+    {"ssid": "Guest_WiFi", "signal_percent": 44, "has_profile": false, "connected": false}
+  ],
+  "visibility_unavailable": false
+}
+```
+- When Wi-Fi visibility cannot be queried, returns `200` with `"networks": []`, `"visibility_unavailable": true`, and `"reason"`:
+  - `"location_denied"` when Windows denies scanning due to Location privacy settings (`ERROR_ACCESS_DENIED`).
+  - `"unavailable"` for other scan failures (WLAN service inactive, missing adapter, non-Windows host).
+
 ### `POST /api/quit`
 - Request: empty body (`Authorization: Bearer <token>` required, no `Origin` header).
 - Response: `200` `{"ok": true}`.

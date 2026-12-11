@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.UI.Xaml.Shapes;
 using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.Services;
@@ -24,6 +25,9 @@ public sealed partial class SettingsPage : Page
     private bool _isUnsavedBarStacked;
     private string _activeUser = string.Empty;
     private bool _isSyncingAutostart;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _wifiRefreshTimer;
+    private CancellationTokenSource? _pageCts;
+    private MainWindow? _subscribedWindow;
     private readonly StartupRegistration _startup = StartupRegistration.ForCurrentProcess();
 
     public SettingsPage()
@@ -52,6 +56,13 @@ public sealed partial class SettingsPage : Page
         _services.Localizer.LanguageChanged += OnLanguageChanged;
         _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
 
+        _pageCts = new CancellationTokenSource();
+        _subscribedWindow = _services.WindowManager.MainWindow;
+        if (_subscribedWindow is not null)
+        {
+            _subscribedWindow.VisibilityChanged += OnMainWindowVisibilityChanged;
+        }
+
         ApplyLocalizedText();
         SyncAllControlsFromViewModel();
         UpdateResponsiveLayout(ActualWidth);
@@ -60,7 +71,12 @@ public sealed partial class SettingsPage : Page
         HoldFullscreenToggleSwitch.IsOn = _services.Notifications.HoldDuringFullscreen;
         AutoUpdateToggleSwitch.IsOn = _services.Updates.AutoCheck;
 
-        await _viewModel.LoadAsync();
+        if (_subscribedWindow?.Visible ?? true)
+        {
+            StartWifiRefreshTimer();
+        }
+
+        await _viewModel.LoadAsync(_pageCts.Token);
         SyncAllControlsFromViewModel();
         await LoadActiveUserAsync(_services);
     }
@@ -192,6 +208,17 @@ public sealed partial class SettingsPage : Page
     {
         base.OnNavigatedFrom(e);
 
+        StopWifiRefreshTimer();
+        if (_subscribedWindow is not null)
+        {
+            _subscribedWindow.VisibilityChanged -= OnMainWindowVisibilityChanged;
+            _subscribedWindow = null;
+        }
+
+        _pageCts?.Cancel();
+        _pageCts?.Dispose();
+        _pageCts = null;
+
         if (_services is not null)
         {
             _services.Localizer.LanguageChanged -= OnLanguageChanged;
@@ -202,6 +229,49 @@ public sealed partial class SettingsPage : Page
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
+    }
+
+    private void OnMainWindowVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args)
+    {
+        if (args.Visible)
+        {
+            StartWifiRefreshTimer();
+            _ = RefreshWifiNetworksAsync();
+        }
+        else
+        {
+            StopWifiRefreshTimer();
+        }
+    }
+
+    private void StartWifiRefreshTimer()
+    {
+        StopWifiRefreshTimer();
+        _wifiRefreshTimer = DispatcherQueue.CreateTimer();
+        _wifiRefreshTimer.Interval = TimeSpan.FromSeconds(10);
+        _wifiRefreshTimer.Tick += async (_, _) => await RefreshWifiNetworksAsync();
+        _wifiRefreshTimer.Start();
+    }
+
+    private void StopWifiRefreshTimer()
+    {
+        if (_wifiRefreshTimer is null)
+        {
+            return;
+        }
+
+        _wifiRefreshTimer.Stop();
+        _wifiRefreshTimer = null;
+    }
+
+    private async Task RefreshWifiNetworksAsync()
+    {
+        if (_viewModel is null || _pageCts is null || _pageCts.IsCancellationRequested)
+        {
+            return;
+        }
+
+        await _viewModel.RefreshWifiNetworksAsync(_pageCts.Token);
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
@@ -256,6 +326,16 @@ public sealed partial class SettingsPage : Page
 
             case nameof(SettingsViewModel.Mode):
                 SyncModeSelection();
+                break;
+
+            case nameof(SettingsViewModel.WifiNetworks):
+            case nameof(SettingsViewModel.WifiVisibilityHintKey):
+                RefreshWifiRowVisuals();
+                UpdateWifiVisibilityHint();
+                if (WifiSsidInput.IsSuggestionListOpen)
+                {
+                    UpdateWifiSuggestions(WifiSsidInput.Text);
+                }
                 break;
         }
 
@@ -686,6 +766,8 @@ public sealed partial class SettingsPage : Page
         WifiEmptyText.Visibility = _viewModel.WifiPrioritySsids.Count == 0
             ? Visibility.Visible
             : Visibility.Collapsed;
+        RefreshWifiRowVisuals();
+        UpdateWifiVisibilityHint();
 
         // Sticky bottom bar
         UnsavedBar.Visibility = _viewModel.IsDirty ? Visibility.Visible : Visibility.Collapsed;
@@ -942,9 +1024,13 @@ public sealed partial class SettingsPage : Page
 
     private void WifiSsidInput_SuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
     {
-        if (args.SelectedItem is string chosen)
+        if (args.SelectedItem is WifiSuggestionItem chosen)
         {
-            sender.Text = chosen;
+            sender.Text = chosen.Ssid;
+        }
+        else if (args.SelectedItem is string chosenText)
+        {
+            sender.Text = chosenText;
         }
     }
 
@@ -955,13 +1041,7 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        string trimmed = query?.Trim() ?? string.Empty;
-        List<string> matches = _viewModel.AvailableWifiProfiles
-            .Where(p => !_viewModel.WifiPrioritySsids.Contains(p, StringComparer.Ordinal))
-            .Where(p => string.IsNullOrEmpty(trimmed) || p.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        WifiSsidInput.ItemsSource = matches;
+        WifiSsidInput.ItemsSource = _viewModel.GetWifiSuggestions(query);
     }
 
     private void AddWifiButton_Click(object sender, RoutedEventArgs e)
@@ -1018,7 +1098,7 @@ public sealed partial class SettingsPage : Page
 
     private void WifiPriorityListView_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (_services is null || args.ItemContainer.ContentTemplateRoot is not Grid grid)
+        if (_services is null || args.InRecycleQueue || args.ItemContainer.ContentTemplateRoot is not Grid grid)
         {
             return;
         }
@@ -1030,6 +1110,118 @@ public sealed partial class SettingsPage : Page
             AutomationProperties.SetName(buttons[1], _services.Localizer["Settings.WifiMoveDown"]);
             AutomationProperties.SetName(buttons[2], _services.Localizer["Settings.WifiRemove"]);
         }
+
+        if (args.Item is string ssid)
+        {
+            UpdateWifiRowVisual(grid, ssid);
+        }
+    }
+
+    private void RefreshWifiRowVisuals()
+    {
+        for (int i = 0; i < WifiPriorityListView.Items.Count; i++)
+        {
+            if (WifiPriorityListView.ContainerFromIndex(i) is ListViewItem item &&
+                item.ContentTemplateRoot is Grid grid &&
+                item.Content is string ssid)
+            {
+                UpdateWifiRowVisual(grid, ssid);
+            }
+        }
+    }
+
+    private void UpdateWifiVisibilityHint()
+    {
+        if (_services is null || _viewModel is null)
+        {
+            return;
+        }
+
+        SetInlineError(WifiVisibilityHintText, _viewModel.WifiVisibilityHintKey);
+    }
+
+    private void UpdateWifiRowVisual(Grid grid, string ssid)
+    {
+        if (_services is null || _viewModel is null)
+        {
+            return;
+        }
+
+        Border? connectedBadge = grid.FindName("WifiConnectedBadge") as Border;
+        TextBlock? connectedBadgeText = grid.FindName("WifiConnectedBadgeText") as TextBlock;
+        StackPanel? signalPanel = grid.FindName("WifiSignalPanel") as StackPanel;
+        TextBlock? signalPercentText = grid.FindName("WifiSignalPercentText") as TextBlock;
+        TextBlock? notInRangeText = grid.FindName("WifiNotInRangeText") as TextBlock;
+        Rectangle? bar1 = grid.FindName("SignalBar1") as Rectangle;
+        Rectangle? bar2 = grid.FindName("SignalBar2") as Rectangle;
+        Rectangle? bar3 = grid.FindName("SignalBar3") as Rectangle;
+        Rectangle? bar4 = grid.FindName("SignalBar4") as Rectangle;
+
+        if (connectedBadge is null || connectedBadgeText is null || signalPanel is null ||
+            signalPercentText is null || notInRangeText is null)
+        {
+            return;
+        }
+
+        WifiRowStatus status = _viewModel.GetWifiRowStatus(ssid);
+        switch (status.Kind)
+        {
+            case WifiRowStatusKind.Visible:
+                notInRangeText.Visibility = Visibility.Collapsed;
+                if (status.IsConnected)
+                {
+                    connectedBadgeText.Text = _services.Localizer["Settings.WifiConnectedBadge"];
+                    connectedBadge.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    connectedBadge.Visibility = Visibility.Collapsed;
+                }
+
+                signalPercentText.Text = status.SignalPercentText;
+                Brush signalBrush = GetSignalBrush(status.SignalPercent ?? 0);
+                Rectangle?[] bars = [bar1, bar2, bar3, bar4];
+                for (int i = 0; i < bars.Length; i++)
+                {
+                    if (bars[i] is { } bar)
+                    {
+                        bar.Fill = signalBrush;
+                        bar.Opacity = i < status.SignalBars ? 1.0 : 0.25;
+                    }
+                }
+                signalPanel.Visibility = Visibility.Visible;
+                break;
+
+            case WifiRowStatusKind.NotInRange:
+                connectedBadge.Visibility = Visibility.Collapsed;
+                signalPanel.Visibility = Visibility.Collapsed;
+                notInRangeText.Text = _services.Localizer["Settings.WifiNotInRange"];
+                notInRangeText.Visibility = Visibility.Visible;
+                break;
+
+            default:
+                connectedBadge.Visibility = Visibility.Collapsed;
+                signalPanel.Visibility = Visibility.Collapsed;
+                notInRangeText.Visibility = Visibility.Collapsed;
+                break;
+        }
+    }
+
+    private Brush GetSignalBrush(int signalPercent)
+    {
+        string key = signalPercent switch
+        {
+            >= 50 => "StatusHealthyBrush",
+            >= 30 => "StatusDegradedBrush",
+            _ => "StatusDownBrush"
+        };
+
+        if (Application.Current.Resources.TryGetValue(key, out object? res) && res is Brush brush)
+        {
+            return brush;
+        }
+
+        return (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
     }
 
     private void ProbeTargetInput_KeyDown(object sender, KeyRoutedEventArgs e)

@@ -200,6 +200,10 @@ public static class StringCatalog
         ["Settings.WifiMoveDown"] = "Move down",
         ["Settings.WifiRemove"] = "Remove",
         ["Settings.WifiEmpty"] = "No preferred Wi-Fi networks added yet. Add one if you actually want fallback to work.",
+        ["Settings.WifiConnectedBadge"] = "Connected",
+        ["Settings.WifiNotInRange"] = "Not in range",
+        ["Settings.WifiSignalUnavailableLocation"] = "Signal unavailable: allow location access for Wi-Fi scanning.",
+        ["Settings.WifiSignalUnavailableGeneric"] = "Signal unavailable: Wi-Fi scan could not be completed.",
 
         ["Settings.AutoConnectWifiLabel"] = "Auto-connect fallback Wi-Fi",
         ["Settings.AutoConnectWifiDescription"] = "Connect to the highest-priority Wi-Fi automatically during failover.",
@@ -655,6 +659,10 @@ public static class StringCatalog
         ["Settings.WifiMoveDown"] = "Geser ke bawah",
         ["Settings.WifiRemove"] = "Hapus",
         ["Settings.WifiEmpty"] = "Belum ada jaringan Wi-Fi pilihan. Tambah satu kalau memang mau cadangannya jalan.",
+        ["Settings.WifiConnectedBadge"] = "Terhubung",
+        ["Settings.WifiNotInRange"] = "Di luar jangkauan",
+        ["Settings.WifiSignalUnavailableLocation"] = "Sinyal tidak tersedia: izinkan akses lokasi untuk pemindaian Wi-Fi.",
+        ["Settings.WifiSignalUnavailableGeneric"] = "Sinyal tidak tersedia: pemindaian Wi-Fi tidak dapat dilakukan.",
 
         ["Settings.AutoConnectWifiLabel"] = "Sambung otomatis ke Wi-Fi cadangan",
         ["Settings.AutoConnectWifiDescription"] = "Otomatis sambung ke Wi-Fi prioritas tertinggi saat failover.",

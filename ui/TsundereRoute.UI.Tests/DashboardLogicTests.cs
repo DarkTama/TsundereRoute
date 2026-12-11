@@ -219,6 +219,7 @@ public sealed class DashboardLogicTests
         public Task<AppConfig> GetConfigAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<AppConfig> SaveConfigAsync(AppConfig config, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<string>> GetWifiProfilesAsync(CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<WifiNetworksResponse> GetWifiNetworksAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<WifiConnectResponse> ConnectWifiAsync(string? profile, string? ssid = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<ClearEventsResponse> ClearEventsAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<PingMonStatus> GetPingMonStatusAsync(CancellationToken ct = default) => throw new NotImplementedException();

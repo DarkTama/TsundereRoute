@@ -7,6 +7,14 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Settings Wi-Fi priority list and SSID suggestions now display live signal bars, signal percentage, a Connected badge, and out-of-range status via `GET /api/wifi/networks`.
+
+### Fixed
+
+- Wi-Fi roaming, fallback, and failback check visible networks and signal strength so roaming no longer gets stuck retrying an out-of-range or failing SSID.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
