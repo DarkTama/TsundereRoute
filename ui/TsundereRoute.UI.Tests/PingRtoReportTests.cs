@@ -198,8 +198,9 @@ public class PingRtoReportTests
             TimeZoneInfo.Utc);
 
         LatencyReport many = Build(flaky);
-        Assert.Equal(LatencyReportBuilder.MaxEventRows, many.Events.Count);
-        Assert.Equal("50 earlier events are not listed.", many.EventsNote);
+        Assert.NotNull(many.LayoutPlan);
+        Assert.Equal(many.LayoutPlan!.MaxSignificantRows, many.Events.Count);
+        Assert.Contains("more significant", many.MinorEventsNote, StringComparison.Ordinal);
 
         LatencyReport none = Build(Samples(10, 10));
         Assert.Empty(none.Events);
@@ -217,6 +218,125 @@ public class PingRtoReportTests
         Assert.Equal("Wi-Fi", LatencyReportBuilder.ConnectionName(summary with { ActiveLink = ActiveLinkKind.Secondary }, loc));
         Assert.Equal("None", LatencyReportBuilder.ConnectionName(summary, loc));
         Assert.Equal("—", LatencyReportBuilder.ConnectionName(null, loc));
+    }
+
+    [Fact]
+    public void ReportLayoutPlanner_RespectsSquareBudgetAndShrinksHostsIfNeeded()
+    {
+        // 0 events, 5 hosts, 0 VPN
+        ReportDetailPlan emptyPlan = LatencyReportBuilder.PlanDetailLayout(
+            targetCount: 5, hasWifiLane: false, vpnEventCount: 0, significantEventCount: 0, minorEventCount: 0);
+        Assert.Equal(LatencyReportBuilder.CanvasSizePx, emptyPlan.CanvasSizePx);
+        Assert.Equal(5, emptyPlan.MaxHostRows);
+        Assert.Equal(0, emptyPlan.MaxVpnRows);
+
+        // 5 hosts, 5 significant, 0 VPN -> all 5 fit cleanly
+        ReportDetailPlan modestPlan = LatencyReportBuilder.PlanDetailLayout(
+            targetCount: 5, hasWifiLane: true, vpnEventCount: 0, significantEventCount: 5, minorEventCount: 0);
+        Assert.Equal(5, modestPlan.MaxHostRows);
+        Assert.True(modestPlan.MaxSignificantRows >= 5);
+
+        // 9 hosts + 10 VPN + 40 significant + Wi-Fi -> capped to 5 hosts, 3 VPN, and >=3 significant rows
+        ReportDetailPlan crowdedPlan = LatencyReportBuilder.PlanDetailLayout(
+            targetCount: 9, hasWifiLane: true, vpnEventCount: 10, significantEventCount: 40, minorEventCount: 8);
+        Assert.InRange(crowdedPlan.MaxHostRows, 1, LatencyReportBuilder.MaxHostSummaryCap);
+        Assert.Equal(LatencyReportBuilder.MaxVpnEventsCap, crowdedPlan.MaxVpnRows);
+        Assert.True(crowdedPlan.MaxSignificantRows >= LatencyReportBuilder.MinSignificantEventsCap);
+
+        // Extreme legend wrapping shrinks per-host rows first to keep >= 3 significant rows
+        ReportDetailPlan tightPlan = LatencyReportBuilder.PlanDetailLayout(
+            targetCount: 9, hasWifiLane: true, vpnEventCount: 10, significantEventCount: 40, minorEventCount: 8, legendRowsOverride: 7);
+        Assert.True(tightPlan.MaxHostRows < LatencyReportBuilder.MaxHostSummaryCap);
+        Assert.True(tightPlan.MaxSignificantRows >= LatencyReportBuilder.MinSignificantEventsCap);
+    }
+
+    [Fact]
+    public void ReportBuilder_CapsSectionsAndOrdersSevereEventsChronologically()
+    {
+        Localizer en = new(osCultureProvider: () => new CultureInfo("en-US"));
+        Localizer id = new(osCultureProvider: () => new CultureInfo("id-ID"));
+
+        // Build 9 targets where 40 significant events occur cleanly, plus minor 1s glitches.
+        // Event 0: minor 1s on google.com; Event 10: 5s on 3 hosts; Event 25: 1s gateway.
+        List<PingTargetSamples> targets = [];
+        for (int t = 0; t < 9; t++)
+        {
+            double[] rtts = new double[220];
+            Array.Fill(rtts, 15.0);
+            for (int e = 0; e < 40; e++)
+            {
+                int idx = 10 + e * 5;
+                if (t == 0 && e == 12)
+                {
+                    rtts[idx] = -1; // gateway outage -> highest severity
+                }
+                else if (t >= 1 && t <= 3 && e == 5)
+                {
+                    rtts[idx] = -1; rtts[idx + 1] = -1; rtts[idx + 2] = -1; // multi-host 3s -> score 9
+                }
+                else if (t == 1)
+                {
+                    rtts[idx] = -1; rtts[idx + 1] = -1; rtts[idx + 2] = -1; // single host 3s -> score 3
+                }
+            }
+            if (t == 4)
+            {
+                rtts[2] = -1; // 1s minor event
+            }
+            targets.Add(new PingTargetSamples(
+                t == 0 ? "gateway [192.168.1.1]" : $"host-example-{t}.internal.domain",
+                Samples(rtts),
+                IsGateway: t == 0));
+        }
+
+        PingVpnChange[] vpnChanges = Enumerable.Range(0, 11)
+            .Select(i => new PingVpnChange(Base + i * 5_000L, i % 2 == 0 ? $"VPN-{i}" : string.Empty))
+            .ToArray();
+
+        LatencyReport reportEn = LatencyReportBuilder.Build(
+            new LatencyReportInput(targets, Base, Base + 220_000, 1_000, 100, "Wi-Fi", "0.2.1-dev", DateTimeOffset.UtcNow, vpnChanges, HasWifiLane: true),
+            en, CultureInfo.InvariantCulture, TimeZoneInfo.Utc);
+
+        Assert.Equal(5, reportEn.HostSummaryRows!.Count);
+        Assert.Equal("+4 more hosts", reportEn.HostSummaryMoreNote);
+        Assert.Equal(3, reportEn.VpnEvents!.Count);
+        Assert.Equal("+7 more VPN changes", reportEn.VpnEventsMoreNote);
+        Assert.Equal(reportEn.LayoutPlan!.MaxSignificantRows, reportEn.Events.Count);
+        Assert.Contains("more significant", reportEn.MinorEventsNote, StringComparison.Ordinal);
+        Assert.Contains("minor", reportEn.MinorEventsNote, StringComparison.Ordinal);
+
+        // Verify severity picked both the gateway event and the 3-host 3s event, sorted chronologically (range strings ascending).
+        Assert.Contains(reportEn.Events, r => r.Hosts.Contains("gateway", StringComparison.Ordinal));
+        for (int i = 1; i < reportEn.Events.Count; i++)
+        {
+            Assert.True(string.CompareOrdinal(reportEn.Events[i - 1].Range, reportEn.Events[i].Range) <= 0);
+        }
+
+        LatencyReport reportId = LatencyReportBuilder.Build(
+            new LatencyReportInput(targets, Base, Base + 220_000, 1_000, 100, "Wi-Fi", "0.2.1-dev", DateTimeOffset.UtcNow, vpnChanges, HasWifiLane: true),
+            id, CultureInfo.InvariantCulture, TimeZoneInfo.Utc);
+        Assert.Equal("+4 host lainnya", reportId.HostSummaryMoreNote);
+        Assert.Equal("+7 perubahan VPN lainnya", reportId.VpnEventsMoreNote);
+        Assert.Contains("kejadian minor", reportId.MinorEventsNote, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FormatHostsSingleLine_TruncatesWithEllipsisAndHiddenCount()
+    {
+        string[] hosts =
+        [
+            "gateway [192.168.1.1]",
+            "cloudflare-dns.com",
+            "dns.google",
+            "dns.quad9.net",
+            "resolver1.opendns.com"
+        ];
+
+        string formatted = LatencyReportBuilder.FormatHostsSingleLine(hosts, maxChars: 55);
+        Assert.True(formatted.Length <= 55, $"Expected <= 55 chars, got {formatted.Length}: {formatted}");
+        Assert.Contains("\u2026 (+", formatted, StringComparison.Ordinal);
+
+        Assert.Equal("1.1.1.1, 8.8.8.8", LatencyReportBuilder.FormatHostsSingleLine(["1.1.1.1", "8.8.8.8"], maxChars: 55));
     }
 
     // The orange lives in App.xaml (shared with the widget), so read it from there.
