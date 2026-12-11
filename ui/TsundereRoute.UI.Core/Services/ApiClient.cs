@@ -31,6 +31,7 @@ public interface IApiClient
     Task<PingMonConfig> SavePingMonPresetAsync(string name, IReadOnlyList<string>? targets = null, CancellationToken ct = default);
     Task<PingMonConfig> DeletePingMonPresetAsync(string name, CancellationToken ct = default);
     Task<string> ExportPingMonCsvAsync(CancellationToken ct = default);
+    Task<HistoryResponse> GetHistoryAsync(int days = 7, CancellationToken ct = default);
 }
 
 public sealed class ApiClient : IApiClient
@@ -139,6 +140,9 @@ public sealed class ApiClient : IApiClient
             .ConfigureAwait(false);
         return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
     }
+
+    public Task<HistoryResponse> GetHistoryAsync(int days = 7, CancellationToken ct = default) =>
+        SendJsonAsync<HistoryResponse>(HttpMethod.Get, $"/api/history?days={days}", null, ct);
 
     private async Task<T> SendJsonAsync<T>(HttpMethod method, string relativePath, object? body, CancellationToken ct)
     {

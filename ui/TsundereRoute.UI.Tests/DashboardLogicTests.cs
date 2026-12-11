@@ -230,5 +230,22 @@ public sealed class DashboardLogicTests
         public Task<PingMonConfig> SavePingMonPresetAsync(string name, IReadOnlyList<string>? targets = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<PingMonConfig> DeletePingMonPresetAsync(string name, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<string> ExportPingMonCsvAsync(CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<HistoryResponse> GetHistoryAsync(int days = 7, CancellationToken ct = default) => throw new NotImplementedException();
+    }
+
+    [Theory]
+    [InlineData(-5, "0 s")]
+    [InlineData(0, "0 s")]
+    [InlineData(1, "1 s")]
+    [InlineData(45, "45 s")]
+    [InlineData(60, "1 m")]
+    [InlineData(192, "3 m 12 s")]
+    [InlineData(3600, "1 h")]
+    [InlineData(3660, "1 h 1 m")]
+    [InlineData(3605, "1 h 5 s")]
+    [InlineData(3912, "1 h 5 m 12 s")]
+    public void FormatDowntime_FormatsSecondsMinutesHours(long seconds, string expected)
+    {
+        Assert.Equal(expected, DashboardFormatting.FormatDowntime(seconds));
     }
 }

@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -79,14 +80,19 @@ public sealed partial class DashboardPage : Page
 
     private readonly EventListModel _eventListModel = new();
     private readonly ObservableCollection<DashboardEventRow> _eventRows = [];
+    private readonly ObservableCollection<HistoryRowViewModel> _todayHistoryRows = [];
+    private readonly ObservableCollection<HistoryRowViewModel> _sevenDayHistoryRows = [];
 
     private AppServices? _services;
     private ModeController? _modeController;
     private SseClient? _eventsSseClient;
+    private DispatcherQueueTimer? _historyTimer;
     private EngineStatus? _lastStatus;
     private CancellationTokenSource? _pageCts;
     private bool _isActionBusy;
     private bool _isFetchingStatus;
+    private bool _isFetchingHistory;
+    private DateTimeOffset _lastHistoryFetch;
     private bool _fetchedPendingStatus;
 
     private bool? _isHeroStacked;
@@ -99,6 +105,8 @@ public sealed partial class DashboardPage : Page
         InitializeComponent();
         _eventListModel.Events.CollectionChanged += OnEventModelCollectionChanged;
         EventsListView.ItemsSource = _eventRows;
+        TodayHistoryItems.ItemsSource = _todayHistoryRows;
+        SevenDayHistoryItems.ItemsSource = _sevenDayHistoryRows;
         ActualThemeChanged += (_, _) => RefreshEventRowBrushes();
     }
 
@@ -120,12 +128,14 @@ public sealed partial class DashboardPage : Page
 
         ApplyLocalizedText();
         StartEventsSse();
+        StartHistoryTimer();
         RefreshDynamicState();
         UpdateResponsiveLayout(ActualWidth);
 
         if (_services.SummaryStore.IsConnected)
         {
             _ = FetchFullStatusAsync();
+            _ = FetchHistoryAsync(force: true);
         }
     }
 
@@ -139,6 +149,7 @@ public sealed partial class DashboardPage : Page
             _services.SummaryStore.PropertyChanged -= OnSummaryPropertyChanged;
         }
 
+        StopHistoryTimer();
         StopEventsSse();
 
         _pageCts?.Cancel();
@@ -381,11 +392,17 @@ public sealed partial class DashboardPage : Page
         if (e.PropertyName == nameof(SummaryStore.IsConnected) && _services.SummaryStore.IsConnected)
         {
             _ = FetchFullStatusAsync();
+            _ = FetchHistoryAsync(force: true);
         }
         else if (isPending && _lastStatus?.PendingRecommendation is null && !_fetchedPendingStatus)
         {
             _fetchedPendingStatus = true;
             _ = FetchFullStatusAsync();
+        }
+
+        if (e.PropertyName == nameof(SummaryStore.Summary) && _services.SummaryStore.IsConnected)
+        {
+            _ = FetchHistoryAsync(force: false);
         }
 
         RefreshDynamicState();
@@ -423,6 +440,20 @@ public sealed partial class DashboardPage : Page
         ClearEventsButton.Content = loc["Dashboard.Events.Clear"];
         AutomationProperties.SetName(ClearEventsButton, loc["Dashboard.Events.Clear"]);
         EventsEmptyText.Text = loc["Dashboard.Events.Empty"];
+
+        TodayHistoryHeadingText.Text = loc["Dashboard.History.TodayTitle"];
+        TodayColLinkText.Text = loc["Dashboard.History.Col.Link"];
+        TodayColFailoversText.Text = loc["Dashboard.History.Failovers"];
+        TodayColDowntimeText.Text = loc["Dashboard.History.Downtime"];
+        TodayColRtoText.Text = loc["Dashboard.History.RtoCount"];
+        TodayHistoryEmptyText.Text = loc["Dashboard.History.NoLinks"];
+
+        SevenDayHistoryHeadingText.Text = loc["Dashboard.History.SevenDayTitle"];
+        SevenDayColDateText.Text = loc["Dashboard.History.Col.Date"];
+        SevenDayColLinkText.Text = loc["Dashboard.History.Col.Link"];
+        SevenDayColFailoversText.Text = loc["Dashboard.History.Col.Failovers"];
+        SevenDayColDowntimeText.Text = loc["Dashboard.History.Col.Downtime"];
+        SevenDayColRtoText.Text = loc["Dashboard.History.Col.Rto"];
     }
 
     private void RefreshDynamicState()
@@ -443,6 +474,7 @@ public sealed partial class DashboardPage : Page
         {
             OfflineSkeletonPanel.Visibility = Visibility.Visible;
             LiveContentPanel.Visibility = Visibility.Collapsed;
+            OutageHistorySection.Visibility = Visibility.Collapsed;
             RecommendationInfoBar.IsOpen = false;
             return;
         }
@@ -450,6 +482,8 @@ public sealed partial class DashboardPage : Page
         OfflineSkeletonPanel.Visibility = Visibility.Collapsed;
         LiveContentPanel.Visibility = Visibility.Visible;
         LiveContentPanel.Opacity = isConnected ? 1.0 : 0.6;
+        OutageHistorySection.Visibility = Visibility.Visible;
+        OutageHistorySection.Opacity = isConnected ? 1.0 : 0.6;
 
         UpdateHeroSection(loc, summary);
         UpdateModeSection(summary, isConnected);
@@ -829,5 +863,111 @@ public sealed partial class DashboardPage : Page
     private void RefreshButton_Click(object sender, RoutedEventArgs e)
     {
         _ = FetchFullStatusAsync();
+        _ = FetchHistoryAsync(force: true);
     }
+
+    private void StartHistoryTimer()
+    {
+        StopHistoryTimer();
+        _historyTimer = DispatcherQueue.CreateTimer();
+        _historyTimer.Interval = TimeSpan.FromSeconds(30);
+        _historyTimer.Tick += (_, _) =>
+        {
+            if (_services?.SummaryStore.IsConnected == true)
+            {
+                _ = FetchHistoryAsync(force: true);
+            }
+        };
+        _historyTimer.Start();
+    }
+
+    private void StopHistoryTimer()
+    {
+        if (_historyTimer is null)
+        {
+            return;
+        }
+
+        _historyTimer.Stop();
+        _historyTimer = null;
+    }
+
+    private async Task FetchHistoryAsync(bool force)
+    {
+        if (_services is null || _pageCts is null || _isFetchingHistory)
+        {
+            return;
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        if (!force && now - _lastHistoryFetch < TimeSpan.FromSeconds(5))
+        {
+            return;
+        }
+
+        _isFetchingHistory = true;
+        try
+        {
+            HistoryResponse resp = await _services.ApiClient.GetHistoryAsync(7, _pageCts.Token);
+            _lastHistoryFetch = DateTimeOffset.UtcNow;
+            ApplyHistory(resp);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (BackendNotRunningException)
+        {
+        }
+        catch (ApiException)
+        {
+        }
+        finally
+        {
+            _isFetchingHistory = false;
+        }
+    }
+
+    private void ApplyHistory(HistoryResponse resp)
+    {
+        _todayHistoryRows.Clear();
+        _sevenDayHistoryRows.Clear();
+
+        if (resp.History.Count > 0)
+        {
+            HistoryDay today = resp.History[0];
+            foreach (HistoryLinkEntry link in today.Links)
+            {
+                _todayHistoryRows.Add(new HistoryRowViewModel(
+                    today.Date,
+                    link.Name,
+                    link.Failovers.ToString(CultureInfo.InvariantCulture),
+                    DashboardFormatting.FormatDowntime(link.DowntimeSec),
+                    link.RtoCount.ToString(CultureInfo.InvariantCulture)));
+            }
+        }
+
+        TodayHistoryEmptyText.Visibility = _todayHistoryRows.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        foreach (HistoryDay day in resp.History)
+        {
+            foreach (HistoryLinkEntry link in day.Links)
+            {
+                _sevenDayHistoryRows.Add(new HistoryRowViewModel(
+                    day.Date,
+                    link.Name,
+                    link.Failovers.ToString(CultureInfo.InvariantCulture),
+                    DashboardFormatting.FormatDowntime(link.DowntimeSec),
+                    link.RtoCount.ToString(CultureInfo.InvariantCulture)));
+            }
+        }
+    }
+
+    private sealed record HistoryRowViewModel(
+        string DateText,
+        string LinkName,
+        string FailoversText,
+        string DowntimeText,
+        string RtoText);
 }

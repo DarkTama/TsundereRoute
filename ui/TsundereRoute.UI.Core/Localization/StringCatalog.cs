@@ -366,7 +366,20 @@ public static class StringCatalog
         ["Widget.Menu.StartPingTracer"] = "Start Ping Tracer",
         ["Widget.Alert.NoReply"] = "{0} \u00B7 no reply {1} s",
         ["Widget.Alert.NoReplySuffix"] = " \u00B7 no reply {0} s",
-        ["Widget.Alert.MoreCount"] = "+{0} more"
+        ["Widget.Alert.MoreCount"] = "+{0} more",
+
+        // Outage history (Dashboard)
+        ["Dashboard.History.TodayTitle"] = "Today",
+        ["Dashboard.History.Failovers"] = "Failovers",
+        ["Dashboard.History.Downtime"] = "Downtime",
+        ["Dashboard.History.RtoCount"] = "RTOs",
+        ["Dashboard.History.NoLinks"] = "No links configured.",
+        ["Dashboard.History.SevenDayTitle"] = "Last 7 days",
+        ["Dashboard.History.Col.Date"] = "Date",
+        ["Dashboard.History.Col.Link"] = "Link",
+        ["Dashboard.History.Col.Failovers"] = "Failovers",
+        ["Dashboard.History.Col.Downtime"] = "Downtime",
+        ["Dashboard.History.Col.Rto"] = "RTOs"
     };
 
     public static readonly IReadOnlyDictionary<string, string> Indonesian = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -733,6 +746,19 @@ public static class StringCatalog
         ["Widget.Menu.StartPingTracer"] = "Mulai Ping Tracer",
         ["Widget.Alert.NoReply"] = "{0} \u00B7 tidak ada balasan {1} dtk",
         ["Widget.Alert.NoReplySuffix"] = " \u00B7 tidak ada balasan {0} dtk",
-        ["Widget.Alert.MoreCount"] = "+{0} lainnya"
+        ["Widget.Alert.MoreCount"] = "+{0} lainnya",
+
+        // Outage history (Dashboard)
+        ["Dashboard.History.TodayTitle"] = "Hari ini",
+        ["Dashboard.History.Failovers"] = "Failover",
+        ["Dashboard.History.Downtime"] = "Waktu mati",
+        ["Dashboard.History.RtoCount"] = "RTO",
+        ["Dashboard.History.NoLinks"] = "Tidak ada jalur yang dikonfigurasi.",
+        ["Dashboard.History.SevenDayTitle"] = "7 hari terakhir",
+        ["Dashboard.History.Col.Date"] = "Tanggal",
+        ["Dashboard.History.Col.Link"] = "Jalur",
+        ["Dashboard.History.Col.Failovers"] = "Failover",
+        ["Dashboard.History.Col.Downtime"] = "Waktu mati",
+        ["Dashboard.History.Col.Rto"] = "RTO"
     };
 }
