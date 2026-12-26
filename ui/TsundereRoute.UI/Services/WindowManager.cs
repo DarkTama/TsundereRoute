@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -6,8 +7,9 @@ using WinRT.Interop;
 namespace TsundereRoute.UI.Services;
 
 /// <summary>
-/// Owns the main window. The app lives in the tray: closing windows hides them,
-/// and only Quit ends the process.
+/// Owns the main window. The app lives in the tray: closing the main window really
+/// destroys it (freeing its page tree) and the tray re-creates it on demand;
+/// only Quit ends the process.
 /// </summary>
 public sealed class WindowManager
 {
@@ -18,6 +20,7 @@ public sealed class WindowManager
     private readonly Action _exitApplication;
 
     private MainWindow? _mainWindow;
+    private string? _lastPageKey;
     private bool _isShuttingDown;
 
     public WindowManager(
@@ -44,6 +47,12 @@ public sealed class WindowManager
             _mainWindow = _mainWindowFactory();
             _mainWindow.AppWindow.Closing += OnMainWindowClosing;
             _mainWindow.Closed += OnMainWindowClosed;
+
+            // Reopen where the user left off, as the old hide-only window did.
+            if (string.IsNullOrWhiteSpace(pageKey))
+            {
+                pageKey = _lastPageKey;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(pageKey))
@@ -92,9 +101,12 @@ public sealed class WindowManager
             return;
         }
 
-        _mainWindow?.SaveBounds();
-        args.Cancel = true;
-        sender.Hide();
+        // Let the close go through: the window and its pages are released.
+        if (_mainWindow is not null)
+        {
+            _mainWindow.SaveBounds();
+            _lastPageKey = _mainWindow.CurrentPageKey;
+        }
     }
 
     private void OnMainWindowClosed(object sender, WindowEventArgs args)
@@ -104,8 +116,30 @@ public sealed class WindowManager
             _mainWindow.AppWindow.Closing -= OnMainWindowClosing;
             _mainWindow.Closed -= OnMainWindowClosed;
             _mainWindow = null;
+
+            if (!_isShuttingDown)
+            {
+                TrimMemory();
+            }
         }
     }
+
+    // The closed window's page tree is garbage now; collect it and give the
+    // freed pages back to the OS once instead of waiting for the next GC.
+    private static void TrimMemory()
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            EmptyWorkingSet(Process.GetCurrentProcess().Handle);
+        });
+    }
+
+    [DllImport("psapi.dll")]
+    private static extern bool EmptyWorkingSet(nint hProcess);
 
     private static void BringToForeground(Window window)
     {

@@ -54,7 +54,31 @@ public sealed partial class MainWindow : Window
         Closed += OnWindowClosed;
         _services.Updates.Changed += OnUpdatesChanged;
 
+        // Pages created below render right away; later changes pause/resume them.
+        _services.Activity.SetState(visible: true, minimized: false);
+        VisibilityChanged += OnVisibilityChanged;
+        AppWindow.Changed += OnAppWindowChanged;
+
         NavigateTo("dashboard");
+    }
+
+    /// <summary>Key of the page currently shown, so a re-created window can reopen on it.</summary>
+    public string CurrentPageKey => _currentPageKey;
+
+    private void OnVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args) => UpdateActivity();
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (args.DidPresenterChange || args.DidVisibilityChange)
+        {
+            UpdateActivity();
+        }
+    }
+
+    private void UpdateActivity()
+    {
+        bool minimized = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        _services.Activity.SetState(AppWindow.IsVisible, minimized);
     }
 
     public void NavigateTo(string pageKey)
@@ -322,7 +346,16 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
-        SaveBounds();
+        _services.Activity.SetState(visible: false, minimized: false);
+        VisibilityChanged -= OnVisibilityChanged;
+        AppWindow.Changed -= OnAppWindowChanged;
+
+        // Leaving the page runs its own cleanup (SSE, timers, store handlers).
+        // The Frame does not do that when its window closes.
+        ContentFrame.Navigate(typeof(Page));
+        ContentFrame.BackStack.Clear();
+        ContentFrame.Content = null;
+
         _services.Updates.Changed -= OnUpdatesChanged;
         _services.Localizer.LanguageChanged -= OnLanguageChanged;
         _services.SummaryStore.PropertyChanged -= OnSummaryStorePropertyChanged;
