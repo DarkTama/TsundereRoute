@@ -671,8 +671,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Entering or leaving Wi-Fi-only mode restores or applies route metrics right away.
-		if (cur.PrimaryAdapter == "") != (s.cfg.Clone().PrimaryAdapter == "") {
+		// Changing either adapter (including entering or leaving Wi-Fi-only mode) restores the
+		// old adapters' metrics and backs up and applies the new ones right away.
+		if upd := s.cfg.Clone(); cur.PrimaryAdapter != upd.PrimaryAdapter || cur.SecondaryAdapter != upd.SecondaryAdapter {
 			s.engine.Reconfigure()
 		}
 

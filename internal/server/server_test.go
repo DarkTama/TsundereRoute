@@ -1222,3 +1222,48 @@ func TestWifiNetworksEndpoint(t *testing.T) {
 		t.Fatalf("POST /api/wifi/networks HTTP %d, want 405", recPost.Code)
 	}
 }
+
+func TestConfigAdapterRenameReconfiguresEngine(t *testing.T) {
+	const testToken = "test-secret-token"
+	cfg := config.DefaultConfig()
+	cfg.PrimaryAdapter = "FakePrimaryA"
+	cfg.SecondaryAdapter = "FakeSecondaryA"
+	eng := engine.NewEngine(cfg, nil, nil, probe.NewProber(cfg, nil))
+	srv := NewServer(cfg, filepath.Join(t.TempDir(), "tsundereroute.json"), eng, nil, nil, WithToken(testToken))
+
+	reconfigs := func() int {
+		n := 0
+		for _, ev := range eng.GetStatus().RecentEvents {
+			if ev.Title == "Settings Loaded" {
+				n++
+			}
+		}
+		return n
+	}
+	save := func(mutate func(c *config.Config)) {
+		next := cfg.Clone()
+		mutate(next)
+		data, err := json.Marshal(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, authedReq(http.MethodPost, "/api/config", testToken, bytes.NewReader(data)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST /api/config = %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	save(func(c *config.Config) { c.PingMon.HighPingMs = 321 })
+	if n := reconfigs(); n != 0 {
+		t.Fatalf("unrelated change reconfigured the engine (%d)", n)
+	}
+	save(func(c *config.Config) { c.PrimaryAdapter = "FakePrimaryB" })
+	if n := reconfigs(); n != 1 {
+		t.Fatalf("primary rename: reconfigures = %d, want 1", n)
+	}
+	save(func(c *config.Config) { c.SecondaryAdapter = "FakeSecondaryB" })
+	if n := reconfigs(); n != 2 {
+		t.Fatalf("secondary rename: reconfigures = %d, want 2", n)
+	}
+}

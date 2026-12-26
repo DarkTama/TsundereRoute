@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -844,5 +845,50 @@ func TestDetectVPNFromBestInterface_NoTailscaleWithoutNCSI(t *testing.T) {
 				t.Fatalf("got (%q, %d), want (%q, %d)", name, idx, tc.wantName, tc.wantIfIndex)
 			}
 		})
+	}
+}
+
+// blockingOps parks GetAdapterDetail until released, simulating an in-flight probe cycle.
+type blockingOps struct {
+	ProbeOps
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingOps) GetAdapterDetail(string) (*routing.AdapterDetail, error) {
+	select {
+	case b.entered <- struct{}{}:
+	default:
+	}
+	<-b.release
+	return nil, errors.New("no link")
+}
+
+func TestStopWaitsForInFlightCycleAndDropsItsResult(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.PrimaryAdapter = "FakePrimary"
+	cfg.SecondaryAdapter = "FakeSecondary"
+	p := NewProber(cfg, nil)
+	ops := &blockingOps{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	p.SetProbeOps(ops)
+
+	var callbacks atomic.Int32
+	p.SetOnCycleDone(func(map[string]*InterfaceStats) { callbacks.Add(1) })
+
+	p.Start()
+	select {
+	case <-ops.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("probe cycle never started")
+	}
+	time.AfterFunc(100*time.Millisecond, func() { close(ops.release) })
+
+	p.Stop() // must block until the in-flight cycle has finished
+	if callbacks.Load() != 0 {
+		t.Fatal("cycle result was delivered after Stop")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := callbacks.Load(); n != 0 {
+		t.Fatalf("callback ran %d time(s) after Stop returned", n)
 	}
 }
