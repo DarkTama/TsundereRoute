@@ -122,6 +122,15 @@ internal static class WidgetNativeMethods
 
     internal static bool TryGetCursorPos(out POINT point) => GetCursorPos(out point);
 
+    /// <summary>Shows the window without activating it, so a fullscreen app keeps the focus.</summary>
+    internal static void ShowNoActivate(nint hwnd)
+    {
+        if (hwnd != 0)
+        {
+            _ = ShowWindow(hwnd, SwShowNoActivate);
+        }
+    }
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
@@ -139,6 +148,11 @@ internal static class WidgetNativeMethods
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint hwnd);
+
+    private const int SwShowNoActivate = 4;
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out POINT lpPoint);

@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using TsundereRoute.UI.Core.Dashboard;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.Services;
 using TsundereRoute.UI.Core.Widget;
@@ -57,6 +58,20 @@ public sealed partial class WidgetWindow : Window
     private bool _isPointerDown;
     private bool _isDragging;
     private bool _isClosed;
+    private bool _hideInFullscreen;
+    private bool _hiddenForFullscreen;
+    private bool _lastAttentionFailover;
+    private bool _lastAttentionAllDown;
+    private string? _contextTargetId;
+    private PingMonTargetStatus? _menuTarget;
+    private WidgetVerdictResult _verdict = WidgetVerdictResult.Empty;
+    private double _verdictHeightDip;
+    private ToolTip? _sparklineToolTip;
+    private ModeController? _modeController;
+    private readonly WidgetFullscreenGate _fullscreenGate = new();
+    private readonly WidgetFullscreenWatcher _fullscreenWatcher;
+    private readonly DispatcherQueueTimer _fullscreenPollTimer;
+    private readonly DispatcherQueueTimer _attentionTimer;
 
     private uint _dragPointerId;
     private WidgetNativeMethods.POINT _dragStartScreenPos;
@@ -103,6 +118,7 @@ public sealed partial class WidgetWindow : Window
             _isExpanded = initialState.IsExpanded;
             _opacityPercent = WidgetWindowState.NormalizeOpacityPercent(initialState.OpacityPercent);
             _isLocked = initialState.IsLocked;
+            _hideInFullscreen = initialState.HideInFullscreen;
             _pinnedTargetIds = WidgetTargetSelection.NormalizeIdList(initialState.PinnedTargetIds);
             _ignoredTargetIds = WidgetTargetSelection.NormalizeIdList(initialState.IgnoredTargetIds);
         }
@@ -129,6 +145,15 @@ public sealed partial class WidgetWindow : Window
         _sparklineTimer.IsRepeating = false;
         _sparklineTimer.Tick += OnSparklineTimerTick;
 
+        // Hide in fullscreen apps: the poll only runs while a fullscreen app is on the widget monitor.
+        _fullscreenWatcher = new WidgetFullscreenWatcher(() => _hwnd, OnFullscreenWatcherChanged);
+        _fullscreenPollTimer = queue.CreateTimer();
+        _fullscreenPollTimer.Interval = TimeSpan.FromSeconds(1);
+        _fullscreenPollTimer.Tick += OnFullscreenTimerTick;
+        _attentionTimer = queue.CreateTimer();
+        _attentionTimer.IsRepeating = false;
+        _attentionTimer.Tick += OnFullscreenTimerTick;
+
         _services.Localizer.LanguageChanged += OnLanguageChanged;
         _services.HighPingLimitSaved += OnHighPingLimitSaved;
         _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
@@ -143,6 +168,7 @@ public sealed partial class WidgetWindow : Window
         RefreshUi();
 
         _summarySampleTimer.Start();
+        ApplyFullscreenWatcherState();
 #if DEBUG
         if (IsWidgetDemoRequested())
         {
@@ -181,6 +207,9 @@ public sealed partial class WidgetWindow : Window
 
         _highPingMs = normalized;
         UpdateLatencyDisplay();
+        ReconcilePinnedRows();
+        UpdateVerdict();
+        ResizeAndClamp();
         RequestSparklineRepaint(forceImmediate: true);
     }
 
@@ -237,6 +266,7 @@ public sealed partial class WidgetWindow : Window
             IsExpanded = _isExpanded,
             OpacityPercent = _opacityPercent,
             IsLocked = _isLocked,
+            HideInFullscreen = _hideInFullscreen,
             IsOpen = isOpen,
             PinnedTargetIds = _pinnedTargetIds.Count > 0 ? _pinnedTargetIds.ToArray() : null,
             IgnoredTargetIds = _ignoredTargetIds.Count > 0 ? _ignoredTargetIds.ToArray() : null
@@ -342,6 +372,17 @@ public sealed partial class WidgetWindow : Window
         {
             EnsureAlwaysOnTop();
         }
+
+        if (args.DidVisibilityChange && _hiddenForFullscreen)
+        {
+            // Shown from outside (tray toggle): resync, then re-apply the setting.
+            _hiddenForFullscreen = false;
+            EvaluateFullscreenVisibility();
+        }
+        else if (args.DidPositionChange && _hideInFullscreen && !_isDragging)
+        {
+            EvaluateFullscreenVisibility();
+        }
     }
 
     private void OnRootBorderLoaded(object sender, RoutedEventArgs e)
@@ -396,7 +437,7 @@ public sealed partial class WidgetWindow : Window
             extraPinnedCount: _pinnedRows.Count,
             visibleAlertCount: _alertRows.Count,
             hasAlertOverflow: _alertRows.Count > 0 && _latestAlerts.OverflowCount > 0,
-            hasExpandedPingMonStats: _hasPingMonStats && _services.SummaryStore.IsConnected);
+            verdictLineHeightDip: _isExpanded && VerdictBorder.Visibility == Visibility.Visible ? _verdictHeightDip : 0.0);
 
     private SizeInt32 GetTargetPixelSize(double dpiScale)
     {
@@ -466,12 +507,22 @@ public sealed partial class WidgetWindow : Window
 
     private void RootBorder_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_isClosed || _isLocked)
+        if (_isClosed)
         {
             return;
         }
 
         PointerPoint point = e.GetCurrentPoint(RootBorder);
+        if (point.Properties.IsRightButtonPressed)
+        {
+            _contextTargetId = FindRowTargetId(e.OriginalSource as DependencyObject);
+        }
+
+        if (_isLocked)
+        {
+            return;
+        }
+
         if (!point.Properties.IsLeftButtonPressed)
         {
             return;
@@ -558,6 +609,10 @@ public sealed partial class WidgetWindow : Window
         {
             SnapAfterDrag();
             PersistState(isOpen: true);
+            if (_hideInFullscreen)
+            {
+                EvaluateFullscreenVisibility();
+            }
         }
     }
 
@@ -628,8 +683,15 @@ public sealed partial class WidgetWindow : Window
             return;
         }
 
+        _menuTarget = ResolveMenuTarget(_contextTargetId);
+        _contextTargetId = null;
+        OpenInPingTracerMenuItem.IsEnabled = _menuTarget is not null;
+        TraceHostMenuItem.IsEnabled = _menuTarget is not null;
+        SyncMenuChecks();
+
         var loc = _services.Localizer;
         bool connected = _services.SummaryStore.IsConnected;
+        ModeSubMenuItem.IsEnabled = connected;
         bool showTargetMenus = connected && _isPingMonRunning && _latestTargets.Count > 0;
 
         TargetsSubMenuItem.Visibility = showTargetMenus ? Visibility.Visible : Visibility.Collapsed;
@@ -699,6 +761,114 @@ public sealed partial class WidgetWindow : Window
             ignoreItem.Click += TargetIgnoreMenuItem_Click;
             IgnoreSubMenuItem.Items.Add(ignoreItem);
         }
+    }
+
+    /// <summary>The row under the right click, else the main host; null when Ping Tracer is not running.</summary>
+    private PingMonTargetStatus? ResolveMenuTarget(string? rowTargetId)
+    {
+        if (!_isPingMonRunning || !_services.SummaryStore.IsConnected)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrEmpty(rowTargetId))
+        {
+            for (int i = 0; i < _latestTargets.Count; i++)
+            {
+                if (string.Equals(_latestTargets[i].Id, rowTargetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return _latestTargets[i];
+                }
+            }
+        }
+
+        return _activePinnedTargets.Count > 0 ? _activePinnedTargets[0] : null;
+    }
+
+    private static string? FindRowTargetId(DependencyObject? source)
+    {
+        DependencyObject? current = source;
+        while (current is not null)
+        {
+            if (current is FrameworkElement { DataContext: WidgetPinnedRowViewModel row })
+            {
+                return row.TargetId;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
+    }
+
+    private void OpenPingTracerOn(string targetId)
+    {
+        _services.PingTracerFocus.Request(targetId);
+        _services.WindowManager.ShowMainWindow("pingtracer");
+    }
+
+    private void PinnedRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || sender is not Button { Tag: string targetId })
+        {
+            return;
+        }
+
+        OpenPingTracerOn(targetId);
+    }
+
+    private void OpenInPingTracerMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _menuTarget is null)
+        {
+            return;
+        }
+
+        OpenPingTracerOn(_menuTarget.Id);
+    }
+
+    private void TraceHostMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _menuTarget is null)
+        {
+            return;
+        }
+
+        _services.TracerouteHandoff.Request(WidgetTargetSelection.GetTraceHost(_menuTarget));
+        _services.WindowManager.ShowMainWindow("traceroute");
+    }
+
+    private void ModeAutoMenuItem_Click(object sender, RoutedEventArgs e) => _ = SetLinkModeAsync(LinkMode.Auto);
+
+    private void ModeCableMenuItem_Click(object sender, RoutedEventArgs e) => _ = SetLinkModeAsync(LinkMode.ForcePrimary);
+
+    private void ModeWifiMenuItem_Click(object sender, RoutedEventArgs e) => _ = SetLinkModeAsync(LinkMode.ForceSecondary);
+
+    /// <summary>Same API as the Dashboard mode buttons; the summary stream brings the new mode back.</summary>
+    private async Task SetLinkModeAsync(string mode)
+    {
+        if (_isClosed || !_services.SummaryStore.IsConnected)
+        {
+            return;
+        }
+
+        _modeController ??= new ModeController(_services.ApiClient);
+        _modeController.SyncFromSummary(_services.SummaryStore.Summary?.Mode);
+        _ = await _modeController.SetModeAsync(mode, _lifetimeCts.Token).ConfigureAwait(false);
+        _services.UiDispatcher.TryEnqueue(() =>
+        {
+            if (!_isClosed)
+            {
+                RefreshUi();
+            }
+        });
+    }
+
+    private void HideInFullscreenMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        _hideInFullscreen = HideInFullscreenMenuItem.IsChecked;
+        PersistState(isOpen: true);
+        ApplyFullscreenWatcherState();
     }
 
     private static void ClearDynamicMenuItems(MenuFlyoutSubItem subMenu, RoutedEventHandler clickHandler)
@@ -834,6 +1004,7 @@ public sealed partial class WidgetWindow : Window
     {
         ExpandedSection.Visibility = _isExpanded ? Visibility.Visible : Visibility.Collapsed;
         ExpandChevronIcon.Glyph = _isExpanded ? ChevronUpGlyph : ChevronDownGlyph;
+        UpdateVerdict();
 
         if (resizeWindow)
         {
@@ -849,6 +1020,12 @@ public sealed partial class WidgetWindow : Window
         Opacity85MenuItem.IsChecked = _opacityPercent == 85;
         Opacity70MenuItem.IsChecked = _opacityPercent == 70;
         LockPositionMenuItem.IsChecked = _isLocked;
+        HideInFullscreenMenuItem.IsChecked = _hideInFullscreen;
+
+        string mode = _services.SummaryStore.Summary?.Mode ?? LinkMode.Auto;
+        ModeAutoMenuItem.IsChecked = mode == LinkMode.Auto;
+        ModeCableMenuItem.IsChecked = mode == LinkMode.ForcePrimary;
+        ModeWifiMenuItem.IsChecked = mode == LinkMode.ForceSecondary;
     }
 
     private void RootBorder_ActualThemeChanged(FrameworkElement sender, object args)
@@ -865,6 +1042,168 @@ public sealed partial class WidgetWindow : Window
             Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height)
         };
         RequestSparklineRepaint(forceImmediate: true);
+    }
+
+    private void SparklineHost_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        double width = SparklineHost.ActualWidth;
+        (int Index, double X)? hit = SparklineMapper.HitTest(
+            e.GetCurrentPoint(SparklineHost).Position.X,
+            width,
+            _ringBuffer.Count,
+            LatencyRingBuffer.DefaultCapacity);
+        if (hit is null)
+        {
+            HideSparklineHover();
+            return;
+        }
+
+        var loc = _services.Localizer;
+        double? latency = _ringBuffer[hit.Value.Index];
+        long timestamp = _ringBuffer.GetTimestamp(hit.Value.Index);
+        string time = timestamp > 0
+            ? DateTimeOffset.FromUnixTimeMilliseconds(timestamp).ToLocalTime().ToString("T", CultureInfo.CurrentCulture)
+            : "--";
+        string text = latency.HasValue
+            ? loc.Format(
+                "Widget.Hover.Sample",
+                time,
+                WidgetPresentation.FormatLatencyNumber(latency, CultureInfo.CurrentCulture),
+                loc["Dashboard.LatencyUnit"])
+            : loc.Format("Widget.Hover.Lost", time);
+
+        SparklineHoverLine.Margin = new Thickness(Math.Clamp(hit.Value.X, 0, Math.Max(0, width - 1)), 0, 0, 0);
+        SparklineHoverLine.Visibility = Visibility.Visible;
+
+        if (_sparklineToolTip is null)
+        {
+            _sparklineToolTip = new ToolTip { Placement = PlacementMode.Bottom };
+            ToolTipService.SetToolTip(SparklineHost, _sparklineToolTip);
+        }
+
+        _sparklineToolTip.Content = text;
+        _sparklineToolTip.HorizontalOffset = hit.Value.X - width / 2.0;
+        _sparklineToolTip.IsOpen = true;
+    }
+
+    private void SparklineHost_PointerExited(object sender, PointerRoutedEventArgs e) => HideSparklineHover();
+
+    private void HideSparklineHover()
+    {
+        SparklineHoverLine.Visibility = Visibility.Collapsed;
+        if (_sparklineToolTip is not null)
+        {
+            _sparklineToolTip.IsOpen = false;
+        }
+    }
+
+    // ---- Hide in fullscreen apps ----
+
+    private void ApplyFullscreenWatcherState()
+    {
+        if (_hideInFullscreen)
+        {
+            _fullscreenWatcher.Start();
+        }
+        else
+        {
+            _fullscreenWatcher.Stop();
+            _fullscreenPollTimer.Stop();
+            _attentionTimer.Stop();
+        }
+
+        EvaluateFullscreenVisibility();
+    }
+
+    private void OnFullscreenWatcherChanged()
+    {
+        if (!_isClosed)
+        {
+            EvaluateFullscreenVisibility();
+        }
+    }
+
+    private void OnFullscreenTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        if (!_isClosed)
+        {
+            EvaluateFullscreenVisibility();
+        }
+    }
+
+    /// <summary>Feeds failover / all-links-down edges to the gate; the 5 second peek starts there.</summary>
+    private void UpdateFullscreenAttention(SummarySnapshot? summary, WidgetVisualMapping visual)
+    {
+        bool connected = _services.SummaryStore.IsConnected && summary is not null;
+        bool failover = connected && visual.IsFailoverActive;
+        bool allDown = connected && WidgetFullscreenGate.IsAllLinksDown(summary);
+        if (failover == _lastAttentionFailover && allDown == _lastAttentionAllDown)
+        {
+            return;
+        }
+
+        _lastAttentionFailover = failover;
+        _lastAttentionAllDown = allDown;
+        _fullscreenGate.UpdateAttention(failover, allDown, Environment.TickCount64);
+        if (_hideInFullscreen)
+        {
+            EvaluateFullscreenVisibility();
+        }
+    }
+
+    private void EvaluateFullscreenVisibility()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        long nowMs = Environment.TickCount64;
+        WidgetFullscreenInput input = _hideInFullscreen ? _fullscreenWatcher.Capture() : default;
+        bool fullscreen = _hideInFullscreen && WidgetFullscreenGate.IsFullscreenOnWidgetMonitor(input);
+        bool hide = _fullscreenGate.ShouldHide(_hideInFullscreen, input, nowMs);
+
+        // Light poll only while a fullscreen app is on this monitor (catches it leaving fullscreen).
+        if (fullscreen)
+        {
+            if (!_fullscreenPollTimer.IsRunning)
+            {
+                _fullscreenPollTimer.Start();
+            }
+
+            if (_fullscreenGate.AttentionRemainingMs(nowMs) is long remaining)
+            {
+                _attentionTimer.Interval = TimeSpan.FromMilliseconds(remaining + 50);
+                _attentionTimer.Start();
+            }
+        }
+        else
+        {
+            _fullscreenPollTimer.Stop();
+            _attentionTimer.Stop();
+        }
+
+        if (hide == _hiddenForFullscreen)
+        {
+            return;
+        }
+
+        _hiddenForFullscreen = hide;
+        if (hide)
+        {
+            AppWindow.Hide();
+        }
+        else
+        {
+            // Never take focus from the app that is in front.
+            WidgetNativeMethods.ShowNoActivate(_hwnd);
+            EnsureAlwaysOnTop();
+        }
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
@@ -903,7 +1242,7 @@ public sealed partial class WidgetWindow : Window
             _latestLatencyMs = summary.LatencyMs;
             if (_ringBuffer.IsEmpty)
             {
-                _ringBuffer.Push(summary.LatencyMs);
+                _ringBuffer.Push(summary.LatencyMs, NowUnixMs());
                 RequestSparklineRepaint();
             }
         }
@@ -916,7 +1255,7 @@ public sealed partial class WidgetWindow : Window
         if (_services.SummaryStore.IsConnected && _services.SummaryStore.Summary is { LatencyMs: > 0 } summary)
         {
             _latestLatencyMs = summary.LatencyMs;
-            _ringBuffer.Push(summary.LatencyMs);
+            _ringBuffer.Push(summary.LatencyMs, NowUnixMs());
         }
     }
 
@@ -941,12 +1280,12 @@ public sealed partial class WidgetWindow : Window
         if (summary.LatencyMs > 0)
         {
             _latestLatencyMs = summary.LatencyMs;
-            _ringBuffer.Push(summary.LatencyMs);
+            _ringBuffer.Push(summary.LatencyMs, NowUnixMs());
         }
         else
         {
             _latestLatencyMs = null;
-            _ringBuffer.Push(null);
+            _ringBuffer.Push(null, NowUnixMs());
         }
 
         UpdateLatencyDisplay();
@@ -1149,7 +1488,7 @@ public sealed partial class WidgetWindow : Window
         }
         else if (_ringBuffer.IsEmpty && primaryTarget.Stats.LastMs >= 0)
         {
-            _ringBuffer.Push(primaryTarget.Stats.LastMs);
+            _ringBuffer.Push(primaryTarget.Stats.LastMs, NowUnixMs());
         }
 
         ApplyPrimaryTargetMetrics(primaryTarget);
@@ -1189,7 +1528,7 @@ public sealed partial class WidgetWindow : Window
             _ringBuffer.Clear();
             if (primaryTarget.Stats.LastMs >= 0)
             {
-                _ringBuffer.Push(primaryTarget.Stats.LastMs);
+                _ringBuffer.Push(primaryTarget.Stats.LastMs, NowUnixMs());
             }
 #if DEBUG
             if (_demoFeed is null)
@@ -1251,7 +1590,8 @@ public sealed partial class WidgetWindow : Window
         UpdateLatencyDisplay();
         ReconcilePinnedRows();
         ReconcileAlertRows();
-        UpdatePingMonStatsRow();
+        UpdateLossJitterText();
+        UpdateVerdict();
         ResizeAndClamp();
     }
 
@@ -1328,13 +1668,15 @@ public sealed partial class WidgetWindow : Window
 
         if (statusCode == 0 && rttMs >= 0)
         {
-            _ringBuffer.Push(rttMs);
+            _ringBuffer.Push(rttMs, tsMs);
         }
         else
         {
-            _ringBuffer.Push(null);
+            _ringBuffer.Push(null, tsMs);
         }
     }
+
+    private static long NowUnixMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
     private void ResetPingMonState()
     {
@@ -1356,7 +1698,7 @@ public sealed partial class WidgetWindow : Window
         if (_services.SummaryStore.IsConnected && _services.SummaryStore.Summary is { LatencyMs: > 0 } summary)
         {
             _latestLatencyMs = summary.LatencyMs;
-            _ringBuffer.Push(summary.LatencyMs);
+            _ringBuffer.Push(summary.LatencyMs, NowUnixMs());
         }
         else
         {
@@ -1366,7 +1708,8 @@ public sealed partial class WidgetWindow : Window
         UpdatePrimaryHostLabel();
         ReconcilePinnedRows();
         ReconcileAlertRows();
-        UpdatePingMonStatsRow();
+        UpdateLossJitterText();
+        UpdateVerdict();
         ResizeAndClamp();
         RequestSparklineRepaint(forceImmediate: true);
     }
@@ -1377,7 +1720,6 @@ public sealed partial class WidgetWindow : Window
 
         Title = loc["Widget.Title"];
         LatencyUnitText.Text = loc["Dashboard.LatencyUnit"];
-        ModeLabelText.Text = loc["Dashboard.Mode"];
 
         OpenAppMenuItem.Text = loc["Widget.Menu.OpenApp"];
         TargetsSubMenuItem.Text = loc["Widget.Menu.Targets"];
@@ -1391,6 +1733,13 @@ public sealed partial class WidgetWindow : Window
         Opacity70MenuItem.Text = loc["Widget.Menu.Opacity70"];
         LockPositionMenuItem.Text = loc["Widget.Menu.LockPosition"];
         CloseWidgetMenuItem.Text = loc["Widget.Menu.Close"];
+        OpenInPingTracerMenuItem.Text = loc["Widget.Menu.OpenInPingTracer"];
+        TraceHostMenuItem.Text = loc["Widget.Menu.TraceHost"];
+        ModeSubMenuItem.Text = loc["Widget.Menu.Mode"];
+        ModeAutoMenuItem.Text = loc["Widget.Menu.ModeAuto"];
+        ModeCableMenuItem.Text = loc["Widget.Menu.ModeCable"];
+        ModeWifiMenuItem.Text = loc["Widget.Menu.ModeWifi"];
+        HideInFullscreenMenuItem.Text = loc["Widget.Menu.HideInFullscreen"];
 
         UpdateExpandButtonAccessibility();
     }
@@ -1421,20 +1770,6 @@ public sealed partial class WidgetWindow : Window
         SparklinePath.Stroke = statusBrush;
         LinkLabelText.Text = WidgetPresentation.FormatLinkLabel(summary, connState, loc);
 
-        string? badgeLabel = WidgetPresentation.GetBadgeLabel(visual.Badge, loc);
-        if (!string.IsNullOrEmpty(badgeLabel))
-        {
-            Brush amberBrush = StatusVisualHelper.GetStateBrush(ProbeStateKind.Degraded);
-            StatusBadge.BorderBrush = amberBrush;
-            StatusBadgeText.Foreground = amberBrush;
-            StatusBadgeText.Text = badgeLabel;
-            StatusBadge.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            StatusBadge.Visibility = Visibility.Collapsed;
-        }
-
         WidgetVpnIndicator vpnIndicator = WidgetPresentation.MapVpnIndicator(summary, _lastEngineStatus, connState, loc);
         if (vpnIndicator.IsVisible)
         {
@@ -1461,48 +1796,216 @@ public sealed partial class WidgetWindow : Window
         ReconcilePinnedRows();
         ReconcileAlertRows();
 
-        // Expanded rows
+        // Expanded line: link dots (Ethernet / Wi-Fi) on the left, loss and jitter on the right.
         PrimaryLinkRow.Visibility = summary?.WifiOnly == true ? Visibility.Collapsed : Visibility.Visible;
+        PrimaryLinkNameText.Text = loc["Widget.Link.Ethernet"];
+        SecondaryLinkNameText.Text = loc["Widget.LinkKind.Wifi"];
         if (summary is not null && !visual.IsOffline)
         {
-            PrimaryLinkNameText.Text = string.IsNullOrWhiteSpace(summary.PrimaryName)
-                ? loc["Dashboard.PrimaryLink"]
-                : summary.PrimaryName;
-            PrimaryLinkStateText.Text = StatusVisualHelper.GetLocalizedState(loc, summary.PrimaryState);
             PrimaryStateDot.Fill = StatusVisualHelper.GetStateBrush(summary.PrimaryState);
-
-            string secondaryDisplay = string.IsNullOrWhiteSpace(summary.SecondaryName)
-                ? loc["Dashboard.SecondaryLink"]
-                : summary.SecondaryName;
-            if (!string.IsNullOrWhiteSpace(summary.ActiveSsid) &&
-                !string.Equals(summary.ActiveSsid, secondaryDisplay, StringComparison.OrdinalIgnoreCase))
-            {
-                secondaryDisplay = $"{secondaryDisplay} ({summary.ActiveSsid})";
-            }
-
-            SecondaryLinkNameText.Text = secondaryDisplay;
-            SecondaryLinkStateText.Text = StatusVisualHelper.GetLocalizedState(loc, summary.SecondaryState);
             SecondaryStateDot.Fill = StatusVisualHelper.GetStateBrush(summary.SecondaryState, isFailoverActive: visual.IsFailoverActive);
-
-            ModeValueText.Text = StatusVisualHelper.GetLocalizedMode(loc, summary.Mode);
         }
         else
         {
-            PrimaryLinkNameText.Text = loc["Dashboard.PrimaryLink"];
-            PrimaryLinkStateText.Text = loc["Widget.Offline"];
             PrimaryStateDot.Fill = StatusVisualHelper.GetStateBrush(ProbeStateKind.Unknown);
-
-            SecondaryLinkNameText.Text = loc["Dashboard.SecondaryLink"];
-            SecondaryLinkStateText.Text = loc["Widget.Offline"];
             SecondaryStateDot.Fill = StatusVisualHelper.GetStateBrush(ProbeStateKind.Unknown);
-
-            ModeValueText.Text = "--";
         }
 
-        UpdatePingMonStatsRow();
+        UpdateLossJitterText();
+        UpdateVerdict();
+        UpdateFullscreenAttention(summary, visual);
+        SyncMenuChecks();
         ResizeAndClamp();
     }
 
+    private static Brush Tint(Brush source, byte alpha)
+    {
+        if (source is SolidColorBrush solid)
+        {
+            Windows.UI.Color color = solid.Color;
+            return new SolidColorBrush(Windows.UI.Color.FromArgb(alpha, color.R, color.G, color.B));
+        }
+
+        return source;
+    }
+
+    private static Brush BrushForSeverity(WidgetVerdictSeverity severity) =>
+        severity switch
+        {
+            WidgetVerdictSeverity.Bad => StatusVisualHelper.GetStateBrush(ProbeStateKind.Down),
+            WidgetVerdictSeverity.Warning => StatusVisualHelper.GetStateBrush(ProbeStateKind.Degraded),
+            _ => StatusVisualHelper.GetStateBrush(ProbeStateKind.Healthy)
+        };
+
+    /// <summary>
+    /// Header chip: the mode (AUTO / FORCE CABLE / FORCE WI-FI / FAILOVER) when expanded, the
+    /// failover/pending badge when compact. Compact also gets the OK / warning count badge.
+    /// </summary>
+    private void RefreshHeaderBadges()
+    {
+        var loc = _services.Localizer;
+        SummarySnapshot? summary = _services.SummaryStore.Summary;
+        WidgetVisualMapping visual = WidgetPresentation.MapVisualState(summary, _services.SummaryStore.ConnectionState);
+
+        if (_isExpanded)
+        {
+            if (visual.IsOffline || summary is null)
+            {
+                StatusBadge.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                string text;
+                Brush? accent = null;
+                if (visual.Badge == WidgetBadgeKind.AwaitingChoice)
+                {
+                    text = WidgetPresentation.GetBadgeLabel(visual.Badge, loc) ?? string.Empty;
+                    accent = StatusVisualHelper.GetStateBrush(ProbeStateKind.Degraded);
+                }
+                else if (visual.IsFailoverActive)
+                {
+                    text = loc["Widget.Chip.Failover"];
+                    accent = StatusVisualHelper.GetStateBrush(ProbeStateKind.Down);
+                }
+                else
+                {
+                    text = summary.Mode switch
+                    {
+                        LinkMode.ForcePrimary => loc["Widget.Chip.ForceCable"],
+                        LinkMode.ForceSecondary => loc["Widget.Chip.ForceWifi"],
+                        _ => loc["Widget.Chip.Auto"]
+                    };
+                }
+
+                StatusBadge.CornerRadius = new CornerRadius(8);
+                StatusBadge.BorderThickness = new Thickness(0);
+                StatusBadge.Padding = new Thickness(6, 1, 6, 1);
+                StatusBadge.Background = accent is null
+                    ? (Brush)GetThemeBrush("SubtleFillColorSecondaryBrush", StatusVisualHelper.GetStateBrush(ProbeStateKind.Unknown))
+                    : Tint(accent, 0x33);
+                StatusBadgeText.Foreground = accent ?? GetThemeBrush("TextFillColorSecondaryBrush", StatusVisualHelper.GetStateBrush(ProbeStateKind.Unknown));
+                StatusBadgeText.Text = text;
+                StatusBadge.Visibility = Visibility.Visible;
+            }
+
+            CompactIssueBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        string? badgeLabel = WidgetPresentation.GetBadgeLabel(visual.Badge, loc);
+        if (!string.IsNullOrEmpty(badgeLabel))
+        {
+            Brush amberBrush = StatusVisualHelper.GetStateBrush(ProbeStateKind.Degraded);
+            StatusBadge.CornerRadius = new CornerRadius(4);
+            StatusBadge.BorderThickness = new Thickness(1);
+            StatusBadge.Padding = new Thickness(5, 1, 5, 1);
+            StatusBadge.Background = GetThemeBrush("SubtleFillColorSecondaryBrush", amberBrush);
+            StatusBadge.BorderBrush = amberBrush;
+            StatusBadgeText.Foreground = amberBrush;
+            StatusBadgeText.Text = badgeLabel;
+            StatusBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            StatusBadge.Visibility = Visibility.Collapsed;
+        }
+
+        if (!_isPingMonRunning || visual.IsOffline)
+        {
+            CompactIssueBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        int problems = _verdict.Problems.Count;
+        bool anyDown = _verdict.Problems.Any(static p => p.State == WidgetTargetHealthState.Down);
+        Brush badgeBrush = StatusVisualHelper.GetStateBrush(
+            problems == 0 ? ProbeStateKind.Healthy : (anyDown ? ProbeStateKind.Down : ProbeStateKind.Degraded));
+        CompactIssueBadge.Background = Tint(badgeBrush, 0x33);
+        CompactIssueBadgeText.Foreground = badgeBrush;
+        CompactIssueBadgeText.Text = problems == 0
+            ? loc["Widget.Badge.Ok"]
+            : loc.Format("Widget.Badge.Issues", problems);
+        ToolTipService.SetToolTip(
+            CompactIssueBadge,
+            problems == 0 ? null : WidgetVerdict.FormatBadgeTooltip(_verdict, loc));
+        CompactIssueBadge.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Recomputes the verdict, then repaints the expanded line and the header badges.</summary>
+    private void UpdateVerdict()
+    {
+        ComputeVerdictLine();
+        RefreshHeaderBadges();
+    }
+
+    /// <summary>Paints the expanded verdict line and measures its height for the window size.</summary>
+    private void ComputeVerdictLine()
+    {
+        SummarySnapshot? summary = _services.SummaryStore.Summary;
+        bool connected = _services.SummaryStore.IsConnected && summary is not null;
+        var loc = _services.Localizer;
+
+        if (!connected)
+        {
+            _verdict = WidgetVerdictResult.Empty;
+        }
+        else
+        {
+            long nowMs = GetEffectiveNowMs();
+            IReadOnlyList<WidgetTargetHealth> health = _isPingMonRunning
+                ? WidgetVerdict.BuildHealth(
+                    _latestTargets,
+                    _ignoredTargetIds,
+                    id => _downDetector.TryGetDown(id, nowMs, out _),
+                    _highPingMs)
+                : Array.Empty<WidgetTargetHealth>();
+            WidgetVisualMapping visual = WidgetPresentation.MapVisualState(summary, _services.SummaryStore.ConnectionState);
+            bool noLink = string.Equals(summary!.ActiveLink, ActiveLinkKind.None, StringComparison.OrdinalIgnoreCase);
+            _verdict = WidgetVerdict.Evaluate(health, visual.IsFailoverActive, noLink);
+        }
+
+        string text = WidgetVerdict.FormatText(_verdict, loc);
+        if (!_isExpanded || _verdict.Kind == WidgetVerdictKind.None || string.IsNullOrEmpty(text))
+        {
+            VerdictBorder.Visibility = Visibility.Collapsed;
+            _verdictHeightDip = 0;
+            return;
+        }
+
+        Brush accent = BrushForSeverity(_verdict.Severity);
+        VerdictBorder.Background = Tint(accent, 0x26);
+        VerdictIconText.Foreground = accent;
+        VerdictText.Foreground = accent;
+        VerdictIconText.Text = _verdict.Severity switch
+        {
+            WidgetVerdictSeverity.Good => "\u2713",
+            WidgetVerdictSeverity.Warning => "\u26A0",
+            _ => "\u2715"
+        };
+        VerdictText.Text = text;
+        ToolTipService.SetToolTip(VerdictBorder, text);
+        VerdictBorder.Visibility = Visibility.Visible;
+
+        // Measure at the real content width so a wrapped (two line) verdict gets the right window height.
+        double contentWidth = WidgetGeometry.CompactWidthDip - 20.0;
+        VerdictBorder.Measure(new Windows.Foundation.Size(contentWidth, double.PositiveInfinity));
+        _verdictHeightDip = Math.Ceiling(VerdictBorder.DesiredSize.Height);
+    }
+
+    private void UpdateLossJitterText()
+    {
+        if (!_hasPingMonStats || !_services.SummaryStore.IsConnected)
+        {
+            LossJitterText.Text = string.Empty;
+            return;
+        }
+
+        var loc = _services.Localizer;
+        string lossText = WidgetPresentation.FormatLossPercent(_pingMonLossPct, CultureInfo.CurrentCulture);
+        string jitterText = WidgetPresentation.FormatLatencyNumber(_pingMonJitterMs, CultureInfo.CurrentCulture);
+        LossJitterText.Text =
+            $"{loc["Widget.LossLabel"]} {lossText}{WidgetPresentation.MiddleDotSeparator}{loc["Widget.JitterLabel"]} {jitterText}";
+    }
     private void UpdatePrimaryHostLabel()
     {
         if (HasVisiblePrimaryHostLabel())
@@ -1557,7 +2060,9 @@ public sealed partial class WidgetWindow : Window
         }
 
         string unit = _services.Localizer["Dashboard.LatencyUnit"];
+        long nowMs = GetEffectiveNowMs();
         Brush healthyBrush = StatusVisualHelper.GetStateBrush(ProbeStateKind.Healthy);
+        Brush slowBrush = StatusVisualHelper.GetStateBrush(ProbeStateKind.Degraded);
         Brush downBrush = StatusVisualHelper.GetStateBrush(ProbeStateKind.Down);
         Brush unknownBrush = StatusVisualHelper.GetStateBrush(ProbeStateKind.Unknown);
         Brush secondaryTextBrush = GetThemeBrush("TextFillColorSecondaryBrush", unknownBrush);
@@ -1586,10 +2091,31 @@ public sealed partial class WidgetWindow : Window
                 unit,
                 CultureInfo.CurrentCulture);
 
-            Brush dotBrush = target.Stats.LastMs >= 0
-                ? healthyBrush
-                : (isTimeout ? downBrush : unknownBrush);
-            Brush latencyBrush = isTimeout ? downBrush : secondaryTextBrush;
+            bool isDown = _downDetector.TryGetDown(target.Id, nowMs, out int downSeconds);
+            WidgetTargetHealthState health = WidgetVerdict.Classify(target, isDown, _highPingMs);
+            Brush dotBrush;
+            Brush latencyBrush;
+            switch (health)
+            {
+                case WidgetTargetHealthState.Down:
+                    latencyText = _services.Localizer.Format("Widget.Row.Rto", downSeconds);
+                    dotBrush = downBrush;
+                    latencyBrush = downBrush;
+                    break;
+                case WidgetTargetHealthState.Slow:
+                    dotBrush = slowBrush;
+                    latencyBrush = slowBrush;
+                    break;
+                case WidgetTargetHealthState.Ok:
+                    dotBrush = healthyBrush;
+                    latencyBrush = secondaryTextBrush;
+                    break;
+                default:
+                    // A single lost probe shows orange until the 3-timeout rule makes it red.
+                    dotBrush = isTimeout ? slowBrush : unknownBrush;
+                    latencyBrush = isTimeout ? slowBrush : secondaryTextBrush;
+                    break;
+            }
 
             int existingIdx = FindPinnedRowIndex(target.Id);
             if (existingIdx == desiredIdx)
@@ -1722,23 +2248,6 @@ public sealed partial class WidgetWindow : Window
         }
 
         return fallback;
-    }
-
-    private void UpdatePingMonStatsRow()
-    {
-        if (!_hasPingMonStats || !_services.SummaryStore.IsConnected)
-        {
-            PingMonStatsRow.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        var loc = _services.Localizer;
-        string lossText = WidgetPresentation.FormatLossPercent(_pingMonLossPct, CultureInfo.CurrentCulture);
-        string jitterText = WidgetPresentation.FormatJitter(_pingMonJitterMs, loc["Dashboard.LatencyUnit"], CultureInfo.CurrentCulture);
-
-        LossValueText.Text = $"{loc["Widget.LossLabel"]} {lossText}";
-        JitterValueText.Text = $"{loc["Widget.JitterLabel"]} {jitterText}";
-        PingMonStatsRow.Visibility = Visibility.Visible;
     }
 
     private void RequestSparklineRepaint(bool forceImmediate = false)
@@ -1901,6 +2410,11 @@ public sealed partial class WidgetWindow : Window
         _summarySampleTimer.Tick -= OnSummarySampleTimerTick;
         _sparklineTimer.Stop();
         _sparklineTimer.Tick -= OnSparklineTimerTick;
+        _fullscreenWatcher.Dispose();
+        _fullscreenPollTimer.Stop();
+        _fullscreenPollTimer.Tick -= OnFullscreenTimerTick;
+        _attentionTimer.Stop();
+        _attentionTimer.Tick -= OnFullscreenTimerTick;
 #if DEBUG
         if (_demoTimer is not null)
         {

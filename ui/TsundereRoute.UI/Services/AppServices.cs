@@ -4,6 +4,7 @@ using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.PingTracer;
 using TsundereRoute.UI.Core.Rendering;
 using TsundereRoute.UI.Core.Services;
+using TsundereRoute.UI.Core.Widget;
 using TsundereRoute.UI.Core.Updates;
 
 namespace TsundereRoute.UI.Services;
@@ -80,6 +81,7 @@ public sealed class AppServices : IDisposable
     public UpdateController Updates { get; }
     public UiActivity Activity { get; } = new();
     public PingTracerFocusRequests PingTracerFocus { get; } = new();
+    public TracerouteHandoffRequests TracerouteHandoff { get; } = new();
     public TrayController? Tray { get; private set; }
 
     /// <summary>Raised on the UI thread after Settings saved pingmon.high_ping_ms.</summary>

@@ -66,6 +66,8 @@ public sealed partial class TraceroutePage : Page
         _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
 
         LoadSavedState();
+        _services.TracerouteHandoff.Requested += OnTracerouteHandoffRequested;
+        ApplyHandoffHost(_services.TracerouteHandoff.TakePending());
         ApplyLocalizedText();
         UpdateControlsState();
         UpdateResponsiveLayout(ActualWidth);
@@ -85,6 +87,7 @@ public sealed partial class TraceroutePage : Page
         {
             _services.Localizer.LanguageChanged -= OnLanguageChanged;
             _services.SummaryStore.PropertyChanged -= OnSummaryStorePropertyChanged;
+            _services.TracerouteHandoff.Requested -= OnTracerouteHandoffRequested;
 
             if (_currentStatus?.Running == true)
             {
@@ -98,6 +101,23 @@ public sealed partial class TraceroutePage : Page
         _pageCts?.Cancel();
         _pageCts?.Dispose();
         _pageCts = null;
+    }
+
+    /// <summary>A host handed over from the widget while this page is open.</summary>
+    private void OnTracerouteHandoffRequested(object? sender, string host)
+    {
+        ApplyHandoffHost(_services?.TracerouteHandoff.TakePending());
+    }
+
+    /// <summary>Prefills the target box with the handed-over host; it does not start a trace.</summary>
+    private void ApplyHandoffHost(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host) || _isBusy || _currentStatus?.Running == true)
+        {
+            return;
+        }
+
+        TargetTextBox.Text = host;
     }
 
     private static async Task StopTraceOnLeaveAsync(IApiClient apiClient)

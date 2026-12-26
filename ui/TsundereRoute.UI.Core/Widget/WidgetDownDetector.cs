@@ -147,6 +147,27 @@ public sealed class WidgetDownDetector
         }
     }
 
+    /// <summary>
+    /// True when the target is down by the widget rule (3 consecutive timeouts after at least one reply).
+    /// Hosts that never replied and blocked hosts are never down. <paramref name="downSeconds"/> is the
+    /// time since the first lost probe of the current run.
+    /// </summary>
+    public bool TryGetDown(string targetId, long nowMs, out int downSeconds)
+    {
+        downSeconds = 0;
+        if (string.IsNullOrEmpty(targetId) ||
+            !_trackers.TryGetValue(targetId, out TargetTracker? tracker) ||
+            !tracker.HasEverReplied ||
+            !tracker.IsDown ||
+            !tracker.FirstLossTsMs.HasValue)
+        {
+            return false;
+        }
+
+        downSeconds = (int)Math.Max(0L, (nowMs - tracker.FirstLossTsMs.Value) / 1000L);
+        return true;
+    }
+
     public WidgetAlertSummary GetAlerts(
         IReadOnlyList<PingMonTargetStatus> targets,
         IReadOnlyCollection<string>? pinnedTargetIds,

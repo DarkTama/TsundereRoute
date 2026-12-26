@@ -189,6 +189,26 @@ public static class SparklineMapper
         };
     }
 
+    /// <summary>
+    /// Maps a pointer X in the sparkline to the nearest sample index (0 = oldest) and the X of
+    /// that sample, using the same right-aligned slot layout as <see cref="Map"/>. Null when empty.
+    /// </summary>
+    public static (int Index, double X)? HitTest(double pointerX, double width, int sampleCount, int slotCount)
+    {
+        if (sampleCount <= 0 || width <= 0)
+        {
+            return null;
+        }
+
+        int totalSlots = Math.Max(slotCount, sampleCount);
+        int offset = totalSlots - sampleCount;
+        int slot = totalSlots <= 1
+            ? 0
+            : (int)Math.Round(Math.Clamp(pointerX, 0, width) / width * (totalSlots - 1), MidpointRounding.AwayFromZero);
+        int index = Math.Clamp(slot - offset, 0, sampleCount - 1);
+        return (index, SlotX(offset + index, totalSlots, width));
+    }
+
     private static double SlotX(int slotIndex, int totalSlots, double width) =>
         totalSlots <= 1 ? width : (slotIndex / (double)(totalSlots - 1)) * width;
 }

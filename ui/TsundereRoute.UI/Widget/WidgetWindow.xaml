@@ -22,13 +22,34 @@
 
         <Border.ContextFlyout>
             <MenuFlyout x:Name="WidgetContextFlyout" Opening="WidgetContextFlyout_Opening">
-                <MenuFlyoutItem x:Name="OpenAppMenuItem" Click="OpenAppMenuItem_Click">
+                <MenuFlyoutItem x:Name="OpenInPingTracerMenuItem" Click="OpenInPingTracerMenuItem_Click">
                     <MenuFlyoutItem.Icon>
-                        <FontIcon Glyph="&#xE8A7;" />
+                        <FontIcon Glyph="&#xE9D9;" />
+                    </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+
+                <MenuFlyoutItem x:Name="TraceHostMenuItem" Click="TraceHostMenuItem_Click">
+                    <MenuFlyoutItem.Icon>
+                        <FontIcon Glyph="&#xE81E;" />
                     </MenuFlyoutItem.Icon>
                 </MenuFlyoutItem>
 
                 <MenuFlyoutSeparator />
+
+                <MenuFlyoutSubItem x:Name="ModeSubMenuItem">
+                    <RadioMenuFlyoutItem
+                        x:Name="ModeAutoMenuItem"
+                        GroupName="WidgetLinkMode"
+                        Click="ModeAutoMenuItem_Click" />
+                    <RadioMenuFlyoutItem
+                        x:Name="ModeCableMenuItem"
+                        GroupName="WidgetLinkMode"
+                        Click="ModeCableMenuItem_Click" />
+                    <RadioMenuFlyoutItem
+                        x:Name="ModeWifiMenuItem"
+                        GroupName="WidgetLinkMode"
+                        Click="ModeWifiMenuItem_Click" />
+                </MenuFlyoutSubItem>
 
                 <MenuFlyoutSubItem
                     x:Name="TargetsSubMenuItem"
@@ -76,7 +97,17 @@
                     x:Name="LockPositionMenuItem"
                     Click="LockPositionMenuItem_Click" />
 
+                <ToggleMenuFlyoutItem
+                    x:Name="HideInFullscreenMenuItem"
+                    Click="HideInFullscreenMenuItem_Click" />
+
                 <MenuFlyoutSeparator />
+
+                <MenuFlyoutItem x:Name="OpenAppMenuItem" Click="OpenAppMenuItem_Click">
+                    <MenuFlyoutItem.Icon>
+                        <FontIcon Glyph="&#xE8A7;" />
+                    </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
 
                 <MenuFlyoutItem x:Name="CloseWidgetMenuItem" Click="CloseWidgetMenuItem_Click">
                     <MenuFlyoutItem.Icon>
@@ -88,6 +119,7 @@
 
         <Grid>
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -158,6 +190,19 @@
                             MaxLines="1" />
                     </Border>
 
+                    <Border
+                        x:Name="CompactIssueBadge"
+                        Visibility="Collapsed"
+                        CornerRadius="8"
+                        Padding="6,1"
+                        VerticalAlignment="Center">
+                        <TextBlock
+                            x:Name="CompactIssueBadgeText"
+                            FontSize="10"
+                            FontWeight="SemiBold"
+                            MaxLines="1" />
+                    </Border>
+
                     <Button
                         x:Name="ExpandButton"
                         Width="22"
@@ -179,8 +224,38 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Row 1: Optional primary pinned host label + large tabular latency + 60-point vector sparkline -->
-            <StackPanel Grid.Row="1" Margin="0,4,0,0">
+            <!-- Row 1: Verdict line (expanded only) -->
+            <Border
+                x:Name="VerdictBorder"
+                Grid.Row="1"
+                Visibility="Collapsed"
+                Margin="0,7,0,0"
+                Padding="7,5"
+                CornerRadius="5">
+                <Grid ColumnSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        x:Name="VerdictIconText"
+                        Grid.Column="0"
+                        FontSize="10.5"
+                        LineHeight="14"
+                        FontWeight="SemiBold" />
+                    <TextBlock
+                        x:Name="VerdictText"
+                        Grid.Column="1"
+                        FontSize="10.5"
+                        LineHeight="14"
+                        TextWrapping="Wrap"
+                        MaxLines="2"
+                        TextTrimming="CharacterEllipsis" />
+                </Grid>
+            </Border>
+
+            <!-- Row 2: Optional primary pinned host label + large tabular latency + 60-point vector sparkline -->
+            <StackPanel Grid.Row="2" Margin="0,4,0,0">
                 <TextBlock
                     x:Name="PrimaryHostLabelText"
                     Visibility="Collapsed"
@@ -227,7 +302,10 @@
                         MinWidth="90"
                         HorizontalAlignment="Stretch"
                         VerticalAlignment="Stretch"
-                        SizeChanged="SparklineHost_SizeChanged">
+                        Background="Transparent"
+                        SizeChanged="SparklineHost_SizeChanged"
+                        PointerMoved="SparklineHost_PointerMoved"
+                        PointerExited="SparklineHost_PointerExited">
                         <Path
                             x:Name="SparklinePath"
                             HorizontalAlignment="Stretch"
@@ -255,14 +333,23 @@
                             VerticalAlignment="Stretch"
                             Stretch="None"
                             Fill="{ThemeResource SystemFillColorCriticalBrush}" />
+                        <!-- Hover cursor: thin vertical line at the sample under the pointer. -->
+                        <Rectangle
+                            x:Name="SparklineHoverLine"
+                            Visibility="Collapsed"
+                            Width="1"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Stretch"
+                            IsHitTestVisible="False"
+                            Fill="{ThemeResource TextFillColorSecondaryBrush}" />
                     </Grid>
                 </Grid>
             </StackPanel>
 
-            <!-- Row 2: Extra pinned target compact rows (pinned #2..#4) -->
+            <!-- Row 3: Extra pinned target rows (pinned #2..#4); a click opens Ping Tracer on that host -->
             <Grid
                 x:Name="ExtraPinnedSection"
-                Grid.Row="2"
+                Grid.Row="3"
                 Visibility="Collapsed"
                 Margin="0,6,0,0">
                 <ItemsControl x:Name="ExtraPinnedItemsControl" IsTabStop="False">
@@ -273,48 +360,60 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="widget:WidgetPinnedRowViewModel">
-                            <Grid Height="20">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+                            <Button
+                                Height="20"
+                                MinHeight="20"
+                                MinWidth="0"
+                                Padding="0"
+                                CornerRadius="3"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Tag="{x:Bind TargetId}"
+                                Click="PinnedRow_Click">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
 
-                                <Ellipse
-                                    Grid.Column="0"
-                                    Width="6"
-                                    Height="6"
-                                    Margin="0,0,6,0"
-                                    VerticalAlignment="Center"
-                                    Fill="{x:Bind DotBrush, Mode=OneWay}" />
+                                    <Ellipse
+                                        Grid.Column="0"
+                                        Width="7"
+                                        Height="7"
+                                        Margin="0,0,6,0"
+                                        VerticalAlignment="Center"
+                                        Fill="{x:Bind DotBrush, Mode=OneWay}" />
 
-                                <TextBlock
-                                    Grid.Column="1"
-                                    FontSize="11"
-                                    VerticalAlignment="Center"
-                                    TextTrimming="CharacterEllipsis"
-                                    MaxLines="1"
-                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                    Text="{x:Bind DisplayName, Mode=OneWay}" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        FontSize="11"
+                                        VerticalAlignment="Center"
+                                        TextTrimming="CharacterEllipsis"
+                                        MaxLines="1"
+                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                        Text="{x:Bind DisplayName, Mode=OneWay}" />
 
-                                <TextBlock
-                                    Grid.Column="2"
-                                    FontSize="11"
-                                    Margin="8,0,0,0"
-                                    VerticalAlignment="Center"
-                                    Typography.NumeralAlignment="Tabular"
-                                    Foreground="{x:Bind LatencyBrush, Mode=OneWay}"
-                                    Text="{x:Bind LatencyText, Mode=OneWay}" />
-                            </Grid>
-                        </DataTemplate>
+                                    <TextBlock
+                                        Grid.Column="2"
+                                        FontSize="11"
+                                        Margin="8,0,0,0"
+                                        VerticalAlignment="Center"
+                                        Typography.NumeralAlignment="Tabular"
+                                        Foreground="{x:Bind LatencyBrush, Mode=OneWay}"
+                                        Text="{x:Bind LatencyText, Mode=OneWay}" />
+                                </Grid>
+                            </Button>                        </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </Grid>
 
-            <!-- Row 3: Down alerts for non-pinned, non-ignored Ping Tracer targets -->
+            <!-- Row 4: Down alerts for non-pinned, non-ignored Ping Tracer targets -->
             <StackPanel
                 x:Name="AlertsSection"
-                Grid.Row="3"
+                Grid.Row="4"
                 Visibility="Collapsed"
                 Margin="0,6,0,0">
 
@@ -390,10 +489,10 @@
                     Foreground="{ThemeResource StatusDownBrush}" />
             </StackPanel>
 
-            <!-- Row 4: Expanded details (Primary/Secondary states, Mode, optional PingMon Loss/Jitter) -->
+            <!-- Row 5: Expanded details: one line with link dots on the left, loss and jitter on the right -->
             <StackPanel
                 x:Name="ExpandedSection"
-                Grid.Row="4"
+                Grid.Row="5"
                 Visibility="Collapsed"
                 Margin="0,8,0,0"
                 Spacing="6">
@@ -402,99 +501,46 @@
                     Height="1"
                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                <!-- Primary link row -->
-                <Grid x:Name="PrimaryLinkRow">
+                <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Ellipse
-                        x:Name="PrimaryStateDot"
-                        Grid.Column="0"
-                        Width="6"
-                        Height="6"
-                        Margin="0,0,6,0"
-                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                        <StackPanel x:Name="PrimaryLinkRow" Orientation="Horizontal" Spacing="4">
+                            <Ellipse
+                                x:Name="PrimaryStateDot"
+                                Width="7"
+                                Height="7"
+                                VerticalAlignment="Center" />
+                            <TextBlock
+                                x:Name="PrimaryLinkNameText"
+                                FontSize="10.5"
+                                VerticalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <Ellipse
+                                x:Name="SecondaryStateDot"
+                                Width="7"
+                                Height="7"
+                                VerticalAlignment="Center" />
+                            <TextBlock
+                                x:Name="SecondaryLinkNameText"
+                                FontSize="10.5"
+                                VerticalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+
                     <TextBlock
-                        x:Name="PrimaryLinkNameText"
+                        x:Name="LossJitterText"
                         Grid.Column="1"
-                        FontSize="11"
+                        FontSize="10.5"
+                        HorizontalAlignment="Right"
                         TextTrimming="CharacterEllipsis"
                         MaxLines="1"
-                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                    <TextBlock
-                        x:Name="PrimaryLinkStateText"
-                        Grid.Column="2"
-                        FontSize="11"
-                        Margin="8,0,0,0"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </Grid>
-
-                <!-- Secondary link row -->
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Ellipse
-                        x:Name="SecondaryStateDot"
-                        Grid.Column="0"
-                        Width="6"
-                        Height="6"
-                        Margin="0,0,6,0"
-                        VerticalAlignment="Center" />
-                    <TextBlock
-                        x:Name="SecondaryLinkNameText"
-                        Grid.Column="1"
-                        FontSize="11"
-                        TextTrimming="CharacterEllipsis"
-                        MaxLines="1"
-                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                    <TextBlock
-                        x:Name="SecondaryLinkStateText"
-                        Grid.Column="2"
-                        FontSize="11"
-                        Margin="8,0,0,0"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </Grid>
-
-                <!-- Mode row -->
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock
-                        x:Name="ModeLabelText"
-                        Grid.Column="0"
-                        FontSize="11"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock
-                        x:Name="ModeValueText"
-                        Grid.Column="1"
-                        FontSize="11"
-                        FontWeight="SemiBold"
-                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                </Grid>
-
-                <!-- Optional PingMon loss + jitter row -->
-                <Grid x:Name="PingMonStatsRow" Visibility="Collapsed">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock
-                        x:Name="LossValueText"
-                        Grid.Column="0"
-                        FontSize="11"
-                        Typography.NumeralAlignment="Tabular"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock
-                        x:Name="JitterValueText"
-                        Grid.Column="1"
-                        FontSize="11"
                         Typography.NumeralAlignment="Tabular"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Grid>
