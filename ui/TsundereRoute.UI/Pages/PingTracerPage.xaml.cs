@@ -93,6 +93,8 @@ public sealed partial class PingTracerPage : Page
     private bool? _isControlsStacked;
     private bool _showAllEvents;
     private bool _showWifiSignal = true;
+    private PingChartViewMode _chartView = PingChartViewMode.AllLines;
+    private PingReportContent _reportContent = PingReportContent.Full;
     private string? _eventsSignature;
 
     // The one place the high ping limit comes from.
@@ -125,7 +127,11 @@ public sealed partial class PingTracerPage : Page
         }
 
         _pageCts = new CancellationTokenSource();
-        _showWifiSignal = _services.WindowStateStore.LoadPingTracerState().ShowWifiSignal;
+        PingTracerUiState uiState = _services.WindowStateStore.LoadPingTracerState();
+        _showWifiSignal = uiState.ShowWifiSignal;
+        _chartView = PingChartViewSettings.ParseView(uiState.ChartView);
+        _reportContent = PingChartViewSettings.ParseContent(uiState.ReportContent);
+        LatencyChart.ViewMode = _chartView;
         _services.Localizer.LanguageChanged += OnLanguageChanged;
         _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
         UiActivity activity = _services.Activity;
@@ -135,6 +141,13 @@ public sealed partial class PingTracerPage : Page
         PopulateStaticDropdowns();
         ApplyLocalizedText();
         UpdateConnectivityState();
+        _services.PingTracerFocus.Requested += OnFocusRequested;
+        string? pendingFocus = _services.PingTracerFocus.TakePending();
+        if (pendingFocus is not null)
+        {
+            ApplyFocusRequest(pendingFocus);
+        }
+
         UpdateResponsiveLayout(ActualWidth);
         StartStreamSse();
 
@@ -153,6 +166,7 @@ public sealed partial class PingTracerPage : Page
             _services.Localizer.LanguageChanged -= OnLanguageChanged;
             _services.SummaryStore.PropertyChanged -= OnSummaryStorePropertyChanged;
             _services.Activity.Changed -= OnActivityChanged;
+            _services.PingTracerFocus.Requested -= OnFocusRequested;
         }
 
         _deferredRender = null;
@@ -512,6 +526,13 @@ public sealed partial class PingTracerPage : Page
         CopyImageButtonText.Text = loc["PingTracer.Action.CopyImage"];
         SaveImageButtonText.Text = loc["PingTracer.Action.SaveImage"];
         ShowWifiSignalCheckBox.Content = loc["PingTracer.Chart.ShowWifiSignal"];
+        ReportContentButtonText.Text = loc["Report.Content.Label"];
+        ReportContentFullItem.Text = loc["Report.Content.Full"];
+        ReportContentScreenItem.Text = loc["Report.Content.Screen"];
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ChartViewSelector, loc["PingTracer.Chart.ViewLabel"]);
+        ChartViewAllItem.Text = loc["PingTracer.Chart.ViewAll"];
+        ChartViewSummaryItem.Text = loc["PingTracer.Chart.ViewSummary"];
+        SyncViewControls();
         _eventsSignature = null;
 
         ColTargetText.Text = loc["PingTracer.Table.Target"];
@@ -705,11 +726,95 @@ public sealed partial class PingTracerPage : Page
         }
 
         _showWifiSignal = ShowWifiSignalCheckBox.IsChecked == true;
-        _services.WindowStateStore.SavePingTracerState(new PingTracerUiState
-        {
-            ShowWifiSignal = _showWifiSignal
-        });
+        SaveUiState();
         RequestRender();
+    }
+
+    private void SaveUiState()
+    {
+        _services?.WindowStateStore.SavePingTracerState(new PingTracerUiState
+        {
+            ShowWifiSignal = _showWifiSignal,
+            ChartView = PingChartViewSettings.ToValue(_chartView),
+            ReportContent = PingChartViewSettings.ToValue(_reportContent)
+        });
+    }
+
+    private void SyncViewControls()
+    {
+        bool previous = _suppressSelectionEvents;
+        _suppressSelectionEvents = true;
+        try
+        {
+            ChartViewSelector.SelectedItem = _chartView == PingChartViewMode.Summary
+                ? ChartViewSummaryItem
+                : ChartViewAllItem;
+            ReportContentFullItem.IsChecked = _reportContent == PingReportContent.Full;
+            ReportContentScreenItem.IsChecked = _reportContent == PingReportContent.SameAsScreen;
+        }
+        finally
+        {
+            _suppressSelectionEvents = previous;
+        }
+    }
+
+    private void ChartViewSelector_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (_suppressSelectionEvents || _services is null)
+        {
+            return;
+        }
+
+        PingChartViewMode next = sender.SelectedItem == ChartViewSummaryItem
+            ? PingChartViewMode.Summary
+            : PingChartViewMode.AllLines;
+        if (next == _chartView)
+        {
+            return;
+        }
+
+        _chartView = next;
+        LatencyChart.ViewMode = next;
+        SaveUiState();
+    }
+
+    private void ReportContentItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (_suppressSelectionEvents || _services is null)
+        {
+            return;
+        }
+
+        _reportContent = ReferenceEquals(sender, ReportContentScreenItem)
+            ? PingReportContent.SameAsScreen
+            : PingReportContent.Full;
+        SaveUiState();
+    }
+
+    private void OnFocusRequested(object? sender, string targetId)
+    {
+        if (!DispatcherQueue.TryEnqueue(() =>
+            {
+                string? pending = _services?.PingTracerFocus.TakePending();
+                ApplyFocusRequest(pending ?? targetId);
+            }))
+        {
+            ApplyFocusRequest(targetId);
+        }
+    }
+
+    /// <summary>Focuses one target on the chart; the all lines view is needed to see it.</summary>
+    private void ApplyFocusRequest(string targetId)
+    {
+        if (_chartView != PingChartViewMode.AllLines)
+        {
+            _chartView = PingChartViewMode.AllLines;
+            LatencyChart.ViewMode = _chartView;
+            SyncViewControls();
+            SaveUiState();
+        }
+
+        LatencyChart.FocusedTargetId = targetId;
     }
 
     private long IntervalMs => _currentStatus?.IntervalMs > 0 ? _currentStatus.IntervalMs : 1000;
@@ -930,7 +1035,6 @@ public sealed partial class PingTracerPage : Page
                 culture,
                 maxSignificantRowsOverride: sigCap,
                 maxHostRowsOverride: hostCap);
-            LatencyReport report = BuildReport();
             IReadOnlyList<PingVpnMarker> reportVpnMarkers = PingVpnMarkers
                 .ComputeMarkers(vpnChanges, IntervalMs, sinceMs, nowMs);
             IReadOnlyList<PingVpnSpan> reportVpnSpans = PingVpnMarkers.ComputeSpans(vpnChanges, IntervalMs, sinceMs, nowMs);
@@ -946,16 +1050,38 @@ public sealed partial class PingTracerPage : Page
                 reportLiveWifi,
                 reportVpnMarkers,
                 reportVpnSpans,
-                cluster => PingVpnMarkers.FormatClusterLabel(cluster, loc));
+                cluster => PingVpnMarkers.FormatClusterLabel(cluster, loc),
+                _chartView,
+                LatencyChart.FocusedTargetId,
+                string.Format(culture, loc["PingTracer.Chart.LimitAbove"], HighPingLimitMs));
 
-            using InMemoryRandomAccessStream png =
-                await LatencyReportImage.RenderPngAsync(
+            InMemoryRandomAccessStream png;
+            string fileName;
+            if (_reportContent == PingReportContent.Full)
+            {
+                FullReport fullReport = FullReportBuilder.Build(reportInput, loc, culture);
+                fileName = fullReport.FileName;
+                png = await FullReportImage.RenderPngAsync(
+                    ReportHost,
+                    fullReport,
+                    scene,
+                    isDark,
+                    cap => FullReportBuilder.Build(reportInput, loc, culture, maxEventRowsOverride: cap));
+            }
+            else
+            {
+                LatencyReport report = BuildReport();
+                fileName = report.FileName;
+                png = await LatencyReportImage.RenderPngAsync(
                     ReportHost,
                     report,
                     scene,
                     isDark,
                     (sigCap, hostCap) => BuildReport(sigCap, hostCap));
-            string? successKey = await deliver(png, report.FileName);
+            }
+
+            using IRandomAccessStream pngStream = png;
+            string? successKey = await deliver(pngStream, fileName);
             if (successKey is not null)
             {
                 ShowSuccess(loc[successKey]);

@@ -1,3 +1,4 @@
+using TsundereRoute.UI.Core.PingTracer;
 using System.Text.Json.Serialization;
 using TsundereRoute.UI.Core.Notifications;
 using TsundereRoute.UI.Core.Updates;
@@ -47,4 +48,12 @@ public sealed record PingTracerUiState
 {
     [JsonPropertyName("show_wifi_signal")]
     public bool ShowWifiSignal { get; init; } = true;
+
+    /// <summary>"all" (default) or "summary".</summary>
+    [JsonPropertyName("chart_view")]
+    public string ChartView { get; init; } = PingChartViewSettings.AllLinesValue;
+
+    /// <summary>"full" (default) or "screen".</summary>
+    [JsonPropertyName("report_content")]
+    public string ReportContent { get; init; } = PingChartViewSettings.FullValue;
 }

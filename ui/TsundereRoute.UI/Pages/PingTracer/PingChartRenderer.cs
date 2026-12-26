@@ -28,7 +28,10 @@ internal sealed record PingChartScene(
     int? CurrentWifiSignalPercent = null,
     IReadOnlyList<PingVpnMarker>? VpnMarkers = null,
     IReadOnlyList<PingVpnSpan>? VpnSpans = null,
-    Func<PingVpnCluster, string>? FormatVpnClusterLabel = null);
+    Func<PingVpnCluster, string>? FormatVpnClusterLabel = null,
+    PingChartViewMode ViewMode = PingChartViewMode.AllLines,
+    string? FocusedId = null,
+    string? LimitAboveLabel = null);
 
 internal sealed record PingChartStyle(
     Brush Grid,
@@ -43,7 +46,9 @@ internal sealed record PingChartStyle(
     Brush? WifiSignalCritical = null,
     Brush? VpnMarker = null,
     Brush? VpnOffMarker = null,
-    Brush? VpnTint = null);
+    Brush? VpnTint = null,
+    Brush? SummaryMedian = null,
+    Brush? SummaryBand = null);
 
 /// <summary>The dashed bridge of one lost span, for the hover tooltip.</summary>
 internal sealed record PingChartHit(string Host, int Seconds, Point From, Point To);
@@ -79,28 +84,37 @@ internal static class PingChartRenderer
             .ToList();
 
         bool hasSample = series.Any(s => s.Samples.Length > 0);
-        PingYScale yScale = PingNiceAxis.ComputeRobustScale(
-            series.SelectMany(s => s.Samples),
-            scene.HighPingMs);
+        // Fitted to the data; the high ping limit only shows when it lands inside the range.
+        PingYScale yScale = PingNiceAxis.ComputeDataScale(series.SelectMany(s => s.Samples));
         IReadOnlyList<double> ticks = yScale.Ticks;
         double yMax = yScale.YMax;
+        bool limitInRange = yScale.Contains(scene.HighPingMs);
         double plotHeight = Math.Max(1.0, height - VerticalPadding * 2.0);
 
         double X(long ms) => Math.Clamp((double)(ms - scene.StartMs) / windowMs, 0.0, 1.0) * width;
         double Y(double ms) => VerticalPadding + (1.0 - Math.Clamp(ms / yMax, 0.0, 1.0)) * plotHeight;
 
-        double limitY = Y(scene.HighPingMs);
-        DrawVpnSpans(plot, height, scene, style, X);
+        ChartTargetSeries? focus = scene.FocusedId is null
+            ? null
+            : scene.Series.FirstOrDefault(s => string.Equals(s.Id, scene.FocusedId, StringComparison.Ordinal));
+        bool summary = scene.ViewMode == PingChartViewMode.Summary;
 
-        Rectangle aboveFill = new()
+        DrawVpnSpans(plot, height, scene, style, X);
+        DrawMajorRtoWash(plot, height, width, scene, style, series, focus);
+
+        double limitY = Y(scene.HighPingMs);
+        if (limitInRange)
         {
-            Width = width,
-            Height = Math.Max(0, limitY - VerticalPadding),
-            Fill = style.Caution,
-            Opacity = 0.09
-        };
-        Canvas.SetTop(aboveFill, VerticalPadding);
-        plot.Children.Add(aboveFill);
+            Rectangle aboveFill = new()
+            {
+                Width = width,
+                Height = Math.Max(0, limitY - VerticalPadding),
+                Fill = style.Caution,
+                Opacity = 0.09
+            };
+            Canvas.SetTop(aboveFill, VerticalPadding);
+            plot.Children.Add(aboveFill);
+        }
 
         foreach (double tick in ticks)
         {
@@ -126,86 +140,73 @@ internal static class PingChartRenderer
             yAxis.Children.Add(label);
         }
 
-        plot.Children.Add(new Line
+        if (limitInRange)
         {
-            X1 = 0,
-            X2 = width,
-            Y1 = limitY,
-            Y2 = limitY,
-            Stroke = style.Caution,
-            StrokeThickness = 1.5,
-            StrokeDashArray = new DoubleCollection { 4, 3 }
-        });
+            plot.Children.Add(new Line
+            {
+                X1 = 0,
+                X2 = width,
+                Y1 = limitY,
+                Y2 = limitY,
+                Stroke = style.Caution,
+                StrokeThickness = 1.5,
+                StrokeDashArray = new DoubleCollection { 4, 3 }
+            });
+        }
 
         DrawTimeAxis(xAxis, width, scene, windowMs, style);
 
         if (hasSample)
         {
-            foreach ((_, PingSamplePoint[] samples) in series)
+            if (limitInRange)
             {
-                foreach (PingSampleRange range in PingHighLatency.FindRanges(samples, scene.HighPingMs))
+                foreach ((ChartTargetSeries hlTarget, PingSamplePoint[] samples) in series)
                 {
-                    Polyline highlight = new()
+                    foreach (PingSampleRange range in PingHighLatency.FindRanges(samples, scene.HighPingMs))
                     {
-                        Stroke = style.Caution,
-                        StrokeThickness = 6,
-                        StrokeLineJoin = PenLineJoin.Round,
-                        StrokeStartLineCap = PenLineCap.Round,
-                        StrokeEndLineCap = PenLineCap.Round,
-                        Opacity = 0.45
-                    };
-                    for (int i = range.FirstIndex; i <= range.LastIndex; i++)
-                    {
-                        highlight.Points.Add(new Point(X(samples[i].TimestampMs), Y(samples[i].LatencyMs)));
-                    }
-
-                    // A lone spike still needs a visible mark.
-                    if (highlight.Points.Count == 1)
-                    {
-                        highlight.Points.Add(new Point(highlight.Points[0].X + 0.1, highlight.Points[0].Y));
-                    }
-
-                    plot.Children.Add(highlight);
-                }
-            }
-
-            foreach ((ChartTargetSeries target, PingSamplePoint[] samples) in series)
-            {
-                SolidColorBrush brush = new(target.Color);
-                Polyline? segment = null;
-                foreach (PingSamplePoint sample in samples)
-                {
-                    if (!sample.IsSuccess)
-                    {
-                        segment = null;
-                        continue;
-                    }
-
-                    if (segment is null)
-                    {
-                        segment = new Polyline
+                        Polyline highlight = new()
                         {
-                            Stroke = brush,
-                            StrokeThickness = 1.75,
-                            StrokeLineJoin = PenLineJoin.Round
+                            Stroke = style.Caution,
+                            StrokeThickness = 6,
+                            StrokeLineJoin = PenLineJoin.Round,
+                            StrokeStartLineCap = PenLineCap.Round,
+                            StrokeEndLineCap = PenLineCap.Round,
+                            Opacity = focus is null || hlTarget == focus ? 0.45 : 0.12
                         };
-                        plot.Children.Add(segment);
-                    }
+                        for (int i = range.FirstIndex; i <= range.LastIndex; i++)
+                        {
+                            highlight.Points.Add(new Point(X(samples[i].TimestampMs), Y(samples[i].LatencyMs)));
+                        }
 
-                    double x = X(sample.TimestampMs);
-                    double y = Y(sample.LatencyMs);
-                    segment.Points.Add(new Point(x, y));
+                        // A lone spike still needs a visible mark.
+                        if (highlight.Points.Count == 1)
+                        {
+                            highlight.Points.Add(new Point(highlight.Points[0].X + 0.1, highlight.Points[0].Y));
+                        }
 
-                    if (PingNiceAxis.IsClipped(sample.LatencyMs, yMax))
-                    {
-                        AddClippedCaret(plot, x, VerticalPadding, brush);
-                        clippedHits?.Add(new PingChartSampleHit(target.DisplayName, sample.TimestampMs, sample.LatencyMs, new Point(x, VerticalPadding)));
+                        plot.Children.Add(highlight);
                     }
                 }
             }
 
-            foreach ((ChartTargetSeries target, PingSamplePoint[] samples) in series)
+            if (summary)
             {
+                DrawSummary(plot, series, scene, style, X, Y, yMax, focus, clippedHits);
+            }
+            else
+            {
+                foreach ((ChartTargetSeries target, PingSamplePoint[] samples) in series)
+                {
+                    bool isFocus = focus is not null && target == focus;
+                    bool dimmed = focus is not null && !isFocus;
+                    DrawLine(plot, target, samples, X, Y, yMax, isFocus ? 3.0 : 1.75, dimmed ? DimmedOpacity : 1.0, clippedHits);
+                }
+            }
+
+            // The red X and dashed bridge only mark the focused host, so they cannot pile up.
+            if (focus is not null)
+            {
+                PingSamplePoint[] samples = series.First(s => s.Target == focus).Samples;
                 foreach (PingTimeoutSpan span in PingRtoAnalysis.FindSpans(samples, scene.IntervalMs, scene.EndMs))
                 {
                     PingSamplePoint? before = span.FirstIndex > 0 && samples[span.FirstIndex - 1].IsSuccess
@@ -233,47 +234,279 @@ internal static class PingChartRenderer
                         StrokeDashArray = new DoubleCollection { 2, 2 }
                     });
                     AddCross(plot, (from.X + to.X) / 2.0, (from.Y + to.Y) / 2.0, CrossHalfSize, style.Critical);
-                    hits.Add(new PingChartHit(target.DisplayName, span.Seconds, from, to));
+                    hits.Add(new PingChartHit(focus.DisplayName, span.Seconds, from, to));
                 }
-            }
-
-            PingTargetSamples[] targets = series
-                .Select(s => new PingTargetSamples(s.Target.DisplayName, s.Samples, s.Target.IsGateway))
-                .ToArray();
-            foreach (PingRtoEvent rto in PingRtoAnalysis.FindEvents(targets, scene.IntervalMs, scene.EndMs))
-            {
-                double tickWidth = Math.Max(3.0, X(rto.EndMs) - X(rto.StartMs));
-                Rectangle mark = new()
-                {
-                    Width = tickWidth,
-                    Height = 7,
-                    RadiusX = 1,
-                    RadiusY = 1,
-                    Fill = style.Critical
-                };
-                Canvas.SetLeft(mark, Math.Min(X(rto.StartMs), Math.Max(0, width - tickWidth)));
-                Canvas.SetTop(mark, VerticalPadding + plotHeight);
-                plot.Children.Add(mark);
             }
         }
 
-        Border limitLabel = new()
+        if (limitInRange)
         {
-            Background = style.LabelBackground,
-            CornerRadius = new CornerRadius(3),
-            Padding = new Thickness(4, 0, 4, 0),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Child = Label(scene.LimitLabel, style, style.Caution)
-        };
-        Grid limitHost = new() { Width = width };
-        limitHost.Children.Add(limitLabel);
-        Canvas.SetTop(limitHost, Math.Max(0, limitY - style.FontSize - 8));
-        plot.Children.Add(limitHost);
+            Border limitLabel = new()
+            {
+                Background = style.LabelBackground,
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(4, 0, 4, 0),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Child = Label(scene.LimitLabel, style, style.Caution)
+            };
+            Grid limitHost = new() { Width = width };
+            limitHost.Children.Add(limitLabel);
+            Canvas.SetTop(limitHost, Math.Max(0, limitY - style.FontSize - 8));
+            plot.Children.Add(limitHost);
+        }
+        else if (!string.IsNullOrEmpty(scene.LimitAboveLabel))
+        {
+            Border pill = new()
+            {
+                Background = style.LabelBackground,
+                BorderBrush = style.Caution,
+                BorderThickness = new Thickness(0.8),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(6, 0, 6, 1),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Child = Label(scene.LimitAboveLabel, style, style.Caution)
+            };
+            Grid pillHost = new() { Width = width };
+            pillHost.Children.Add(pill);
+            Canvas.SetTop(pillHost, 4);
+            Canvas.SetLeft(pillHost, -6);
+            plot.Children.Add(pillHost);
+        }
 
         DrawVpnMarkers(plot, width, height, scene, style, X, renderedVpnClusters);
 
         return hits;
+    }
+
+    private const double DimmedOpacity = 0.12;
+
+    private static void DrawLine(
+        Canvas plot,
+        ChartTargetSeries target,
+        PingSamplePoint[] samples,
+        Func<long, double> mapX,
+        Func<double, double> mapY,
+        double yMax,
+        double thickness,
+        double opacity,
+        IList<PingChartSampleHit>? clippedHits)
+    {
+        SolidColorBrush brush = new(target.Color);
+        Polyline? segment = null;
+        foreach (PingSamplePoint sample in samples)
+        {
+            if (!sample.IsSuccess)
+            {
+                segment = null;
+                continue;
+            }
+
+            if (segment is null)
+            {
+                segment = new Polyline
+                {
+                    Stroke = brush,
+                    StrokeThickness = thickness,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    Opacity = opacity
+                };
+                plot.Children.Add(segment);
+            }
+
+            double x = mapX(sample.TimestampMs);
+            double y = mapY(sample.LatencyMs);
+            segment.Points.Add(new Point(x, y));
+
+            if (PingNiceAxis.IsClipped(sample.LatencyMs, yMax))
+            {
+                if (opacity >= 0.5)
+                {
+                    AddClippedCaret(plot, x, VerticalPadding, brush);
+                }
+
+                clippedHits?.Add(new PingChartSampleHit(target.DisplayName, sample.TimestampMs, sample.LatencyMs, new Point(x, VerticalPadding)));
+            }
+        }
+    }
+
+    /// <summary>External targets as a median line with a min-max band, the gateway as its own line.</summary>
+    private static void DrawSummary(
+        Canvas plot,
+        List<(ChartTargetSeries Target, PingSamplePoint[] Samples)> series,
+        PingChartScene scene,
+        PingChartStyle style,
+        Func<long, double> mapX,
+        Func<double, double> mapY,
+        double yMax,
+        ChartTargetSeries? focus,
+        IList<PingChartSampleHit>? clippedHits)
+    {
+        PingSummarySeries summary = PingSummary.Build(
+            series.Select(s => new PingSummaryInput(s.Target.Id, s.Target.DisplayName, s.Samples, s.Target.IsGateway)).ToArray(),
+            scene.StartMs,
+            scene.EndMs,
+            scene.IntervalMs);
+        Brush ink = style.SummaryMedian ?? style.Text;
+        Brush band = style.SummaryBand ?? style.Grid;
+
+        foreach (IReadOnlyList<PingSummaryPoint> segment in summary.Segments)
+        {
+            if (segment.Count > 1)
+            {
+                Polygon area = new() { Fill = band, Opacity = 0.30 };
+                foreach (PingSummaryPoint p in segment)
+                {
+                    area.Points.Add(new Point(mapX(p.TimestampMs), mapY(p.Max)));
+                }
+
+                for (int i = segment.Count - 1; i >= 0; i--)
+                {
+                    area.Points.Add(new Point(mapX(segment[i].TimestampMs), mapY(segment[i].Min)));
+                }
+
+                plot.Children.Add(area);
+            }
+
+            Polyline median = new()
+            {
+                Stroke = ink,
+                StrokeThickness = 1.75,
+                StrokeLineJoin = PenLineJoin.Round
+            };
+            foreach (PingSummaryPoint p in segment)
+            {
+                median.Points.Add(new Point(mapX(p.TimestampMs), mapY(p.Median)));
+            }
+
+            plot.Children.Add(median);
+        }
+
+        foreach ((ChartTargetSeries target, PingSamplePoint[] samples) in series.Where(s => s.Target.IsGateway))
+        {
+            DrawLine(plot, target, samples, mapX, mapY, yMax, 1.5, 1.0, clippedHits);
+        }
+
+        if (focus is not null && !focus.IsGateway)
+        {
+            PingSamplePoint[] samples = series.First(s => s.Target == focus).Samples;
+            DrawLine(plot, focus, samples, mapX, mapY, yMax, 2.5, 1.0, clippedHits);
+        }
+
+        foreach (PingSpike spike in summary.Spikes)
+        {
+            ChartTargetSeries? owner = scene.Series.FirstOrDefault(s => s.Id == spike.TargetId);
+            Brush color = owner is null ? style.Text : new SolidColorBrush(owner.Color);
+            double x = mapX(spike.TimestampMs);
+            double y = mapY(spike.LatencyMs);
+            Ellipse dot = new() { Width = 6, Height = 6, Fill = color };
+            Canvas.SetLeft(dot, x - 3);
+            Canvas.SetTop(dot, y - 3);
+            plot.Children.Add(dot);
+
+            Border tag = new()
+            {
+                Background = style.LabelBackground,
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(3, 0, 3, 0),
+                Child = Label($"{spike.Host} {spike.LatencyMs.ToString("0", scene.Culture)} ms", style, color)
+            };
+            tag.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double tagWidth = tag.DesiredSize.Width;
+            double left = x + 6 + tagWidth > (plot.Width > 0 ? plot.Width : plot.ActualWidth) ? x - 6 - tagWidth : x + 6;
+            Canvas.SetLeft(tag, Math.Max(0, left));
+            Canvas.SetTop(tag, Math.Max(0, y - style.FontSize - 4));
+            plot.Children.Add(tag);
+        }
+    }
+
+    /// <summary>A faint red column over the plot for every major event.</summary>
+    private static void DrawMajorRtoWash(
+        Canvas plot,
+        double height,
+        double width,
+        PingChartScene scene,
+        PingChartStyle style,
+        List<(ChartTargetSeries Target, PingSamplePoint[] Samples)> series,
+        ChartTargetSeries? focus)
+    {
+        foreach (PingRtoStripItem item in BuildStrip(scene, series, width).Where(i => i.IsMajor))
+        {
+            bool dim = focus is not null && !PingRtoStrip.InvolvesHost(item, focus.DisplayName);
+            Rectangle wash = new()
+            {
+                Width = item.WidthPx,
+                Height = height,
+                Fill = style.Critical,
+                Opacity = dim ? 0.03 : 0.10,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(wash, item.LeftPx);
+            plot.Children.Add(wash);
+        }
+    }
+
+    private static IReadOnlyList<PingRtoStripItem> BuildStrip(
+        PingChartScene scene,
+        List<(ChartTargetSeries Target, PingSamplePoint[] Samples)> series,
+        double width)
+    {
+        PingTargetSamples[] targets = series
+            .Select(s => new PingTargetSamples(s.Target.DisplayName, s.Samples, s.Target.IsGateway))
+            .ToArray();
+        return PingRtoStrip.Build(
+            PingRtoAnalysis.FindEvents(targets, scene.IntervalMs, scene.EndMs),
+            scene.StartMs,
+            scene.EndMs,
+            width);
+    }
+
+    /// <summary>
+    /// The RTO strip under the plot: major events full height, minor ones thin and muted. With a
+    /// focused host only its events stay bright.
+    /// </summary>
+    public static IReadOnlyList<PingRtoStripItem> DrawRtoStrip(
+        Canvas strip,
+        double width,
+        double height,
+        PingChartScene scene,
+        PingChartStyle style)
+    {
+        if (width <= 0.0 || height <= 0.0)
+        {
+            return [];
+        }
+
+        List<(ChartTargetSeries Target, PingSamplePoint[] Samples)> series = scene.Series
+            .Select(t => (t, t.Samples
+                .Where(s => s.TimestampMs >= scene.StartMs && s.TimestampMs <= scene.EndMs)
+                .ToArray()))
+            .ToList();
+        ChartTargetSeries? focus = scene.FocusedId is null
+            ? null
+            : scene.Series.FirstOrDefault(s => string.Equals(s.Id, scene.FocusedId, StringComparison.Ordinal));
+
+        IReadOnlyList<PingRtoStripItem> items = BuildStrip(scene, series, width);
+        foreach (PingRtoStripItem item in items)
+        {
+            bool dim = focus is not null && !PingRtoStrip.InvolvesHost(item, focus.DisplayName);
+            double markHeight = item.IsMajor ? height - 4 : Math.Max(4, height * 0.38);
+            Rectangle mark = new()
+            {
+                Width = item.WidthPx,
+                Height = markHeight,
+                RadiusX = 1.5,
+                RadiusY = 1.5,
+                Fill = style.Critical,
+                Opacity = (item.IsMajor ? 0.95 : 0.5) * (dim ? 0.25 : 1.0)
+            };
+            Canvas.SetLeft(mark, item.LeftPx);
+            Canvas.SetTop(mark, (height - markHeight) / 2.0);
+            strip.Children.Add(mark);
+        }
+
+        return items;
     }
 
     private static void DrawVpnSpans(

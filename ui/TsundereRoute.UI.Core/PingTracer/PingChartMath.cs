@@ -160,10 +160,52 @@ public static class PingNiceAxis
         return new PingYScale(ticks, yMax, absMax > yMax);
     }
 
+
+    /// <summary>
+    /// Scale fitted to the data: robust maximum plus headroom, never below <paramref name="floorMs"/>.
+    /// The high ping limit does not stretch the axis; use <see cref="PingYScale.Contains"/> to see
+    /// whether the limit line fits.
+    /// </summary>
+    public static PingYScale ComputeDataScale(
+        IEnumerable<PingSamplePoint> samples,
+        double percentile = 0.98,
+        double outlierFactor = 1.5,
+        double headroom = 1.15,
+        double floorMs = 22.0)
+    {
+        List<double> values = [];
+        foreach (PingSamplePoint s in samples)
+        {
+            if (s.IsSuccess && !double.IsNaN(s.LatencyMs) && !double.IsInfinity(s.LatencyMs))
+            {
+                values.Add(s.LatencyMs);
+            }
+        }
+
+        double robustMax = 0.0;
+        double absMax = 0.0;
+        if (values.Count > 0)
+        {
+            values.Sort();
+            absMax = values[^1];
+            double pVal = values[(int)Math.Floor(Math.Clamp(percentile, 0.0, 1.0) * (values.Count - 1))];
+            robustMax = absMax <= pVal * outlierFactor ? absMax : pVal;
+        }
+
+        double target = Math.Max(robustMax * headroom, floorMs);
+        IReadOnlyList<double> ticks = ComputeTicks(target, floorMs);
+        double yMax = ticks[^1];
+        return new PingYScale(ticks, yMax, absMax > yMax);
+    }
+
     public static bool IsClipped(double latencyMs, double yMax) => latencyMs > yMax;
 }
 
 public sealed record PingYScale(
     IReadOnlyList<double> Ticks,
     double YMax,
-    bool HasOutliers);
+    bool HasOutliers)
+{
+    /// <summary>True when a value (for example the high ping limit) lies inside the axis range.</summary>
+    public bool Contains(double valueMs) => valueMs > 0 && valueMs <= YMax;
+}

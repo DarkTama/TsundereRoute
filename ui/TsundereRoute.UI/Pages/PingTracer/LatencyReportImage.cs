@@ -23,9 +23,10 @@ internal static class LatencyReportImage
     private const double Margin = 40;
     private const double ChartHeight = LatencyReportBuilder.ChartHeightPx;
     private const double WifiLaneHeight = LatencyReportBuilder.WifiLaneHeightPx;
+    private const double StripHeight = LatencyReportBuilder.RtoStripHeightPx;
     private const double YAxisWidth = 58;
 
-    private sealed record Palette(
+    internal sealed record Palette(
         SolidColorBrush Background,
         SolidColorBrush Plot,
         SolidColorBrush Ink,
@@ -38,12 +39,13 @@ internal static class LatencyReportImage
         SolidColorBrush WifiSignal,
         SolidColorBrush WifiWarning,
         SolidColorBrush WifiCritical,
-        SolidColorBrush VpnMarker);
+        SolidColorBrush VpnMarker,
+        SolidColorBrush Band);
 
-    private static SolidColorBrush Hex(uint rgb) =>
+    internal static SolidColorBrush Hex(uint rgb) =>
         new(Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
-    private static Palette PaletteFor(bool isDark)
+    internal static Palette PaletteFor(bool isDark)
     {
         SolidColorBrush critical = new(PingLatencyChart.ToColor(PingChartPalette.Critical(isDark)));
         Brush caution = StatusVisualHelper.GetHighPingBrush();
@@ -51,8 +53,8 @@ internal static class LatencyReportImage
         SolidColorBrush wifiWarning = isDark ? Hex(0xFCE100) : Hex(0x9D5D00);
         SolidColorBrush vpnMarker = isDark ? Hex(0x60A5FA) : Hex(0x2563EB);
         return isDark
-            ? new(Hex(0x202020), Hex(0x272727), Hex(0xFFFFFF), Hex(0xB8B8B8), Hex(0x383838), Hex(0x3A3A3A), Hex(0x2C2C2C), critical, caution, wifiSignal, wifiWarning, critical, vpnMarker)
-            : new(Hex(0xFFFFFF), Hex(0xFAFAFA), Hex(0x1A1A1A), Hex(0x5C5C5C), Hex(0xE8E8E8), Hex(0xE0E0E0), Hex(0xF4F4F4), critical, caution, wifiSignal, wifiWarning, critical, vpnMarker);
+            ? new(Hex(0x202020), Hex(0x272727), Hex(0xFFFFFF), Hex(0xB8B8B8), Hex(0x383838), Hex(0x3A3A3A), Hex(0x2C2C2C), critical, caution, wifiSignal, wifiWarning, critical, vpnMarker, Hex(0x8B8BD6))
+            : new(Hex(0xFFFFFF), Hex(0xFAFAFA), Hex(0x1A1A1A), Hex(0x5C5C5C), Hex(0xE8E8E8), Hex(0xE0E0E0), Hex(0xF4F4F4), critical, caution, wifiSignal, wifiWarning, critical, vpnMarker, Hex(0x7C7CC9));
     }
 
     /// <param name="host">An off-screen canvas in the live tree; XAML only renders attached elements.</param>
@@ -63,15 +65,21 @@ internal static class LatencyReportImage
         bool isDark,
         Func<int, int, LatencyReport>? rebuildReport = null)
     {
-        BitmapImage logo = new();
-        using (FileStream file = File.OpenRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Logo.png")))
-        using (IRandomAccessStream stream = file.AsRandomAccessStream())
-        {
-            await logo.SetSourceAsync(stream);
-        }
+        BitmapImage logo = await LoadLogoAsync();
 
         Palette palette = PaletteFor(isDark);
         Grid view = BuildWithinSquareBudget(report, scene, palette, logo, rebuildReport);
+        return await RenderViewAsync(host, view, ImageWidth, ImageHeight, isDark);
+    }
+
+    /// <summary>Puts an off-screen view into the live tree, renders it and encodes a PNG of the given size.</summary>
+    internal static async Task<InMemoryRandomAccessStream> RenderViewAsync(
+        Canvas host,
+        Grid view,
+        int width,
+        int height,
+        bool isDark)
+    {
         view.RequestedTheme = isDark ? ElementTheme.Dark : ElementTheme.Light;
 
         TaskCompletionSource loaded = new();
@@ -87,12 +95,24 @@ internal static class LatencyReportImage
 
             RenderTargetBitmap bitmap = await RenderBitmapWithRetryAsync(view);
             byte[] pixels = (await bitmap.GetPixelsAsync()).ToArray();
-            return await EncodeAsync(pixels, (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight);
+            return await EncodeAsync(pixels, (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, width, height);
         }
         finally
         {
             host.Children.Remove(view);
         }
+    }
+
+    internal static async Task<BitmapImage> LoadLogoAsync()
+    {
+        BitmapImage logo = new();
+        using (FileStream file = File.OpenRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Logo.png")))
+        using (IRandomAccessStream stream = file.AsRandomAccessStream())
+        {
+            await logo.SetSourceAsync(stream);
+        }
+
+        return logo;
     }
 
     private static Grid BuildWithinSquareBudget(
@@ -184,16 +204,16 @@ internal static class LatencyReportImage
         throw new InvalidOperationException("Nothing was rendered.");
     }
 
-    private static async Task<InMemoryRandomAccessStream> EncodeAsync(byte[] pixels, uint width, uint height)
+    private static async Task<InMemoryRandomAccessStream> EncodeAsync(byte[] pixels, uint width, uint height, int targetWidth, int targetHeight)
     {
         InMemoryRandomAccessStream output = new();
         BitmapEncoder encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, width, height, 96, 96, pixels);
-        // The render follows the display scale; the output PNG is always square (1200x1200).
-        if (width != ImageWidth || height != ImageHeight)
+        // The render follows the display scale; the output PNG has the requested size.
+        if (width != targetWidth || height != targetHeight)
         {
-            encoder.BitmapTransform.ScaledWidth = ImageWidth;
-            encoder.BitmapTransform.ScaledHeight = ImageHeight;
+            encoder.BitmapTransform.ScaledWidth = (uint)targetWidth;
+            encoder.BitmapTransform.ScaledHeight = (uint)targetHeight;
             encoder.BitmapTransform.InterpolationMode = BitmapInterpolationMode.Fant;
         }
 
@@ -248,11 +268,28 @@ internal static class LatencyReportImage
         page.Children.Add(chips);
 
         WrapRow legend = new() { ColumnGap = 18, RowGap = 4 };
+        ChartTargetSeries? focus = scene.FocusedId is null
+            ? null
+            : scene.Series.FirstOrDefault(t => t.Id == scene.FocusedId);
         foreach (ChartTargetSeries target in scene.Series)
         {
-            legend.Children.Add(LegendItem(
+            StackPanel item = LegendItem(
                 new Ellipse { Width = 10, Height = 10, Fill = new SolidColorBrush(target.Color) },
                 target.DisplayName,
+                p);
+            item.Opacity = focus is not null && focus.Id != target.Id ? 0.45 : 1.0;
+            legend.Children.Add(item);
+        }
+
+        if (scene.ViewMode == PingChartViewMode.Summary)
+        {
+            legend.Children.Add(LegendItem(
+                new Rectangle { Width = 14, Height = 2, Fill = p.Ink },
+                report.MedianLegend ?? string.Empty,
+                p));
+            legend.Children.Add(LegendItem(
+                new Rectangle { Width = 14, Height = 8, Fill = p.Band, Opacity = 0.45 },
+                report.RangeLegend ?? string.Empty,
                 p));
         }
 
@@ -265,13 +302,20 @@ internal static class LatencyReportImage
                 p));
         }
 
+        PingYScale scale = PingNiceAxis.ComputeDataScale(scene.Series.SelectMany(t => t.Samples
+            .Where(x => x.TimestampMs >= scene.StartMs && x.TimestampMs <= scene.EndMs)));
+        if (scale.Contains(scene.HighPingMs))
+        {
+            legend.Children.Add(LegendItem(
+                new Rectangle { Width = 10, Height = 10, Fill = p.Caution, Opacity = 0.5 },
+                report.AboveLimitLegend,
+                p));
+        }
+
         legend.Children.Add(LegendItem(
-            new Rectangle { Width = 10, Height = 10, Fill = p.Caution, Opacity = 0.5 },
-            report.AboveLimitLegend,
+            new Rectangle { Width = 10, Height = 10, Fill = p.Critical, RadiusX = 2, RadiusY = 2 },
+            report.RtoLegend,
             p));
-        Canvas cross = new() { Width = 10, Height = 10 };
-        PingChartRenderer.AddCross(cross, 5, 5, 4, p.Critical);
-        legend.Children.Add(LegendItem(cross, report.RtoLegend, p));
         page.Children.Add(legend);
 
         double plotWidth = ImageWidth - 2 * Margin - YAxisWidth;
@@ -291,7 +335,9 @@ internal static class LatencyReportImage
             WifiSignalCritical: p.WifiCritical,
             VpnMarker: p.VpnMarker,
             VpnOffMarker: p.Muted,
-            VpnTint: p.VpnMarker);
+            VpnTint: p.VpnMarker,
+            SummaryMedian: p.Ink,
+            SummaryBand: p.Band);
         PingChartRenderer.Draw(
             plot,
             yAxis,
@@ -301,13 +347,29 @@ internal static class LatencyReportImage
             scene,
             chartStyle);
 
+        Canvas stripCanvas = new() { Width = plotWidth, Height = StripHeight };
+        PingChartRenderer.DrawRtoStrip(stripCanvas, plotWidth, StripHeight, scene, chartStyle);
+
         Grid chart = Columns(new GridLength(YAxisWidth), new GridLength(plotWidth));
+        chart.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         chart.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         chart.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Add(chart, yAxis, 0);
         Add(chart, new Border { Background = p.Plot, Child = plot }, 1);
 
-        int xAxisRow = 1;
+        TextBlock stripLabel = Text(report.StripLabel ?? string.Empty, 12, p.Muted);
+        stripLabel.Width = 50;
+        stripLabel.TextAlignment = TextAlignment.Right;
+        stripLabel.HorizontalAlignment = HorizontalAlignment.Left;
+        stripLabel.VerticalAlignment = VerticalAlignment.Center;
+        stripLabel.Margin = new Thickness(0, 8, 0, 0);
+        Grid.SetRow(stripLabel, 1);
+        Add(chart, stripLabel, 0);
+        Border stripBorder = new() { Background = p.Plot, Margin = new Thickness(0, 8, 0, 0), Child = stripCanvas };
+        Grid.SetRow(stripBorder, 1);
+        Add(chart, stripBorder, 1);
+
+        int xAxisRow = 2;
         if (hasWifi)
         {
             chart.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -318,7 +380,7 @@ internal static class LatencyReportImage
             laneLabel.HorizontalAlignment = HorizontalAlignment.Left;
             laneLabel.VerticalAlignment = VerticalAlignment.Center;
             laneLabel.Margin = new Thickness(0, 8, 0, 0);
-            Grid.SetRow(laneLabel, 1);
+            Grid.SetRow(laneLabel, 2);
             Add(chart, laneLabel, 0);
 
             Canvas signalCanvas = new() { Width = plotWidth, Height = WifiLaneHeight };
@@ -353,9 +415,9 @@ internal static class LatencyReportImage
                 Margin = new Thickness(0, 8, 0, 0),
                 Child = signalHost
             };
-            Grid.SetRow(signalBorder, 1);
+            Grid.SetRow(signalBorder, 2);
             Add(chart, signalBorder, 1);
-            xAxisRow = 2;
+            xAxisRow = 3;
         }
 
         Grid.SetRow(xAxis, xAxisRow);
@@ -477,7 +539,7 @@ internal static class LatencyReportImage
         return (root, page, footerArea, events, hostSummary);
     }
 
-    private static StackPanel LegendItem(FrameworkElement marker, string text, Palette p)
+    internal static StackPanel LegendItem(FrameworkElement marker, string text, Palette p)
     {
         marker.VerticalAlignment = VerticalAlignment.Center;
         StackPanel item = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -486,7 +548,7 @@ internal static class LatencyReportImage
         return item;
     }
 
-    private static TextBlock Text(string text, double size, Brush foreground, bool bold = false) => new()
+    internal static TextBlock Text(string text, double size, Brush foreground, bool bold = false) => new()
     {
         Text = text,
         FontSize = size,
@@ -496,9 +558,9 @@ internal static class LatencyReportImage
         IsTextScaleFactorEnabled = false
     };
 
-    private static Border Divider(Palette p) => new() { Height = 1, Background = p.Line };
+    internal static Border Divider(Palette p) => new() { Height = 1, Background = p.Line };
 
-    private static Grid Columns(params GridLength[] widths)
+    internal static Grid Columns(params GridLength[] widths)
     {
         Grid grid = new();
         foreach (GridLength width in widths)
@@ -509,7 +571,7 @@ internal static class LatencyReportImage
         return grid;
     }
 
-    private static void Add(Grid grid, FrameworkElement child, int column)
+    internal static void Add(Grid grid, FrameworkElement child, int column)
     {
         Grid.SetColumn(child, column);
         grid.Children.Add(child);
