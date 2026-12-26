@@ -9,6 +9,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TsundereRoute.UI", "Tsunder
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TsundereRoute.UI.Tests", "TsundereRoute.UI.Tests\TsundereRoute.UI.Tests.csproj", "{35377716-1803-4036-A207-F97F7E67D95B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TsundereRoute.Tray", "TsundereRoute.Tray\TsundereRoute.Tray.csproj", "{31DD45CB-D046-438A-8DE0-33CC057B1FB1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -55,6 +57,18 @@ Global
 		{35377716-1803-4036-A207-F97F7E67D95B}.Release|x64.Build.0 = Release|Any CPU
 		{35377716-1803-4036-A207-F97F7E67D95B}.Release|x86.ActiveCfg = Release|Any CPU
 		{35377716-1803-4036-A207-F97F7E67D95B}.Release|x86.Build.0 = Release|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Debug|x64.Build.0 = Debug|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Debug|x86.Build.0 = Debug|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Release|x64.ActiveCfg = Release|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Release|x64.Build.0 = Release|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Release|x86.ActiveCfg = Release|Any CPU
+		{31DD45CB-D046-438A-8DE0-33CC057B1FB1}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

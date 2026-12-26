@@ -94,6 +94,7 @@ try {
     $distDir = Join-Path $repoRoot "dist"
     $distAppDir = Join-Path $distDir "app"
     $distUiDir = Join-Path $distAppDir "ui"
+    $distTrayDir = Join-Path $distAppDir "tray"
     $backendExe = Join-Path $distAppDir "TsundereRoute.exe"
     $issPath = Join-Path $repoRoot "installer\TsundereRoute.iss"
     $setupExe = Join-Path $distDir "TsundereRoute-Setup-$displayVersion.exe"
@@ -109,6 +110,7 @@ try {
     }
     New-Item -ItemType Directory -Force -Path $distAppDir | Out-Null
     New-Item -ItemType Directory -Force -Path $distUiDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $distTrayDir | Out-Null
 
     Write-Host "==> Building Go backend (windowsgui) -> $backendExe" -ForegroundColor Cyan
     $ldflags = "-H=windowsgui -s -w -X main.version=$displayVersion"
@@ -153,6 +155,36 @@ try {
     if (-not (Test-Path -LiteralPath $priMarker -PathType Leaf)) {
         Fail "WinUI resource index ('TsundereRoute.UI.pri') missing in '$distUiDir'."
     }
+
+    # The NativeAOT linker finds the C++ tools through vswhere, which is not always on PATH.
+    $installerDir = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
+    if ((Test-Path -LiteralPath $installerDir) -and ($env:Path -notlike "*$installerDir*")) {
+        $env:Path += ";$installerDir"
+    }
+
+    Write-Host "==> Publishing tray (NativeAOT, win-x64) -> $distTrayDir" -ForegroundColor Cyan
+    & dotnet publish "ui/TsundereRoute.Tray" `
+        -c Release `
+        -r win-x64 `
+        "-p:Version=$semverVersion" `
+        "-p:AssemblyVersion=$numericVersion" `
+        "-p:FileVersion=$numericVersion" `
+        "-p:InformationalVersion=$displayVersion" `
+        -o $distTrayDir
+    if ($LASTEXITCODE -ne 0) {
+        Fail "dotnet publish (tray) failed (exit code $LASTEXITCODE)."
+    }
+
+    $trayExe = Join-Path $distTrayDir "TsundereRoute.Tray.exe"
+    if (-not (Test-Path -LiteralPath $trayExe -PathType Leaf)) {
+        Fail "Published tray executable not found at '$trayExe'."
+    }
+    $trayIcon = Join-Path $distTrayDir "Assets\Tray\tray-ok-dark.ico"
+    if (-not (Test-Path -LiteralPath $trayIcon -PathType Leaf)) {
+        Fail "Tray icons missing in '$distTrayDir'."
+    }
+    # Debug symbols are not shipped.
+    Get-ChildItem -LiteralPath $distTrayDir -Filter *.pdb -File | Remove-Item -Force
 
     Write-Host "==> Building Inno Setup installer -> $setupExe" -ForegroundColor Cyan
     if (Test-Path -LiteralPath $setupExe) {

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using TsundereRoute.UI.Core.Json;
 using TsundereRoute.UI.Core.Models;
 
 namespace TsundereRoute.UI.Core.Services;
@@ -40,11 +41,6 @@ public interface IApiClient
 
 public sealed class ApiClient : IApiClient
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
-
     private readonly IRuntimeInfoProvider _runtimeInfoProvider;
     private readonly HttpClient _httpClient;
 
@@ -162,12 +158,12 @@ public sealed class ApiClient : IApiClient
 
     private async Task<T> SendJsonAsync<T>(HttpMethod method, string relativePath, object? body, CancellationToken ct)
     {
-        string? jsonBody = body is null ? null : JsonSerializer.Serialize(body, JsonOptions);
+        string? jsonBody = body is null ? null : JsonSerializer.Serialize(body, CoreJsonContext.InfoFor(body.GetType()));
         using HttpResponseMessage response = await SendWithAuthRetryAsync(method, relativePath, jsonBody, ct)
             .ConfigureAwait(false);
 
         string payload = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        T? result = JsonSerializer.Deserialize<T>(payload, JsonOptions);
+        T? result = JsonSerializer.Deserialize(payload, CoreJsonContext.InfoFor<T>());
         if (result is null)
         {
             throw new ApiException(response.StatusCode, "Empty or invalid JSON response.", payload);
@@ -245,7 +241,7 @@ public sealed class ApiClient : IApiClient
         {
             try
             {
-                ApiErrorResponse? parsed = JsonSerializer.Deserialize<ApiErrorResponse>(rawBody, JsonOptions);
+                ApiErrorResponse? parsed = JsonSerializer.Deserialize(rawBody, CoreJsonContext.Default.ApiErrorResponse);
                 if (!string.IsNullOrWhiteSpace(parsed?.Error))
                 {
                     return parsed.Error;

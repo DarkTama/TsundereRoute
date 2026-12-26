@@ -18,7 +18,7 @@ TsundereRoute is a Windows network failover manager. When your wired (Ethernet) 
 - **Native Windows app:** A Fluent WinUI 3 dashboard, Ping Tracer, settings, and about page.
 - **English and Indonesian:** The UI and installer switch language, or follow your system language.
 - **Runs as a Windows service:** Every Windows user can use the app with their own settings, with no UAC prompt at sign-in.
-- **Tray icon and notifications:** Status, mode switching and toast buttons from the notification area.
+- **Tray icon and notifications:** Status and mode switching from the notification area; alerts appear as toasts. A small always-on tray process keeps this running, and the full window only runs while it is open.
 - **Windows installer:** A single x64 setup program that installs the service and Start Menu shortcuts.
 - **In-app updates and diagnostics:** Tells you about new releases and installs them when you ask, and exports a masked diagnostics zip for bug reports.
 
@@ -41,7 +41,7 @@ TsundereRoute is a Windows network failover manager. When your wired (Ethernet) 
 ## The service, tray and sign-in
 
 - **Service:** Failover is done by the `TsundereRoute` Windows service (LocalSystem, automatic start). Installing it needs administrator rights once; using the app afterwards does not. The service logs to `%ProgramData%\TsundereRoute\logs`.
-- **Tray:** The app stays in the notification area. Closing the window hides it; **Quit** in the tray menu closes the app only, and the service keeps managing your routes.
+- **Tray:** A small tray process stays in the notification area. Closing the window (and the widget) ends the full app, and the tray reopens it on demand; **Quit** in the tray menu closes both, and the service keeps managing your routes.
 - **Start at sign-in:** Turn on **Start TsundereRoute when I sign in** in Settings (or tick it during setup). It is a per-user entry that also appears in Task Manager > Startup apps, and disabling it there is respected.
 
 ## Updates
@@ -96,6 +96,7 @@ The script produces:
 
 - `dist/app/TsundereRoute.exe`: the Go backend (Windows service)
 - `dist/app/ui/`: the self-contained WinUI 3 app (`TsundereRoute.UI.exe`)
+- `dist/app/tray/`: the NativeAOT tray process (`TsundereRoute.Tray.exe`)
 - `dist/TsundereRoute-Setup-<version>.exe`: the Inno Setup installer
 
 Without `-Version`, the version comes from `git describe --tags --always`.

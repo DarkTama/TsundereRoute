@@ -4,8 +4,8 @@ using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.PingTracer;
 using TsundereRoute.UI.Core.Rendering;
 using TsundereRoute.UI.Core.Services;
-using TsundereRoute.UI.Core.Widget;
 using TsundereRoute.UI.Core.Updates;
+using TsundereRoute.UI.Core.Widget;
 
 namespace TsundereRoute.UI.Services;
 
@@ -53,9 +53,9 @@ public sealed class AppServices : IDisposable
             {
                 Dispose();
                 Application.Current.Exit();
-            });
+            },
+            WindowStateStore);
         WidgetHost.AttachServices(this);
-        Notifications = new NotificationService(this, uiDispatcherQueue);
 
         // Infinite: an installer download may take long; checks have their own timeout.
         _updateHttpClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
@@ -65,7 +65,6 @@ public sealed class AppServices : IDisposable
             AppVersion.Of(typeof(AppServices).Assembly),
             InstallerLauncher.Launch,
             UiDispatcher);
-        Updates.UpdateFound += (_, release) => Notifications.ShowUpdate(release.Version);
         Updates.InstallerStarted += (_, _) => WindowManager.Quit();
     }
 
@@ -77,24 +76,20 @@ public sealed class AppServices : IDisposable
     public WindowStateStore WindowStateStore { get; }
     public WidgetHost WidgetHost { get; }
     public WindowManager WindowManager { get; }
-    public NotificationService Notifications { get; }
     public UpdateController Updates { get; }
     public UiActivity Activity { get; } = new();
     public PingTracerFocusRequests PingTracerFocus { get; } = new();
     public TracerouteHandoffRequests TracerouteHandoff { get; } = new();
-    public TrayController? Tray { get; private set; }
 
     /// <summary>Raised on the UI thread after Settings saved pingmon.high_ping_ms.</summary>
     public event EventHandler<int>? HighPingLimitSaved;
 
     public void NotifyHighPingLimitSaved(int limitMs) => HighPingLimitSaved?.Invoke(this, limitMs);
 
-    /// <summary>Adds the tray icon and starts listening for notifications.</summary>
+    /// <summary>Starts listening to the backend and makes sure the tray process is running.</summary>
     public void StartShell()
     {
-        Tray = new TrayController(this);
-        Notifications.Start();
-        _ = Updates.RunScheduleAsync(_lifetime.Token);
+        TrayLink.EnsureRunning();
     }
 
     public SseClient CreateSseClient(string relativePath) =>
@@ -110,8 +105,6 @@ public sealed class AppServices : IDisposable
         _disposed = true;
         _lifetime.Cancel();
         _updateHttpClient.Dispose();
-        Notifications.Dispose();
-        Tray?.Dispose();
         SummaryStore.Dispose();
         RuntimeInfoProvider.Dispose();
         _apiHttpClient.Dispose();

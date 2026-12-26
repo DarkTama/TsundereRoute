@@ -1,7 +1,5 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
-using Microsoft.Windows.AppLifecycle;
-using Microsoft.Windows.AppNotifications;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Services;
 
@@ -16,7 +14,7 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
-        // The app stays in the tray with no window open; only Quit ends it.
+        // The process ends when the last window closes (WindowManager decides), not before.
         DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
     }
 
@@ -33,17 +31,7 @@ public partial class App : Application
             : CommandLineOptions.ParseArgumentString(args.Arguments);
 
         ApplyCommandLineOptions(options, isInitialLaunch: true);
-
-        AppActivationArguments activation = AppInstance.GetCurrent().GetActivatedEventArgs();
-        if (activation.Kind == ExtendedActivationKind.AppNotification &&
-            activation.Data is AppNotificationActivatedEventArgs toast)
-        {
-            Services.Notifications.Handle(toast);
-        }
     }
-
-    public void HandleRedirectedNotification(AppNotificationActivatedEventArgs args) =>
-        Services?.Notifications.Handle(args);
 
     public void HandleRedirectedActivation(string? rawArguments)
     {
@@ -60,14 +48,16 @@ public partial class App : Application
     {
         switch (options.Action)
         {
-            case LaunchAction.TrayOnly:
-                // Sign-in autostart and post-install relaunch use "--tray": bring the widget back if it
-                // was open last time. A second "--tray" launch has nothing to do.
-                if (isInitialLaunch)
-                {
-                    Services.WidgetHost.RestoreIfWasOpen();
-                }
+            case LaunchAction.Quit:
+                Services.WindowManager.Quit();
+                break;
 
+            case LaunchAction.TrayOnly:
+            case LaunchAction.RestoreWidget:
+                // Bring the widget back if it was open last time; with nothing to show
+                // the process ends (the tray keeps the app available).
+                Services.WidgetHost.RestoreIfWasOpen();
+                Services.WindowManager.EvaluateExit();
                 break;
 
             case LaunchAction.ToggleWidget:
@@ -85,6 +75,13 @@ public partial class App : Application
                 if (isInitialLaunch)
                 {
                     Services.WidgetHost.RestoreIfWasOpen();
+                }
+
+                if (options.InstallUpdate)
+                {
+                    // The tray's daily check saved the release; install it from the About page.
+                    Services.Updates.RefreshFromSavedState();
+                    _ = Services.Updates.DownloadAndInstallAsync();
                 }
 
                 break;

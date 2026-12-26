@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using TsundereRoute.UI.Core.Services;
+using TsundereRoute.UI.Core.Tray;
 using WinRT.Interop;
 
 namespace TsundereRoute.UI.Services;
@@ -18,6 +21,8 @@ public sealed class WindowManager
     private readonly Func<MainWindow> _mainWindowFactory;
     private readonly WidgetHost _widgetHost;
     private readonly Action _exitApplication;
+    private readonly WindowStateStore _store;
+    private readonly DispatcherQueue _queue = DispatcherQueue.GetForCurrentThread();
 
     private MainWindow? _mainWindow;
     private string? _lastPageKey;
@@ -26,11 +31,14 @@ public sealed class WindowManager
     public WindowManager(
         Func<MainWindow> mainWindowFactory,
         WidgetHost widgetHost,
-        Action exitApplication)
+        Action exitApplication,
+        WindowStateStore store)
     {
         _mainWindowFactory = mainWindowFactory ?? throw new ArgumentNullException(nameof(mainWindowFactory));
         _widgetHost = widgetHost ?? throw new ArgumentNullException(nameof(widgetHost));
         _exitApplication = exitApplication ?? throw new ArgumentNullException(nameof(exitApplication));
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _widgetHost.Closed += OnWidgetClosed;
     }
 
     public MainWindow? MainWindow => _mainWindow;
@@ -51,7 +59,7 @@ public sealed class WindowManager
             // Reopen where the user left off, as the old hide-only window did.
             if (string.IsNullOrWhiteSpace(pageKey))
             {
-                pageKey = _lastPageKey;
+                pageKey = _lastPageKey ?? _store.LoadLastPage();
             }
         }
 
@@ -88,6 +96,7 @@ public sealed class WindowManager
         {
             MainWindow window = _mainWindow;
             window.SaveBounds();
+            SaveLastPage(window.CurrentPageKey);
             window.Close();
         }
 
@@ -106,7 +115,38 @@ public sealed class WindowManager
         {
             _mainWindow.SaveBounds();
             _lastPageKey = _mainWindow.CurrentPageKey;
+            SaveLastPage(_lastPageKey);
         }
+    }
+
+    // Kept on disk too: the process ends when the last window closes, and the
+    // next start should reopen on the same page.
+    private void SaveLastPage(string? pageKey)
+    {
+        if (!string.IsNullOrWhiteSpace(pageKey))
+        {
+            _store.SaveLastPage(pageKey);
+        }
+    }
+
+    private void OnWidgetClosed() => EvaluateExit();
+
+    /// <summary>Ends the process when neither the main window nor the widget is open.</summary>
+    public void EvaluateExit()
+    {
+        if (!UiExitPolicy.ShouldExit(_mainWindow is not null, _widgetHost.IsOpen, _isShuttingDown))
+        {
+            return;
+        }
+
+        // Posted: this runs inside a window's Closed handler.
+        _queue.TryEnqueue(() =>
+        {
+            if (UiExitPolicy.ShouldExit(_mainWindow is not null, _widgetHost.IsOpen, _isShuttingDown))
+            {
+                Quit();
+            }
+        });
     }
 
     private void OnMainWindowClosed(object sender, WindowEventArgs args)
@@ -117,8 +157,13 @@ public sealed class WindowManager
             _mainWindow.Closed -= OnMainWindowClosed;
             _mainWindow = null;
 
-            if (!_isShuttingDown)
+            if (UiExitPolicy.ShouldExit(false, _widgetHost.IsOpen, _isShuttingDown))
             {
+                EvaluateExit();
+            }
+            else if (!_isShuttingDown)
+            {
+                // The widget keeps the process alive: give the closed window's memory back.
                 TrimMemory();
             }
         }

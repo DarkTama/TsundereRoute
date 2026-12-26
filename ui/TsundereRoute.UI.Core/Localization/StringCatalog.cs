@@ -7,6 +7,8 @@ public static class StringCatalog
         ["App.Name"] = "TsundereRoute",
         ["App.Description"] = "Automatic network failover and latency monitor for Windows.",
 
+        ["TrayApp.UpdateTo"] = "Update to {0}",
+
         ["Nav.Dashboard"] = "Dashboard",
         ["Nav.PingTracer"] = "Ping Tracer",
         ["Nav.Settings"] = "Settings",
@@ -567,6 +569,8 @@ public static class StringCatalog
     {
         ["App.Name"] = "TsundereRoute",
         ["App.Description"] = "Pengalih koneksi otomatis dan pemantau latensi jaringan untuk Windows.",
+
+        ["TrayApp.UpdateTo"] = "Perbarui ke {0}",
 
         ["Nav.Dashboard"] = "Dasbor",
         ["Nav.PingTracer"] = "Ping Tracer",

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using TsundereRoute.UI.Core.Localization;
+using TsundereRoute.UI.Core.Json;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.PingTracer;
 
@@ -8,10 +9,6 @@ namespace TsundereRoute.UI.Core.Services;
 
 public sealed partial class SummaryStore : ObservableObject, IDisposable
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
 
     private readonly IApiClient _apiClient;
     private readonly IRuntimeInfoProvider _runtimeInfoProvider;
@@ -121,7 +118,7 @@ public sealed partial class SummaryStore : ObservableObject, IDisposable
 
         if (_localizer is not null && Interlocked.Exchange(ref _languageSynced, 1) == 0)
         {
-            _ = SyncLanguageFromBackendAsync();
+            _ = RefreshConfigAsync();
         }
     }
 
@@ -165,7 +162,7 @@ public sealed partial class SummaryStore : ObservableObject, IDisposable
 
         try
         {
-            SummarySnapshot? snapshot = JsonSerializer.Deserialize<SummarySnapshot>(sseEvent.Data, JsonOptions);
+            SummarySnapshot? snapshot = JsonSerializer.Deserialize(sseEvent.Data, CoreJsonContext.Default.SummarySnapshot);
             if (snapshot is not null)
             {
                 _dispatcher.TryEnqueue(() =>
@@ -188,7 +185,7 @@ public sealed partial class SummaryStore : ObservableObject, IDisposable
     {
         try
         {
-            BackendNotification? notification = JsonSerializer.Deserialize<BackendNotification>(data, JsonOptions);
+            BackendNotification? notification = JsonSerializer.Deserialize(data, CoreJsonContext.Default.BackendNotification);
             if (notification is { Title.Length: > 0 })
             {
                 NotificationReceived?.Invoke(this, notification);
@@ -221,7 +218,8 @@ public sealed partial class SummaryStore : ObservableObject, IDisposable
         }
     }
 
-    private async Task SyncLanguageFromBackendAsync()
+    /// <summary>Re-reads language and the quotes setting from the backend config.</summary>
+    public async Task RefreshConfigAsync()
     {
         try
         {
