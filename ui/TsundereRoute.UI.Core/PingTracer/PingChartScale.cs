@@ -55,6 +55,27 @@ public static class PingTimeAxis
             ? new[] { 0.0, 0.5, 1.0 }
             : new[] { 0.0, 0.2, 0.4, 0.6, 0.8, 1.0 };
 
+    /// <summary>
+    /// First sample time inside the window across all targets, so a chart for a short run does not
+    /// leave the left part empty. Falls back to <paramref name="windowStartMs"/> without samples.
+    /// </summary>
+    public static long ActualStart(IEnumerable<IReadOnlyList<PingSamplePoint>> sampleLists, long windowStartMs, long windowEndMs)
+    {
+        long first = long.MaxValue;
+        foreach (IReadOnlyList<PingSamplePoint> list in sampleLists)
+        {
+            foreach (PingSamplePoint s in list)
+            {
+                if (s.TimestampMs >= windowStartMs && s.TimestampMs <= windowEndMs && s.TimestampMs < first)
+                {
+                    first = s.TimestampMs;
+                }
+            }
+        }
+
+        return first == long.MaxValue || first >= windowEndMs ? windowStartMs : first;
+    }
+
     /// <summary>The user's culture when it matches the app language, else that language's default.</summary>
     public static CultureInfo CultureFor(string language, CultureInfo userCulture) =>
         string.Equals(userCulture.TwoLetterISOLanguageName, language, StringComparison.OrdinalIgnoreCase)

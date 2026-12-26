@@ -503,8 +503,8 @@
 
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
@@ -539,8 +539,8 @@
                         Grid.Column="1"
                         FontSize="10.5"
                         HorizontalAlignment="Right"
-                        TextTrimming="CharacterEllipsis"
-                        MaxLines="1"
+                        TextWrapping="NoWrap"
+                        TextTrimming="None"
                         Typography.NumeralAlignment="Tabular"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Grid>

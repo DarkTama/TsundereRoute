@@ -3,7 +3,32 @@ using TsundereRoute.UI.Core.Localization;
 
 namespace TsundereRoute.UI.Core.PingTracer;
 
-public sealed record FullReportHostRow(string Name, string AverageText, string LossText, bool HasLoss);
+public enum ReportLossSeverity
+{
+    /// <summary>No loss: shown in a neutral colour.</summary>
+    None,
+    /// <summary>Some loss, under <see cref="ReportLoss.CriticalPct"/>: amber.</summary>
+    Warning,
+    /// <summary>Loss at or above <see cref="ReportLoss.CriticalPct"/>: red.</summary>
+    Critical
+}
+
+public static class ReportLoss
+{
+    public const double CriticalPct = 2.0;
+
+    public static ReportLossSeverity Classify(double lossPct) =>
+        lossPct <= 0 || double.IsNaN(lossPct) ? ReportLossSeverity.None
+        : lossPct < CriticalPct ? ReportLossSeverity.Warning
+        : ReportLossSeverity.Critical;
+}
+
+public sealed record FullReportHostRow(
+    string Name,
+    string AverageText,
+    string LossText,
+    bool HasLoss,
+    ReportLossSeverity LossSeverity = ReportLossSeverity.None);
 
 public sealed record FullReportEventRow(string Range, string Duration, string Hosts);
 
@@ -106,7 +131,12 @@ public static class FullReportBuilder
                     ? PingStatsCalculator.Compute(t.Samples)
                     : new ComputedPingStats(0, 0, 0, 0, -1, -1, -1, -1, 0);
                 string avg = stats.AvgMs >= 0 ? stats.AvgMs.ToString("0.0", culture) + " ms" : "--";
-                return new FullReportHostRow(t.Name, avg, Text("Report.Full.Loss", stats.LossPct.ToString("0.0", culture)), stats.LossPct > 0);
+                return new FullReportHostRow(
+                    t.Name,
+                    avg,
+                    Text("Report.Full.Loss", stats.LossPct.ToString("0.0", culture)),
+                    stats.LossPct > 0,
+                    ReportLoss.Classify(stats.LossPct));
             })
             .ToArray();
         string? hostsMore = LatencyReportBuilder.FormatMoreHostsNote(input.Targets.Count - hosts.Length, loc, culture);

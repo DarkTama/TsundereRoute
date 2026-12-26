@@ -13,7 +13,9 @@ public enum ReportVerdictKind
     /// <summary>The gateway is fine and only single destinations fail.</summary>
     SingleDestination,
     /// <summary>No gateway among the targets: only the spread of the failures is known.</summary>
-    SeveralDestinationsNoGateway
+    SeveralDestinationsNoGateway,
+    /// <summary>Only a few brief drops (each under 3 s) hit several hosts at once; the gateway is fine.</summary>
+    MostlyStable
 }
 
 /// <summary>The automatic conclusion on top of the report, written for an ISP technician.</summary>
@@ -23,13 +25,19 @@ public sealed record ReportVerdictResult(
     string Findings,
     string Conclusion)
 {
-    public bool IsProblem => Kind != ReportVerdictKind.AllGood;
+    public bool IsProblem => Kind != ReportVerdictKind.AllGood && Kind != ReportVerdictKind.MostlyStable;
 }
 
 public static class ReportVerdict
 {
     /// <summary>Gateway loss at or above this percentage counts as a failing gateway.</summary>
     public const double GatewayLossThresholdPct = 1.0;
+
+    /// <summary>A drop at least this long (seconds) is no longer a brief blip.</summary>
+    public const int BriefDropMaxSeconds = 3;
+
+    /// <summary>This many major events in the window count as a pattern, however short each one is.</summary>
+    public const int RepeatedMajorEventCount = 3;
 
     public static ReportVerdictResult Build(
         IReadOnlyList<PingTargetSamples> targets,
@@ -59,14 +67,23 @@ public static class ReportVerdict
         // Several destinations down together, not counting the gateway.
         bool externalTogether = major.Any(e => e.Hosts.Count(h => !IsGatewayName(targets, h)) >= 2);
 
+        bool brief = IsBriefOnly(major);
+        bool serious = externalTogether && !brief &&
+            (major.Any(e => e.Hosts.Count(h => !IsGatewayName(targets, h)) >= 2 && e.Seconds >= BriefDropMaxSeconds) ||
+             major.Count >= RepeatedMajorEventCount);
+
         ReportVerdictKind kind;
         if (gatewayFailing)
         {
             kind = ReportVerdictKind.LocalNetwork;
         }
-        else if (externalTogether)
+        else if (serious)
         {
             kind = gateway is null ? ReportVerdictKind.SeveralDestinationsNoGateway : ReportVerdictKind.UpstreamIsp;
+        }
+        else if (externalTogether && brief)
+        {
+            kind = ReportVerdictKind.MostlyStable;
         }
         else if (breakdown.AllEvents.Count > 0)
         {
@@ -114,6 +131,7 @@ public static class ReportVerdict
             ReportVerdictKind.LocalNetwork => loc["Report.Verdict.Conclusion.Local"],
             ReportVerdictKind.UpstreamIsp => loc["Report.Verdict.Conclusion.Upstream"],
             ReportVerdictKind.SeveralDestinationsNoGateway => loc["Report.Verdict.Conclusion.NoGateway"],
+            ReportVerdictKind.MostlyStable => BriefConclusion(major, Text),
             ReportVerdictKind.SingleDestination => Text(
                 "Report.Verdict.Conclusion.Single",
                 FormatHosts(breakdown.AllEvents.SelectMany(e => e.Hosts).Distinct(StringComparer.Ordinal).ToArray())),
@@ -121,6 +139,24 @@ public static class ReportVerdict
         };
 
         return new ReportVerdictResult(kind, loc["Report.Verdict.Label"], string.Join(" ", findings), conclusion);
+    }
+
+    /// <summary>Few major events, none of them 3 s or longer.</summary>
+    internal static bool IsBriefOnly(IReadOnlyList<PingRtoEvent> major) =>
+        major.Count > 0 &&
+        major.Count < RepeatedMajorEventCount &&
+        major.All(e => e.Seconds < BriefDropMaxSeconds);
+
+    private static string BriefConclusion(IReadOnlyList<PingRtoEvent> major, Func<string, object[], string> text)
+    {
+        int longest = major.Max(e => e.Seconds);
+        if (major.Count == 1)
+        {
+            return text("Report.Verdict.Conclusion.Stable.One", [longest]);
+        }
+
+        bool same = major.All(e => e.Seconds == longest);
+        return text(same ? "Report.Verdict.Conclusion.Stable.Same" : "Report.Verdict.Conclusion.Stable.Varied", [major.Count, longest]);
     }
 
     private static bool IsGatewayName(IReadOnlyList<PingTargetSamples> targets, string host) =>

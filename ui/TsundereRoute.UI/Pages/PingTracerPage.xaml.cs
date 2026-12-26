@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.PingTracer;
 using TsundereRoute.UI.Core.Rendering;
@@ -997,23 +998,28 @@ public sealed partial class PingTracerPage : Page
         SaveImageButton.IsEnabled = false;
         try
         {
-            CultureInfo culture = PingTimeAxis.CultureFor(loc.CurrentLanguage, CultureInfo.CurrentCulture);
+            CultureInfo culture = AppCulture.For(loc.CurrentLanguage);
             long nowMs = _currentStatus?.NowMs > 0
                 ? _currentStatus.NowMs
                 : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            long sinceMs = nowMs - _selectedWindowMs;
+            long windowStartMs = nowMs - _selectedWindowMs;
             bool isDark = ActualTheme == ElementTheme.Dark;
+            bool fullReport = _reportContent == PingReportContent.Full;
 
             IReadOnlyList<PingMonTargetStatus> targets = _currentStatus?.Targets ?? Array.Empty<PingMonTargetStatus>();
             // Copied, because new samples keep arriving while the image renders.
             ChartTargetSeries[] series = targets
                 .Select((target, i) => new ChartTargetSeries(
                     target.Id,
-                    string.IsNullOrWhiteSpace(target.Display) ? target.Id : target.Display,
+                    fullReport ? HostOnlyName(target) : (string.IsNullOrWhiteSpace(target.Display) ? target.Id : target.Display),
                     PingLatencyChart.ToColor(PingChartPalette.GetColorForIndex(i, isDark)),
-                    _seriesBuffer.GetSamples(target.Id, sinceMs).ToArray(),
+                    _seriesBuffer.GetSamples(target.Id, windowStartMs).ToArray(),
                     IsGatewayTarget(target)))
                 .ToArray();
+            // The full report starts its time axis at the first sample when the app ran for less than the window.
+            long sinceMs = fullReport
+                ? PingTimeAxis.ActualStart(series.Select(s => s.Samples), windowStartMs, nowMs)
+                : windowStartMs;
 
             IReadOnlyList<PingVpnChange> vpnChanges = _vpnTransitions.GetChanges();
             (IReadOnlyList<IReadOnlyList<WifiSignalPoint>> reportWifiSegments, int? reportLiveWifi, _) =
@@ -1057,13 +1063,13 @@ public sealed partial class PingTracerPage : Page
 
             InMemoryRandomAccessStream png;
             string fileName;
-            if (_reportContent == PingReportContent.Full)
+            if (fullReport)
             {
-                FullReport fullReport = FullReportBuilder.Build(reportInput, loc, culture);
-                fileName = fullReport.FileName;
+                FullReport fullReportData = FullReportBuilder.Build(reportInput, loc, culture);
+                fileName = fullReportData.FileName;
                 png = await FullReportImage.RenderPngAsync(
                     ReportHost,
-                    fullReport,
+                    fullReportData,
                     scene,
                     isDark,
                     cap => FullReportBuilder.Build(reportInput, loc, culture, maxEventRowsOverride: cap));
@@ -1109,6 +1115,24 @@ public sealed partial class PingTracerPage : Page
         {
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(mainWindow));
         }
+    }
+
+    /// <summary>Host name only (no IP); a target that is a bare IP keeps its IP.</summary>
+    private static string HostOnlyName(PingMonTargetStatus target)
+    {
+        if (!string.IsNullOrWhiteSpace(target.Name))
+        {
+            return target.Name;
+        }
+
+        string display = target.Display;
+        int bracket = display.IndexOf(" [", StringComparison.Ordinal);
+        if (bracket > 0)
+        {
+            display = display[..bracket];
+        }
+
+        return string.IsNullOrWhiteSpace(display) ? target.Id : display;
     }
 
     private static string FormatMs(double value) =>
