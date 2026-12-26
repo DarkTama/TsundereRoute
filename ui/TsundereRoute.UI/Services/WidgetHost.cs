@@ -15,6 +15,9 @@ public sealed class WidgetHost
 
     public bool IsOpen { get; private set; }
 
+    /// <summary>Raised after the widget closed (hidden by the user, or its window closed).</summary>
+    public event Action? Closed;
+
     public void AttachServices(AppServices services)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
@@ -82,6 +85,7 @@ public sealed class WidgetHost
         {
             PersistClosedState();
             IsOpen = false;
+            Closed?.Invoke();
             return;
         }
 
@@ -101,6 +105,7 @@ public sealed class WidgetHost
         }
 
         IsOpen = false;
+        Closed?.Invoke();
     }
 
     /// <summary>Closes the widget on app exit, remembering that it was open.</summary>
@@ -136,6 +141,7 @@ public sealed class WidgetHost
         }
 
         IsOpen = false;
+        Closed?.Invoke();
     }
 
     private void PersistClosedState()

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
-    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <!-- Plain net10.0-windows (no Windows SDK projection) so the NativeAOT tray can reference it. -->
+    <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>TsundereRoute.UI.Core</RootNamespace>
     <AssemblyName>TsundereRoute.UI.Core</AssemblyName>
     <Nullable>enable</Nullable>

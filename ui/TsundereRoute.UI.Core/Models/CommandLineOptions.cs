@@ -6,16 +6,21 @@ public enum LaunchAction
 {
     ShowMainWindow,
     ToggleWidget,
-    /// <summary>Start hidden: tray icon only.</summary>
-    TrayOnly
+    /// <summary>Start with no window: only brings the widget back if it was open (legacy sign-in entry).</summary>
+    TrayOnly,
+    /// <summary>Close the UI cleanly (the tray's Quit).</summary>
+    Quit,
+    /// <summary>Open the widget only if it was open last session, no main window.</summary>
+    RestoreWidget
 }
 
-public sealed record CommandLineOptions(LaunchAction Action, string? Page = null)
+public sealed record CommandLineOptions(LaunchAction Action, string? Page = null, bool InstallUpdate = false)
 {
     public static CommandLineOptions Parse(IReadOnlyList<string> args)
     {
         LaunchAction action = LaunchAction.ShowMainWindow;
         string? page = null;
+        bool installUpdate = false;
 
         for (int i = 0; i < args.Count; i++)
         {
@@ -28,6 +33,27 @@ public sealed record CommandLineOptions(LaunchAction Action, string? Page = null
             if (arg.Equals("--widget", StringComparison.OrdinalIgnoreCase))
             {
                 action = LaunchAction.ToggleWidget;
+                continue;
+            }
+
+            if (arg.Equals("--quit", StringComparison.OrdinalIgnoreCase))
+            {
+                action = LaunchAction.Quit;
+                continue;
+            }
+
+            if (arg.Equals("--restore-widget", StringComparison.OrdinalIgnoreCase))
+            {
+                action = LaunchAction.RestoreWidget;
+                continue;
+            }
+
+            // Opens the About page and starts the download-and-install flow there.
+            if (arg.Equals("--install-update", StringComparison.OrdinalIgnoreCase))
+            {
+                action = LaunchAction.ShowMainWindow;
+                page = "about";
+                installUpdate = true;
                 continue;
             }
 
@@ -64,7 +90,7 @@ public sealed record CommandLineOptions(LaunchAction Action, string? Page = null
             }
         }
 
-        return new CommandLineOptions(action, page);
+        return new CommandLineOptions(action, page, installUpdate);
     }
 
     public static CommandLineOptions ParseArgumentString(string? argumentString)

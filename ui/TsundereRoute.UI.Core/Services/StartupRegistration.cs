@@ -26,8 +26,13 @@ public sealed class StartupRegistration
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
-        Command = $"\"{executablePath}\" --tray";
+        Command = CommandFor(executablePath);
     }
+
+    /// <summary>The Run value for a tray executable.</summary>
+    public static string CommandFor(string executablePath) => $"\"{executablePath}\" --tray";
+
+    public static StartupRegistration ForTray(string trayExePath) => new(new RegistryRunKeyStore(), trayExePath);
 
     public static StartupRegistration ForCurrentProcess() =>
         new(new RegistryRunKeyStore(), Environment.ProcessPath ?? throw new InvalidOperationException("Process path is unknown."));

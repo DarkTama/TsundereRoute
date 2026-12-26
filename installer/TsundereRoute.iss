@@ -14,6 +14,7 @@
 #define AppPublisher "DarkTama"
 #define AppExeName "TsundereRoute.exe"
 #define UIExeName "TsundereRoute.UI.exe"
+#define TrayExeName "TsundereRoute.Tray.exe"
 
 [Setup]
 AppId={{8E6D4B7A-3C29-4F92-9A51-7D2F5E1C8A4B}
@@ -84,10 +85,10 @@ Root: HKLM; Subkey: "Software\Classes\tsundereroute"; Flags: deletekey
 Root: HKCU; Subkey: "Software\Classes\tsundereroute"; Flags: deletekey
 
 [Run]
-Filename: "{app}\ui\{#UIExeName}"; Parameters: "--autostart register"; Tasks: autostart; Flags: runasoriginaluser runhidden waituntilterminated
+Filename: "{app}\tray\{#TrayExeName}"; Parameters: "--autostart register"; Tasks: autostart; Flags: runasoriginaluser runhidden waituntilterminated
 Filename: "{app}\ui\{#UIExeName}"; Parameters: "--show"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
-; The in-app updater installs silently; bring the app back (to the tray), not elevated.
-Filename: "{app}\ui\{#UIExeName}"; Parameters: "--tray"; Flags: nowait runasoriginaluser; Check: WizardSilent
+; The in-app updater installs silently; bring the tray back (it restores the widget), not elevated.
+Filename: "{app}\tray\{#TrayExeName}"; Parameters: "--tray"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
 [Code]
 function IsProcessRunning(const ImageName: String): Boolean;
@@ -109,7 +110,9 @@ end;
 procedure StopRunningInstances(const AppDir: String);
 var
   BackendExe: String;
+  TrayExe: String;
   ResultCode: Integer;
+  Waited: Integer;
 begin
   BackendExe := AddBackslash(AppDir) + '{#AppExeName}';
 
@@ -127,6 +130,35 @@ begin
     if IsProcessRunning('{#AppExeName}') then
     begin
       Exec('taskkill.exe', '/F /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      Sleep(500);
+    end;
+  end;
+
+  // The tray goes first: it keeps the UI available, so it must not start one again.
+  // "--quit" is the graceful way (it also closes the UI); then the usual escalation.
+  TrayExe := AddBackslash(AppDir) + 'tray\{#TrayExeName}';
+  if IsProcessRunning('{#TrayExeName}') then
+  begin
+    if FileExists(TrayExe) then
+    begin
+      Exec(TrayExe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      for Waited := 1 to 20 do
+      begin
+        if not IsProcessRunning('{#TrayExeName}') then
+          Break;
+        Sleep(500);
+      end;
+    end;
+
+    if IsProcessRunning('{#TrayExeName}') then
+    begin
+      Exec('taskkill.exe', '/IM {#TrayExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      Sleep(1000);
+    end;
+
+    if IsProcessRunning('{#TrayExeName}') then
+    begin
+      Exec('taskkill.exe', '/F /IM {#TrayExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
       Sleep(500);
     end;
   end;

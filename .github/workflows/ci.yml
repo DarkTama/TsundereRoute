@@ -41,8 +41,19 @@ jobs:
       - name: Go build
         run: go build ./...
 
-      - name: Build UI (Release)
+      - name: Build UI and tray (Release)
         run: dotnet build ui/TsundereRoute.UI.sln -c Release
 
       - name: Test UI
         run: dotnet test ui/TsundereRoute.UI.Tests -c Release
+
+      # NativeAOT needs the Visual Studio C++ tools (present on windows-latest). Warnings,
+      # including trim and AOT analyzer ones, fail the build (TreatWarningsAsErrors).
+      - name: Publish tray (NativeAOT)
+        shell: pwsh
+        run: |
+          dotnet publish ui/TsundereRoute.Tray -c Release -r win-x64 -o "$env:RUNNER_TEMP/tray"
+          if ($LASTEXITCODE -ne 0) { throw "Tray NativeAOT publish failed with exit code $LASTEXITCODE" }
+          $exe = Join-Path $env:RUNNER_TEMP "tray/TsundereRoute.Tray.exe"
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Tray executable missing: $exe" }
+          Write-Host ("Tray exe: {0:N2} MB" -f ((Get-Item -LiteralPath $exe).Length / 1MB))

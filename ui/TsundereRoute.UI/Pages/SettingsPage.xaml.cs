@@ -10,6 +10,7 @@ using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.Services;
 using TsundereRoute.UI.Core.Settings;
+using TsundereRoute.UI.Core.Tray;
 using TsundereRoute.UI.Services;
 using Windows.System;
 
@@ -27,7 +28,8 @@ public sealed partial class SettingsPage : Page
     private bool _isSyncingAutostart;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _wifiRefreshTimer;
     private CancellationTokenSource? _pageCts;
-    private readonly StartupRegistration _startup = StartupRegistration.ForCurrentProcess();
+    private readonly StartupRegistration _startup = StartupRegistration.ForTray(
+        TrayProcessInfo.TrayExeFromUiDirectory(AppContext.BaseDirectory));
 
     public SettingsPage()
     {
@@ -63,7 +65,7 @@ public sealed partial class SettingsPage : Page
         UpdateResponsiveLayout(ActualWidth);
 
         SyncAutostartToggle();
-        HoldFullscreenToggleSwitch.IsOn = _services.Notifications.HoldDuringFullscreen;
+        HoldFullscreenToggleSwitch.IsOn = _services.WindowStateStore.LoadNotificationPreferences().HoldDuringFullscreen;
         AutoUpdateToggleSwitch.IsOn = _services.Updates.AutoCheck;
 
         if (_services.Activity.IsActive)
@@ -124,9 +126,17 @@ public sealed partial class SettingsPage : Page
 
     private void HoldFullscreenToggleSwitch_Toggled(object sender, RoutedEventArgs e)
     {
-        if (_services is not null && HoldFullscreenToggleSwitch.IsOn != _services.Notifications.HoldDuringFullscreen)
+        if (_services is null)
         {
-            _services.Notifications.HoldDuringFullscreen = HoldFullscreenToggleSwitch.IsOn;
+            return;
+        }
+
+        bool wanted = HoldFullscreenToggleSwitch.IsOn;
+        if (wanted != _services.WindowStateStore.LoadNotificationPreferences().HoldDuringFullscreen)
+        {
+            _services.WindowStateStore.UpdateNotificationPreferences(prefs => prefs with { HoldDuringFullscreen = wanted });
+            // The tray shows the toasts, so it must re-read the preference.
+            TrayLink.NotifySettingsChanged();
         }
     }
 
@@ -1313,6 +1323,8 @@ public sealed partial class SettingsPage : Page
             // The widget stays open across a save, so it is told directly.
             App.CurrentApp?.Services.NotifyHighPingLimitSaved((int)_viewModel.HighPingMs);
             App.CurrentApp?.Services.SummaryStore.SetTsundereQuotesEnabled(_viewModel.TsundereQuotes);
+            // Language and quotes also drive the tray's menu and toasts.
+            TrayLink.NotifySettingsChanged();
         }
 
         SyncAllControlsFromViewModel();

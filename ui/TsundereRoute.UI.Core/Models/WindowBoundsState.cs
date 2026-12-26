@@ -42,6 +42,11 @@ public sealed record WindowBoundsState
     [JsonPropertyName("notifications")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NotificationPreferences? Notifications { get; init; }
+
+    /// <summary>The page the main window showed when it was last closed (a page key).</summary>
+    [JsonPropertyName("last_page")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LastPage { get; init; }
 }
 
 public sealed record PingTracerUiState

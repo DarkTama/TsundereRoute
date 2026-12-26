@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using TsundereRoute.UI.Core.Json;
 using TsundereRoute.UI.Core.Models;
 
 namespace TsundereRoute.UI.Core.Services;
@@ -21,11 +22,6 @@ public sealed class RuntimeInfoProvider : IRuntimeInfoProvider
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint StillActive = 259;
     private const int ErrorAccessDenied = 5;
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
 
     private readonly IReadOnlyList<string> _runtimeFilePaths;
     private readonly Func<int, bool> _isProcessAlive;
@@ -148,7 +144,7 @@ public sealed class RuntimeInfoProvider : IRuntimeInfoProvider
             try
             {
                 using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                RuntimeInfo? info = JsonSerializer.Deserialize<RuntimeInfo>(stream, JsonOptions);
+                RuntimeInfo? info = JsonSerializer.Deserialize(stream, CoreJsonContext.Default.RuntimeInfo);
                 return Validate(info);
             }
             catch (IOException) when (attempt < 2)

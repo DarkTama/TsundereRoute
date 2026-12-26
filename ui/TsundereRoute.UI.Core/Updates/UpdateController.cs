@@ -83,6 +83,25 @@ public sealed class UpdateController
     /// <summary>The installer is running; the app must exit so its files can be replaced.</summary>
     public event EventHandler? InstallerStarted;
 
+    /// <summary>
+    /// Re-reads a release another process (the tray's daily check) saved, so a running UI
+    /// can install it without asking GitHub again.
+    /// </summary>
+    public void RefreshFromSavedState()
+    {
+        if (Phase is UpdatePhase.Downloading or UpdatePhase.Installing || Available is not null)
+        {
+            return;
+        }
+
+        ReleaseInfo? saved = _store.LoadUpdateState().Available;
+        if (saved is not null && IsNewer(saved))
+        {
+            Available = saved;
+            Set(UpdatePhase.Available);
+        }
+    }
+
     public static bool IsCheckDue(DateTimeOffset? lastCheck, DateTimeOffset now) =>
         // A time in the future means the clock moved; check again.
         lastCheck is null || lastCheck > now || now - lastCheck >= CheckInterval;
