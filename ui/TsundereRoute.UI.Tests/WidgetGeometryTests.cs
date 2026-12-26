@@ -117,21 +117,21 @@ public sealed class WidgetGeometryTests
         // Ping Tracer stopped (fallback) matches legacy compact and expanded heights.
         Assert.Equal(76.0, WidgetGeometry.CalculateHeightDip(
             isExpanded: false, hasPrimaryHostLabel: false, extraPinnedCount: 0,
-            visibleAlertCount: 0, hasAlertOverflow: false, hasExpandedPingMonStats: false));
-        Assert.Equal(164.0, WidgetGeometry.CalculateHeightDip(
+            visibleAlertCount: 0, hasAlertOverflow: false));
+        Assert.Equal(108.0, WidgetGeometry.CalculateHeightDip(
             isExpanded: true, hasPrimaryHostLabel: false, extraPinnedCount: 0,
-            visibleAlertCount: 0, hasAlertOverflow: false, hasExpandedPingMonStats: false));
+            visibleAlertCount: 0, hasAlertOverflow: false));
 
         // 1 pinned host (main row with label) vs 3 pinned hosts (main + 2 compact rows).
         double onePinned = WidgetGeometry.CalculateHeightDip(
             isExpanded: false, hasPrimaryHostLabel: true, extraPinnedCount: 0,
-            visibleAlertCount: 0, hasAlertOverflow: false, hasExpandedPingMonStats: false);
+            visibleAlertCount: 0, hasAlertOverflow: false);
         double threePinned = WidgetGeometry.CalculateHeightDip(
             isExpanded: false, hasPrimaryHostLabel: true, extraPinnedCount: 2,
-            visibleAlertCount: 0, hasAlertOverflow: false, hasExpandedPingMonStats: false);
+            visibleAlertCount: 0, hasAlertOverflow: false);
         double fourPinned = WidgetGeometry.CalculateHeightDip(
             isExpanded: false, hasPrimaryHostLabel: true, extraPinnedCount: 3,
-            visibleAlertCount: 0, hasAlertOverflow: false, hasExpandedPingMonStats: false);
+            visibleAlertCount: 0, hasAlertOverflow: false);
 
         Assert.Equal(94.0, onePinned);
         Assert.Equal(142.0, threePinned);
@@ -140,19 +140,30 @@ public sealed class WidgetGeometryTests
         // Adding 1 alert, then 3 alerts + overflow increases height monotonically.
         double threePinnedOneAlert = WidgetGeometry.CalculateHeightDip(
             isExpanded: false, hasPrimaryHostLabel: true, extraPinnedCount: 2,
-            visibleAlertCount: 1, hasAlertOverflow: false, hasExpandedPingMonStats: false);
+            visibleAlertCount: 1, hasAlertOverflow: false);
         double threePinnedThreeAlertsOverflow = WidgetGeometry.CalculateHeightDip(
             isExpanded: false, hasPrimaryHostLabel: true, extraPinnedCount: 2,
-            visibleAlertCount: 3, hasAlertOverflow: true, hasExpandedPingMonStats: false);
+            visibleAlertCount: 3, hasAlertOverflow: true);
 
         Assert.Equal(173.0, threePinnedOneAlert);
         Assert.Equal(235.0, threePinnedThreeAlertsOverflow);
 
-        // Expanded mode adds base expanded height + PingMon stats height.
+        // Expanded mode adds the base expanded height; the verdict line adds its measured height.
         double expandedWithStats = WidgetGeometry.CalculateHeightDip(
             isExpanded: true, hasPrimaryHostLabel: true, extraPinnedCount: 2,
-            visibleAlertCount: 1, hasAlertOverflow: false, hasExpandedPingMonStats: true);
-        Assert.Equal(threePinnedOneAlert + WidgetGeometry.ExpandedSectionBaseHeightDip + WidgetGeometry.ExpandedSectionPingMonStatsHeightDip, expandedWithStats);
+            visibleAlertCount: 1, hasAlertOverflow: false);
+        Assert.Equal(threePinnedOneAlert + WidgetGeometry.ExpandedSectionBaseHeightDip, expandedWithStats);
+
+        double withVerdict = WidgetGeometry.CalculateHeightDip(
+            isExpanded: true, hasPrimaryHostLabel: true, extraPinnedCount: 2,
+            visibleAlertCount: 1, hasAlertOverflow: false, verdictLineHeightDip: 47.0);
+        Assert.Equal(expandedWithStats + 47.0, withVerdict);
+
+        // The verdict line is an expanded-only element.
+        double compactWithVerdict = WidgetGeometry.CalculateHeightDip(
+            isExpanded: false, hasPrimaryHostLabel: true, extraPinnedCount: 2,
+            visibleAlertCount: 1, hasAlertOverflow: false, verdictLineHeightDip: 47.0);
+        Assert.Equal(threePinnedOneAlert, compactWithVerdict);
     }
 
     [Fact]

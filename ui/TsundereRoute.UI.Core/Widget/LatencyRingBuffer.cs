@@ -9,6 +9,7 @@ public sealed class LatencyRingBuffer
     public const int DefaultCapacity = 60;
 
     private readonly double?[] _buffer;
+    private readonly long[] _timestamps;
     private int _head;
     private int _count;
 
@@ -20,6 +21,7 @@ public sealed class LatencyRingBuffer
         }
 
         _buffer = new double?[capacity];
+        _timestamps = new long[capacity];
     }
 
     public int Capacity => _buffer.Length;
@@ -28,10 +30,12 @@ public sealed class LatencyRingBuffer
 
     public bool IsEmpty => _count == 0;
 
-    public void Push(double? latencyMs)
+    /// <summary>Adds a sample; <paramref name="timestampUnixMs"/> (0 when unknown) feeds the hover tooltip.</summary>
+    public void Push(double? latencyMs, long timestampUnixMs = 0)
     {
         double? normalized = Normalize(latencyMs);
         _buffer[_head] = normalized;
+        _timestamps[_head] = timestampUnixMs;
         _head = (_head + 1) % _buffer.Length;
         if (_count < _buffer.Length)
         {
@@ -42,6 +46,7 @@ public sealed class LatencyRingBuffer
     public void Clear()
     {
         Array.Clear(_buffer);
+        Array.Clear(_timestamps);
         _head = 0;
         _count = 0;
     }
@@ -58,6 +63,18 @@ public sealed class LatencyRingBuffer
             int start = (_head - _count + _buffer.Length) % _buffer.Length;
             return _buffer[(start + index) % _buffer.Length];
         }
+    }
+
+    /// <summary>Unix ms timestamp of the sample at <paramref name="index"/> (oldest first); 0 when unknown.</summary>
+    public long GetTimestamp(int index)
+    {
+        if (index < 0 || index >= _count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+
+        int start = (_head - _count + _buffer.Length) % _buffer.Length;
+        return _timestamps[(start + index) % _buffer.Length];
     }
 
     public IReadOnlyList<double?> Snapshot()

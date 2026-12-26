@@ -26,8 +26,7 @@ public static class WidgetGeometry
     public const double AlertSectionHeaderHeightDip = 11.0;
     public const double AlertRowHeightDip = 20.0;
     public const double AlertOverflowRowHeightDip = 18.0;
-    public const double ExpandedSectionBaseHeightDip = 88.0;
-    public const double ExpandedSectionPingMonStatsHeightDip = 22.0;
+    public const double ExpandedSectionBaseHeightDip = 32.0;
 
     public static double CalculateHeightDip(
         bool isExpanded,
@@ -35,7 +34,7 @@ public static class WidgetGeometry
         int extraPinnedCount,
         int visibleAlertCount,
         bool hasAlertOverflow,
-        bool hasExpandedPingMonStats)
+        double verdictLineHeightDip = 0.0)
     {
         double height = BaseCompactHeightDip;
 
@@ -67,11 +66,7 @@ public static class WidgetGeometry
 
         if (isExpanded)
         {
-            height += ExpandedSectionBaseHeightDip;
-            if (hasExpandedPingMonStats)
-            {
-                height += ExpandedSectionPingMonStatsHeightDip;
-            }
+            height += ExpandedSectionBaseHeightDip + Math.Max(0.0, verdictLineHeightDip);
         }
 
         return height;

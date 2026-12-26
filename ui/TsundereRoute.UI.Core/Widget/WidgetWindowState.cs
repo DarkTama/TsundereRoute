@@ -22,6 +22,10 @@ public sealed record WidgetWindowState
     [JsonPropertyName("is_locked")]
     public bool IsLocked { get; init; }
 
+    /// <summary>Step aside while a fullscreen app is on the widget's monitor. Off by default.</summary>
+    [JsonPropertyName("hide_in_fullscreen")]
+    public bool HideInFullscreen { get; init; }
+
     [JsonPropertyName("is_open")]
     public bool IsOpen { get; init; }
 

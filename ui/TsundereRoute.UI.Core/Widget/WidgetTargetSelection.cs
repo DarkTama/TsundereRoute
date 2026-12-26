@@ -61,6 +61,24 @@ public static class WidgetTargetSelection
         return target.Id.Trim();
     }
 
+    /// <summary>
+    /// Host to hand to traceroute: the IP for the gateway (its name is just "gateway"),
+    /// otherwise the host name, falling back to the IP.
+    /// </summary>
+    public static string GetTraceHost(PingMonTargetStatus target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        string ip = target.Ip?.Trim() ?? string.Empty;
+        if (IsGatewayTarget(target) && ip.Length > 0)
+        {
+            return ip;
+        }
+
+        string name = target.Name?.Trim() ?? string.Empty;
+        return name.Length > 0 ? name : (ip.Length > 0 ? ip : target.Id.Trim());
+    }
+
     public static PingMonTargetStatus? SelectDefaultTarget(IReadOnlyList<PingMonTargetStatus> targets)
     {
         ArgumentNullException.ThrowIfNull(targets);
