@@ -173,7 +173,7 @@ public sealed partial class PingLatencyChart : UserControl
                 : null);
         if (showWifiLane && latestWifiPct.HasValue)
         {
-            WifiSignalValueText.Text = string.Format(CultureInfo.CurrentCulture, "{0}%", latestWifiPct.Value);
+            WifiSignalValueText.Text = string.Format(AppCulture.For(_localizer), "{0}%", latestWifiPct.Value);
             WifiSignalValueBadge.Visibility = Visibility.Visible;
         }
         else
@@ -203,8 +203,8 @@ public sealed partial class PingLatencyChart : UserControl
                 _nowMs,
                 _intervalMs,
                 _highPingMs,
-                string.Format(CultureInfo.CurrentCulture, _localizer["PingTracer.Chart.Limit"], _highPingMs),
-                CultureInfo.CurrentCulture,
+                string.Format(AppCulture.For(_localizer), _localizer["PingTracer.Chart.Limit"], _highPingMs),
+                AppCulture.For(_localizer),
                 _wifiSignalSegments,
                 latestWifiPct,
                 _vpnMarkers,
@@ -212,7 +212,7 @@ public sealed partial class PingLatencyChart : UserControl
                 cluster => PingVpnMarkers.FormatClusterLabel(cluster, loc),
                 _viewMode,
                 _focusedId,
-                string.Format(CultureInfo.CurrentCulture, _localizer["PingTracer.Chart.LimitAbove"], _highPingMs));
+                string.Format(AppCulture.For(_localizer), _localizer["PingTracer.Chart.LimitAbove"], _highPingMs));
             PingChartStyle style = new(
                 Resource("DividerStrokeColorDefaultBrush"),
                 Resource("TextFillColorSecondaryBrush"),
@@ -320,13 +320,13 @@ public sealed partial class PingLatencyChart : UserControl
             if (item is not null)
             {
                 lines.Add((null, string.Format(
-                    CultureInfo.CurrentCulture,
+                    AppCulture.For(_localizer),
                     _localizer["PingTracer.Chart.StripTime"],
-                    PingTimeAxis.FormatClock(item.StartMs, CultureInfo.CurrentCulture),
-                    PingTimeAxis.FormatClock(item.EndMs, CultureInfo.CurrentCulture),
+                    PingTimeAxis.FormatClock(item.StartMs, AppCulture.For(_localizer)),
+                    PingTimeAxis.FormatClock(item.EndMs, AppCulture.For(_localizer)),
                     item.Seconds)));
                 lines.Add((null, string.Format(
-                    CultureInfo.CurrentCulture,
+                    AppCulture.For(_localizer),
                     _localizer["PingTracer.Chart.StripHosts"],
                     string.Join(", ", item.Hosts))));
             }
@@ -349,12 +349,12 @@ public sealed partial class PingLatencyChart : UserControl
                     Crosshair.Y1 = 0;
                     Crosshair.Y2 = PlotCanvas.ActualHeight;
                     Crosshair.Visibility = Visibility.Visible;
-                    lines.Add((null, PingTimeAxis.FormatClock(pointerMs, CultureInfo.CurrentCulture)));
+                    lines.Add((null, PingTimeAxis.FormatClock(pointerMs, AppCulture.For(_localizer))));
                     foreach (PingHoverRow row in rows)
                     {
                         ChartTargetSeries? owner = _series.FirstOrDefault(t => t.Id == row.TargetId);
                         string value = row.LatencyMs is double ms
-                            ? ms.ToString("0.#", CultureInfo.CurrentCulture) + " ms"
+                            ? ms.ToString("0.#", AppCulture.For(_localizer)) + " ms"
                             : _localizer["PingTracer.Chart.HoverRto"];
                         lines.Add((owner is null ? null : new SolidColorBrush(owner.Color), $"{row.Host}: {value}"));
                     }
@@ -363,7 +363,7 @@ public sealed partial class PingLatencyChart : UserControl
 
             foreach (PingChartHit hit in _hits.Where(h => DistanceToSegment(pointer, h.From, h.To) <= HitDistance))
             {
-                lines.Add((null, string.Format(CultureInfo.CurrentCulture, _localizer["PingTracer.Chart.Tooltip"], hit.Host, hit.Seconds)));
+                lines.Add((null, string.Format(AppCulture.For(_localizer), _localizer["PingTracer.Chart.Tooltip"], hit.Host, hit.Seconds)));
             }
 
             if (_renderedVpnClusters.Count > 0 && plotWidth >= 10)
@@ -374,7 +374,7 @@ public sealed partial class PingLatencyChart : UserControl
                     if (Math.Abs(pointer.X - x) <= HitDistance)
                     {
                         lines.AddRange(PingVpnMarkers
-                            .FormatClusterTooltipLines(cluster, _localizer, CultureInfo.CurrentCulture)
+                            .FormatClusterTooltipLines(cluster, _localizer, AppCulture.For(_localizer))
                             .Select(l => ((Brush?)null, l)));
                     }
                 }
@@ -390,9 +390,9 @@ public sealed partial class PingLatencyChart : UserControl
             WifiSignalPoint? nearest = WifiSignalSeries.FindNearestPoint(_wifiSignalSegments, pointerMs, maxDistMs);
             if (nearest.HasValue)
             {
-                string clock = PingTimeAxis.FormatClock(nearest.Value.TimestampMs, CultureInfo.CurrentCulture);
+                string clock = PingTimeAxis.FormatClock(nearest.Value.TimestampMs, AppCulture.For(_localizer));
                 lines.Add((null, string.Format(
-                    CultureInfo.CurrentCulture,
+                    AppCulture.For(_localizer),
                     _localizer["PingTracer.Chart.WifiSignalTooltip"],
                     clock,
                     (int)Math.Round(nearest.Value.SignalPercent))));
@@ -480,7 +480,7 @@ public sealed partial class PingLatencyChart : UserControl
             int externalCount = _series.Count(t => !t.IsGateway);
             items.Add(LegendItem(
                 new Border { Width = 14, Height = 2, Background = primaryText },
-                string.Format(CultureInfo.CurrentCulture, loc["Report.Full.MedianLegend"], externalCount),
+                string.Format(AppCulture.For(loc), loc["Report.Full.MedianLegend"], externalCount),
                 secondaryText));
             items.Add(LegendItem(
                 new Border { Width = 14, Height = 8, Background = secondaryText, Opacity = 0.35 },
@@ -495,7 +495,7 @@ public sealed partial class PingLatencyChart : UserControl
                     ? (int)Math.Round(latest)
                     : null);
             string wifiLabel = pct.HasValue
-                ? string.Format(CultureInfo.CurrentCulture, loc["PingTracer.Chart.WifiSignalValue"], pct.Value)
+                ? string.Format(AppCulture.For(loc), loc["PingTracer.Chart.WifiSignalValue"], pct.Value)
                 : loc["PingTracer.Chart.WifiSignal"];
             items.Add(LegendItem(CreateSignalAreaMarker(wifiBrush), wifiLabel, secondaryText));
         }

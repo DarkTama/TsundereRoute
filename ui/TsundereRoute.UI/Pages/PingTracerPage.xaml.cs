@@ -39,6 +39,17 @@ public sealed class PingStatsRow : PingStatsRowModel
         _swatchBrush = brushResolver(snapshot.ColorIndex);
     }
 
+    public Visibility IpVisibility => string.IsNullOrEmpty(IpText) ? Visibility.Collapsed : Visibility.Visible;
+
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName == nameof(IpText))
+        {
+            OnPropertyChanged(nameof(IpVisibility));
+        }
+    }
+
     public Brush SwatchBrush
     {
         get => _swatchBrush;
@@ -614,6 +625,7 @@ public sealed partial class PingTracerPage : Page
         }
 
         var loc = _services.Localizer;
+        CultureInfo culture = AppCulture.For(loc);
         long nowMs = _currentStatus?.NowMs > 0
             ? _currentStatus.NowMs
             : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -630,6 +642,7 @@ public sealed partial class PingTracerPage : Page
             IReadOnlyList<PingSamplePoint> windowSamples = _seriesBuffer.GetSamples(target.Id, sinceMs);
 
             string displayName = string.IsNullOrWhiteSpace(target.Display) ? target.Id : target.Display;
+            string tableName = TargetHostNames.HostOnly(target);
             chartSeries.Add(new ChartTargetSeries(target.Id, displayName, color, windowSamples, IsGatewayTarget(target)));
 
             ComputedPingStats stats = windowSamples.Count > 0
@@ -648,14 +661,15 @@ public sealed partial class PingTracerPage : Page
             statsSnapshots.Add(new PingStatsRowSnapshot(
                 Id: target.Id,
                 ColorIndex: i,
-                DisplayName: displayName,
-                CurrentText: FormatMs(stats.CurrentMs),
-                AvgText: FormatMs(stats.AvgMs),
-                MinText: FormatMs(stats.MinMs),
-                MaxText: FormatMs(stats.MaxMs),
-                JitterText: FormatMs(stats.JitterMs),
-                LossText: $"{stats.LossPct.ToString("0.0", CultureInfo.CurrentCulture)}%",
-                RemoveAutomationName: $"{loc["PingTracer.Action.RemoveTarget"]} {displayName}"));
+                DisplayName: tableName,
+                CurrentText: FormatMs(culture, stats.CurrentMs),
+                AvgText: FormatMs(culture, stats.AvgMs),
+                MinText: FormatMs(culture, stats.MinMs),
+                MaxText: FormatMs(culture, stats.MaxMs),
+                JitterText: FormatMs(culture, stats.JitterMs),
+                LossText: $"{stats.LossPct.ToString("0.0", culture)}%",
+                RemoveAutomationName: $"{loc["PingTracer.Action.RemoveTarget"]} {displayName}",
+                IpText: TargetHostNames.SecondaryIp(target) ?? string.Empty));
         }
 
         _statsTable.Update(statsSnapshots);
@@ -835,7 +849,7 @@ public sealed partial class PingTracerPage : Page
         }
 
         var loc = _services.Localizer;
-        CultureInfo culture = CultureInfo.CurrentCulture;
+        CultureInfo culture = AppCulture.For(loc);
         string Text(string key, params object[] args) => string.Format(culture, loc[key], args);
         string Clock(long ms) => PingTimeAxis.FormatClock(ms, culture);
 
@@ -1011,7 +1025,7 @@ public sealed partial class PingTracerPage : Page
             ChartTargetSeries[] series = targets
                 .Select((target, i) => new ChartTargetSeries(
                     target.Id,
-                    fullReport ? HostOnlyName(target) : (string.IsNullOrWhiteSpace(target.Display) ? target.Id : target.Display),
+                    fullReport ? TargetHostNames.HostOnly(target) : (string.IsNullOrWhiteSpace(target.Display) ? target.Id : target.Display),
                     PingLatencyChart.ToColor(PingChartPalette.GetColorForIndex(i, isDark)),
                     _seriesBuffer.GetSamples(target.Id, windowStartMs).ToArray(),
                     IsGatewayTarget(target)))
@@ -1097,7 +1111,7 @@ public sealed partial class PingTracerPage : Page
         {
             Debug.WriteLine(ImageExportHelpers.FormatExceptionDiagnostic(ex));
             ShowError(string.Format(
-                CultureInfo.CurrentCulture,
+                AppCulture.For(loc),
                 loc["PingTracer.Image.Failed"],
                 ImageExportHelpers.FormatExceptionMessage(ex)));
         }
@@ -1117,26 +1131,8 @@ public sealed partial class PingTracerPage : Page
         }
     }
 
-    /// <summary>Host name only (no IP); a target that is a bare IP keeps its IP.</summary>
-    private static string HostOnlyName(PingMonTargetStatus target)
-    {
-        if (!string.IsNullOrWhiteSpace(target.Name))
-        {
-            return target.Name;
-        }
-
-        string display = target.Display;
-        int bracket = display.IndexOf(" [", StringComparison.Ordinal);
-        if (bracket > 0)
-        {
-            display = display[..bracket];
-        }
-
-        return string.IsNullOrWhiteSpace(display) ? target.Id : display;
-    }
-
-    private static string FormatMs(double value) =>
-        value >= 0 ? $"{value.ToString("0.0", CultureInfo.CurrentCulture)} ms" : "--";
+    private static string FormatMs(CultureInfo culture, double value) =>
+        value >= 0 ? $"{value.ToString("0.0", culture)} ms" : "--";
 
     private void ShowError(string message)
     {

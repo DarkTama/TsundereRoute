@@ -18,6 +18,7 @@ using TsundereRoute.UI.Core.Dashboard;
 using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.Services;
+using TsundereRoute.UI.Core.PingTracer;
 using TsundereRoute.UI.Core.Widget;
 using TsundereRoute.UI.Helpers;
 using TsundereRoute.UI.Services;
@@ -2016,7 +2017,8 @@ public sealed partial class WidgetWindow : Window
     {
         if (HasVisiblePrimaryHostLabel())
         {
-            PrimaryHostLabelText.Text = WidgetTargetSelection.FormatTargetLabel(_activePinnedTargets[0]);
+            PrimaryHostLabelText.Text = TargetHostNames.HostOnly(_activePinnedTargets[0]);
+            ToolTipService.SetToolTip(PrimaryHostLabelText, WidgetTargetSelection.FormatTargetLabel(_activePinnedTargets[0]));
             PrimaryHostLabelText.Visibility = Visibility.Visible;
         }
         else
@@ -2091,7 +2093,8 @@ public sealed partial class WidgetWindow : Window
         for (int desiredIdx = 0; desiredIdx < desiredCount; desiredIdx++)
         {
             PingMonTargetStatus target = _activePinnedTargets[desiredIdx + 1];
-            string displayName = WidgetTargetSelection.FormatTargetLabel(target);
+            string displayName = TargetHostNames.HostOnly(target);
+            string fullLabel = WidgetTargetSelection.FormatTargetLabel(target);
             (string latencyText, bool isTimeout) = WidgetPresentation.FormatCompactTargetLatency(
                 target,
                 unit,
@@ -2126,18 +2129,18 @@ public sealed partial class WidgetWindow : Window
             int existingIdx = FindPinnedRowIndex(target.Id);
             if (existingIdx == desiredIdx)
             {
-                _pinnedRows[existingIdx].Update(displayName, latencyText, dotBrush, latencyBrush);
+                _pinnedRows[existingIdx].Update(displayName, latencyText, dotBrush, latencyBrush, fullLabel);
             }
             else if (existingIdx >= 0)
             {
                 _pinnedRows.Move(existingIdx, desiredIdx);
-                _pinnedRows[desiredIdx].Update(displayName, latencyText, dotBrush, latencyBrush);
+                _pinnedRows[desiredIdx].Update(displayName, latencyText, dotBrush, latencyBrush, fullLabel);
             }
             else
             {
                 _pinnedRows.Insert(
                     desiredIdx,
-                    new WidgetPinnedRowViewModel(target.Id, displayName, latencyText, dotBrush, latencyBrush));
+                    new WidgetPinnedRowViewModel(target.Id, displayName, latencyText, dotBrush, latencyBrush, fullLabel));
             }
         }
 

@@ -13,7 +13,8 @@ public sealed record PingStatsRowSnapshot(
     string MaxText,
     string JitterText,
     string LossText,
-    string RemoveAutomationName);
+    string RemoveAutomationName,
+    string IpText = "");
 
 public partial class PingStatsRowModel : ObservableObject
 {
@@ -30,6 +31,7 @@ public partial class PingStatsRowModel : ObservableObject
         _jitterText = snapshot.JitterText;
         _lossText = snapshot.LossText;
         _removeAutomationName = snapshot.RemoveAutomationName;
+        _ipText = snapshot.IpText;
     }
 
     public string Id { get; }
@@ -61,6 +63,10 @@ public partial class PingStatsRowModel : ObservableObject
     [ObservableProperty]
     private string _removeAutomationName;
 
+    /// <summary>The IP shown under the host name; empty when there is none to show.</summary>
+    [ObservableProperty]
+    private string _ipText;
+
     public virtual void Apply(PingStatsRowSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -73,6 +79,7 @@ public partial class PingStatsRowModel : ObservableObject
         JitterText = snapshot.JitterText;
         LossText = snapshot.LossText;
         RemoveAutomationName = snapshot.RemoveAutomationName;
+        IpText = snapshot.IpText;
     }
 }
 

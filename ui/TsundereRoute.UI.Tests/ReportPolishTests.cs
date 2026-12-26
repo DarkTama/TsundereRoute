@@ -110,7 +110,7 @@ public class ReportPolishTests
     {
         Assert.Equal("1.4", 1.4.ToString("0.0", AppCulture.For("en")));
         Assert.Equal("1,4", 1.4.ToString("0.0", AppCulture.For("id")));
-        Assert.Equal("1.4", 1.4.ToString("0.0", AppCulture.For(null)));
+        Assert.Equal("1.4", 1.4.ToString("0.0", AppCulture.For((string?)null)));
     }
 
     [Fact]

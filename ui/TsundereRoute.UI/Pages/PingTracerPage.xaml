@@ -361,19 +361,37 @@
                                             <ColumnDefinition Width="36" />
                                         </Grid.ColumnDefinitions>
 
-                                        <Ellipse
+                                        <StackPanel
                                             Grid.Column="0"
-                                            Width="10"
-                                            Height="10"
-                                            Fill="{Binding SwatchBrush}"
-                                            VerticalAlignment="Center" />
-
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            Text="{Binding DisplayName}"
-                                            Style="{StaticResource BodyStrongTextBlockStyle}"
-                                            TextTrimming="CharacterEllipsis"
-                                            VerticalAlignment="Center" />
+                                            Grid.ColumnSpan="2"
+                                            Spacing="0"
+                                            VerticalAlignment="Center">
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="16" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Ellipse
+                                                    Grid.Column="0"
+                                                    Width="10"
+                                                    Height="10"
+                                                    Fill="{Binding SwatchBrush}"
+                                                    VerticalAlignment="Center" />
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    Text="{Binding DisplayName}"
+                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    VerticalAlignment="Center" />
+                                            </Grid>
+                                            <TextBlock
+                                                Margin="22,0,0,0"
+                                                Text="{Binding IpText}"
+                                                Visibility="{Binding IpVisibility}"
+                                                FontSize="11"
+                                                TextTrimming="CharacterEllipsis"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
 
                                         <TextBlock Grid.Column="2" Text="{Binding CurrentText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                         <TextBlock Grid.Column="3" Text="{Binding AvgText}" Style="{StaticResource BodyTextBlockStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />

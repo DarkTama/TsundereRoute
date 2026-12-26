@@ -169,9 +169,9 @@ public static class PingVpnMarkers
     public static string FormatMarkerLabel(PingVpnMarker marker, ILocalizer localizer) =>
         marker.Kind switch
         {
-            PingVpnMarkerKind.Connected => string.Format(CultureInfo.CurrentCulture, localizer["PingTracer.Chart.VpnOn"], marker.ToVpn),
+            PingVpnMarkerKind.Connected => string.Format(AppCulture.For(localizer), localizer["PingTracer.Chart.VpnOn"], marker.ToVpn),
             PingVpnMarkerKind.Disconnected => localizer["PingTracer.Chart.VpnOff"],
-            PingVpnMarkerKind.Switched => string.Format(CultureInfo.CurrentCulture, localizer["PingTracer.Chart.VpnSwitch"], marker.FromVpn, marker.ToVpn),
+            PingVpnMarkerKind.Switched => string.Format(AppCulture.For(localizer), localizer["PingTracer.Chart.VpnSwitch"], marker.FromVpn, marker.ToVpn),
             _ => marker.ToVpn
         };
 
@@ -186,15 +186,15 @@ public static class PingVpnMarkers
         string finalState = string.IsNullOrEmpty(lastVpn)
             ? localizer["PingTracer.Chart.VpnStateOff"]
             : lastVpn;
-        return string.Format(CultureInfo.CurrentCulture, localizer["PingTracer.Chart.VpnCluster"], cluster.Items.Count, finalState);
+        return string.Format(AppCulture.For(localizer), localizer["PingTracer.Chart.VpnCluster"], cluster.Items.Count, finalState);
     }
 
     public static string FormatEventDescription(PingVpnMarker marker, ILocalizer localizer) =>
         marker.Kind switch
         {
-            PingVpnMarkerKind.Connected => string.Format(CultureInfo.CurrentCulture, localizer["PingTracer.VpnEvents.Connected"], marker.ToVpn),
+            PingVpnMarkerKind.Connected => string.Format(AppCulture.For(localizer), localizer["PingTracer.VpnEvents.Connected"], marker.ToVpn),
             PingVpnMarkerKind.Disconnected => localizer["PingTracer.VpnEvents.Disconnected"],
-            PingVpnMarkerKind.Switched => string.Format(CultureInfo.CurrentCulture, localizer["PingTracer.VpnEvents.Switched"], marker.FromVpn, marker.ToVpn),
+            PingVpnMarkerKind.Switched => string.Format(AppCulture.For(localizer), localizer["PingTracer.VpnEvents.Switched"], marker.FromVpn, marker.ToVpn),
             _ => marker.ToVpn
         };
 

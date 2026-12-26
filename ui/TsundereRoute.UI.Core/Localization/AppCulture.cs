@@ -12,4 +12,6 @@ public static class AppCulture
         string.Equals(language, "id", StringComparison.OrdinalIgnoreCase)
             ? CultureInfo.GetCultureInfo("id-ID")
             : CultureInfo.GetCultureInfo("en-US");
+
+    public static CultureInfo For(ILocalizer localizer) => For(localizer.CurrentLanguage);
 }

@@ -372,7 +372,7 @@
                                 HorizontalContentAlignment="Stretch"
                                 Tag="{x:Bind TargetId}"
                                 Click="PinnedRow_Click">
-                                <Grid>
+                                <Grid ToolTipService.ToolTip="{x:Bind TooltipText, Mode=OneWay}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
