@@ -61,13 +61,17 @@ public sealed record LatencyReport(
     IReadOnlyList<ReportHostRtoRow>? HostSummaryRows = null,
     string? HostSummaryMoreNote = null,
     string? MinorEventsNote = null,
-    ReportDetailPlan? LayoutPlan = null);
+    ReportDetailPlan? LayoutPlan = null,
+    string? StripLabel = null,
+    string? MedianLegend = null,
+    string? RangeLegend = null);
 
 public static class LatencyReportBuilder
 {
     public const int CanvasSizePx = 1200;
     public const int ChartHeightPx = 260;
     public const int WifiLaneHeightPx = 48;
+    public const int RtoStripHeightPx = 22;
     public const int MaxHostSummaryCap = 5;
     public const int MaxVpnEventsCap = 3;
     public const int MinSignificantEventsCap = 3;
@@ -99,7 +103,7 @@ public static class LatencyReportBuilder
 
     public static int EstimateLegendRows(int targetCount, bool hasWifiLane)
     {
-        // Targets + above-limit + RTO (+ Wi-Fi legend when shown); ~4-5 items fit cleanly per 1120px row.
+        // Targets + above-limit + RTO (+ Wi-Fi legend when shown) + summary median/range; ~4-5 items fit per 1120px row.
         int itemCount = Math.Max(0, targetCount) + 2 + (hasWifiLane ? 1 : 0);
         if (itemCount <= 5)
         {
@@ -129,8 +133,8 @@ public static class LatencyReportBuilder
         int wifiTotalPx = hasWifiLane ? WifiLaneHeightPx + 8 : 0;
 
         // Fixed heights: margins (22+14), header (64), dividers (2), chips (52),
-        // legend (24*rows), chart (290 + wifiTotal + xAxis 26), footer (20), stack gaps (84).
-        int fixedPx = 36 + 64 + 2 + 52 + legendRows * 24 + ChartHeightPx + wifiTotalPx + 26 + 20 + 84;
+        // legend (24*rows), chart (290 + RTO strip 30 + wifiTotal + xAxis 26), footer (20), stack gaps (84).
+        int fixedPx = 36 + 64 + 2 + 52 + legendRows * 24 + ChartHeightPx + RtoStripHeightPx + 8 + wifiTotalPx + 26 + 20 + 84;
 
         // Section chrome inside the detail blocks (titles, dividers, spacing, overflow lines).
         int hostChromePx = targetCount > 0 ? 65 : 0;
@@ -429,6 +433,9 @@ public static class LatencyReportBuilder
             HostSummaryRows: hostSummaryRows,
             HostSummaryMoreNote: hostMoreNote,
             MinorEventsNote: summaryNote,
-            LayoutPlan: plan);
+            LayoutPlan: plan,
+            StripLabel: loc["PingTracer.Chart.StripLabel"],
+            MedianLegend: Text("Report.Full.MedianLegend", input.Targets.Count(t => !t.IsGateway)),
+            RangeLegend: loc["Report.Full.RangeLegend"]);
     }
 }

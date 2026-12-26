@@ -28,6 +28,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <!-- Y-Axis Labels (aligned to PlotCanvas height) -->
@@ -63,6 +64,13 @@
                         Margin="16" />
                     <!-- Kept outside PlotCanvas so the tooltip survives the per-second redraw. -->
                     <Canvas IsHitTestVisible="False">
+                        <Line
+                            x:Name="Crosshair"
+                            Visibility="Collapsed"
+                            StrokeThickness="1"
+                            Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+                            StrokeDashArray="3,3"
+                            Opacity="0.7" />
                         <Border
                             x:Name="HoverTip"
                             Visibility="Collapsed"
@@ -77,10 +85,40 @@
                 </Grid>
             </Border>
 
+            <!-- RTO strip (directly under latency plot, same horizontal bounds) -->
+            <TextBlock
+                x:Name="RtoStripLabel"
+                Grid.Row="1"
+                Grid.Column="0"
+                Margin="0,6,0,0"
+                Width="50"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center"
+                TextAlignment="Right"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+            <Border
+                Grid.Row="1"
+                Grid.Column="1"
+                Margin="0,6,0,0"
+                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="4">
+                <Canvas
+                    x:Name="RtoStripCanvas"
+                    Height="18"
+                    Background="Transparent"
+                    SizeChanged="RtoStripCanvas_SizeChanged"
+                    PointerMoved="RtoStripCanvas_PointerMoved"
+                    PointerExited="RtoStripCanvas_PointerExited" />
+            </Border>
+
             <!-- Wi-Fi Signal Lane (directly under latency plot, same horizontal bounds) -->
             <TextBlock
                 x:Name="WifiSignalLaneLabel"
-                Grid.Row="1"
+                Grid.Row="2"
                 Grid.Column="0"
                 Margin="0,6,0,0"
                 Width="50"
@@ -94,7 +132,7 @@
 
             <Border
                 x:Name="WifiSignalLaneBorder"
-                Grid.Row="1"
+                Grid.Row="2"
                 Grid.Column="1"
                 Margin="0,6,0,0"
                 Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"

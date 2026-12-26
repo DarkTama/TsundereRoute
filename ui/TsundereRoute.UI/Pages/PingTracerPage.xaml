@@ -93,6 +93,27 @@
                                 <TextBlock x:Name="SaveImageButtonText" />
                             </StackPanel>
                         </Button>
+
+                        <DropDownButton
+                            x:Name="ReportContentButton"
+                            VerticalAlignment="Center">
+                            <DropDownButton.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                                    <RadioMenuFlyoutItem
+                                        x:Name="ReportContentFullItem"
+                                        GroupName="ReportContent"
+                                        Click="ReportContentItem_Click" />
+                                    <RadioMenuFlyoutItem
+                                        x:Name="ReportContentScreenItem"
+                                        GroupName="ReportContent"
+                                        Click="ReportContentItem_Click" />
+                                </MenuFlyout>
+                            </DropDownButton.Flyout>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE9D5;" FontSize="14" />
+                                <TextBlock x:Name="ReportContentButtonText" />
+                            </StackPanel>
+                        </DropDownButton>
                     </controls:WrapRow>
                 </Grid>
 
@@ -253,13 +274,25 @@
                                     <TextBlock x:Name="SummaryRtoText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </controls:WrapRow>
                             </StackPanel>
-                            <CheckBox
-                                x:Name="ShowWifiSignalCheckBox"
+                            <StackPanel
                                 Grid.Column="1"
-                                MinWidth="0"
-                                VerticalAlignment="Top"
-                                Visibility="Collapsed"
-                                Click="ShowWifiSignalCheckBox_Click" />
+                                Orientation="Horizontal"
+                                Spacing="12"
+                                VerticalAlignment="Top">
+                                <CheckBox
+                                    x:Name="ShowWifiSignalCheckBox"
+                                    MinWidth="0"
+                                    VerticalAlignment="Top"
+                                    Visibility="Collapsed"
+                                    Click="ShowWifiSignalCheckBox_Click" />
+                                <SelectorBar
+                                    x:Name="ChartViewSelector"
+                                    VerticalAlignment="Top"
+                                    SelectionChanged="ChartViewSelector_SelectionChanged">
+                                    <SelectorBarItem x:Name="ChartViewAllItem" />
+                                    <SelectorBarItem x:Name="ChartViewSummaryItem" />
+                                </SelectorBar>
+                            </StackPanel>
                         </Grid>
                         <controls:PingLatencyChart x:Name="LatencyChart" />
                         <StackPanel x:Name="EventsPanel" Spacing="2" />

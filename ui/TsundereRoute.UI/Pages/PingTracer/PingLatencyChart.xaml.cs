@@ -24,7 +24,9 @@ public sealed partial class PingLatencyChart : UserControl
     private IReadOnlyList<PingVpnMarker> _vpnMarkers = Array.Empty<PingVpnMarker>();
     private IReadOnlyList<PingVpnSpan> _vpnSpans = Array.Empty<PingVpnSpan>();
     private IReadOnlyList<PingVpnCluster> _renderedVpnClusters = Array.Empty<PingVpnCluster>();
-    private IReadOnlyList<PingChartSampleHit> _clippedHits = Array.Empty<PingChartSampleHit>();
+    private IReadOnlyList<PingRtoStripItem> _stripItems = Array.Empty<PingRtoStripItem>();
+    private PingChartViewMode _viewMode = PingChartViewMode.AllLines;
+    private string? _focusedId;
     private IReadOnlyList<PingChartHit> _hits = Array.Empty<PingChartHit>();
     private long _windowMs = 5L * 60L * 1000L;
     private long _nowMs;
@@ -32,7 +34,44 @@ public sealed partial class PingLatencyChart : UserControl
     private double _highPingMs = HighPingThreshold.DefaultMs;
     private ILocalizer? _localizer;
     private Point? _pointer;
-    private bool _pointerInSignalLane;
+    private PointerSource _pointerSource;
+
+    private enum PointerSource
+    {
+        Plot,
+        WifiLane,
+        RtoStrip
+    }
+
+    /// <summary>Raised when the focused host changes from a click on the legend.</summary>
+    public event EventHandler? FocusChanged;
+
+    public PingChartViewMode ViewMode
+    {
+        get => _viewMode;
+        set
+        {
+            if (_viewMode != value)
+            {
+                _viewMode = value;
+                Render();
+            }
+        }
+    }
+
+    /// <summary>The target id drawn thick while the others fade; null when nothing is focused.</summary>
+    public string? FocusedTargetId
+    {
+        get => _focusedId;
+        set
+        {
+            if (!string.Equals(_focusedId, value, StringComparison.Ordinal))
+            {
+                _focusedId = value;
+                Render();
+            }
+        }
+    }
 
     public PingLatencyChart()
     {
@@ -88,15 +127,25 @@ public sealed partial class PingLatencyChart : UserControl
         Render();
     }
 
+    private void RtoStripCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        RtoStripCanvas.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height)
+        };
+        Render();
+    }
+
     private void Render()
     {
         PlotCanvas.Children.Clear();
+        RtoStripCanvas.Children.Clear();
+        _stripItems = Array.Empty<PingRtoStripItem>();
         WifiSignalCanvas.Children.Clear();
         YAxisCanvas.Children.Clear();
         XAxisCanvas.Children.Clear();
         LegendPanel.Children.Clear();
         _hits = Array.Empty<PingChartHit>();
-        _clippedHits = Array.Empty<PingChartSampleHit>();
         _renderedVpnClusters = Array.Empty<PingVpnCluster>();
 
         if (_localizer is null)
@@ -116,6 +165,7 @@ public sealed partial class PingLatencyChart : UserControl
         WifiSignalLaneLabel.Visibility = laneVisibility;
         WifiSignalLaneBorder.Visibility = laneVisibility;
         WifiSignalLaneLabel.Text = _localizer["PingTracer.Chart.WifiSignal"];
+        RtoStripLabel.Text = _localizer["PingTracer.Chart.StripLabel"];
 
         int? latestWifiPct = _currentWifiSignalPercent ??
             (WifiSignalSeries.LatestValue(_wifiSignalSegments) is double latest
@@ -159,7 +209,10 @@ public sealed partial class PingLatencyChart : UserControl
                 latestWifiPct,
                 _vpnMarkers,
                 _vpnSpans,
-                cluster => PingVpnMarkers.FormatClusterLabel(cluster, loc));
+                cluster => PingVpnMarkers.FormatClusterLabel(cluster, loc),
+                _viewMode,
+                _focusedId,
+                string.Format(CultureInfo.CurrentCulture, _localizer["PingTracer.Chart.LimitAbove"], _highPingMs));
             PingChartStyle style = new(
                 Resource("DividerStrokeColorDefaultBrush"),
                 Resource("TextFillColorSecondaryBrush"),
@@ -172,12 +225,15 @@ public sealed partial class PingLatencyChart : UserControl
                 WifiSignalCritical: wifiCritical,
                 VpnMarker: vpnBrush,
                 VpnOffMarker: vpnOffBrush,
-                VpnTint: vpnTint);
+                VpnTint: vpnTint,
+                SummaryMedian: Resource("TextFillColorPrimaryBrush"),
+                SummaryBand: new SolidColorBrush(isDark ? Color.FromArgb(255, 139, 139, 214) : Color.FromArgb(255, 124, 124, 201)));
             List<PingVpnCluster> clusters = [];
-            List<PingChartSampleHit> clipped = [];
-            _hits = PingChartRenderer.Draw(PlotCanvas, YAxisCanvas, XAxisCanvas, width, height, scene, style, clusters, clipped);
+            _hits = PingChartRenderer.Draw(PlotCanvas, YAxisCanvas, XAxisCanvas, width, height, scene, style, clusters);
             _renderedVpnClusters = clusters;
-            _clippedHits = clipped;
+
+            double stripWidth = RtoStripCanvas.ActualWidth >= 10 ? RtoStripCanvas.ActualWidth : width;
+            _stripItems = PingChartRenderer.DrawRtoStrip(RtoStripCanvas, stripWidth, RtoStripCanvas.Height, scene, style);
 
             if (showWifiLane)
             {
@@ -195,13 +251,29 @@ public sealed partial class PingLatencyChart : UserControl
     private void PlotCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         _pointer = e.GetCurrentPoint(PlotCanvas).Position;
-        _pointerInSignalLane = false;
+        _pointerSource = PointerSource.Plot;
         UpdateHoverTip();
     }
 
     private void PlotCanvas_PointerExited(object sender, PointerRoutedEventArgs e)
     {
-        if (!_pointerInSignalLane)
+        if (_pointerSource == PointerSource.Plot)
+        {
+            _pointer = null;
+            UpdateHoverTip();
+        }
+    }
+
+    private void RtoStripCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        _pointer = e.GetCurrentPoint(RtoStripCanvas).Position;
+        _pointerSource = PointerSource.RtoStrip;
+        UpdateHoverTip();
+    }
+
+    private void RtoStripCanvas_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (_pointerSource == PointerSource.RtoStrip)
         {
             _pointer = null;
             UpdateHoverTip();
@@ -211,73 +283,106 @@ public sealed partial class PingLatencyChart : UserControl
     private void WifiSignalCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         _pointer = e.GetCurrentPoint(WifiSignalCanvas).Position;
-        _pointerInSignalLane = true;
+        _pointerSource = PointerSource.WifiLane;
         UpdateHoverTip();
     }
 
     private void WifiSignalCanvas_PointerExited(object sender, PointerRoutedEventArgs e)
     {
-        if (_pointerInSignalLane)
+        if (_pointerSource == PointerSource.WifiLane)
         {
             _pointer = null;
-            _pointerInSignalLane = false;
             UpdateHoverTip();
         }
     }
 
     private void UpdateHoverTip()
     {
+        Crosshair.Visibility = Visibility.Collapsed;
         if (_pointer is not Point pointer || _localizer is null)
         {
             HoverTip.Visibility = Visibility.Collapsed;
             return;
         }
 
-        List<string> lines = _pointerInSignalLane
-            ? new List<string>()
-            : _hits
-                .Where(h => DistanceToSegment(pointer, h.From, h.To) <= HitDistance)
-                .Select(h => string.Format(CultureInfo.CurrentCulture, _localizer["PingTracer.Chart.Tooltip"], h.Host, h.Seconds))
-                .ToList();
-
-        if (!_pointerInSignalLane && _clippedHits.Count > 0)
-        {
-            foreach (PingChartSampleHit sampleHit in _clippedHits)
-            {
-                double dx = pointer.X - sampleHit.Position.X;
-                double dy = pointer.Y - sampleHit.Position.Y;
-                if (dx * dx + dy * dy <= (HitDistance + 4.0) * (HitDistance + 4.0))
-                {
-                    string clock = PingTimeAxis.FormatClock(sampleHit.TimestampMs, CultureInfo.CurrentCulture);
-                    lines.Add(string.Format(
-                        CultureInfo.CurrentCulture,
-                        _localizer["PingTracer.Chart.SampleTooltip"],
-                        sampleHit.Host,
-                        clock,
-                        sampleHit.LatencyMs.ToString("0.#", CultureInfo.CurrentCulture)));
-                }
-            }
-        }
-
         double plotWidth = PlotCanvas.ActualWidth;
-        if (!_pointerInSignalLane && _renderedVpnClusters.Count > 0 && plotWidth >= 10)
+        long windowMs = Math.Max(1000L, _windowMs);
+        long startMs = _nowMs - windowMs;
+        List<(Brush? Color, string Text)> lines = [];
+
+        if (_pointerSource == PointerSource.RtoStrip)
         {
-            long windowMs = Math.Max(1000L, _windowMs);
-            long startMs = _nowMs - windowMs;
-            foreach (PingVpnCluster cluster in _renderedVpnClusters)
+            PingRtoStripItem? item = _stripItems
+                .Where(i => pointer.X >= i.LeftPx - 3 && pointer.X <= i.LeftPx + i.WidthPx + 3)
+                .OrderBy(i => Math.Abs(pointer.X - (i.LeftPx + i.WidthPx / 2.0)))
+                .Cast<PingRtoStripItem?>()
+                .FirstOrDefault();
+            if (item is not null)
             {
-                double x = Math.Clamp((double)(cluster.TimestampMs - startMs) / windowMs, 0.0, 1.0) * plotWidth;
-                if (Math.Abs(pointer.X - x) <= HitDistance)
+                lines.Add((null, string.Format(
+                    CultureInfo.CurrentCulture,
+                    _localizer["PingTracer.Chart.StripTime"],
+                    PingTimeAxis.FormatClock(item.StartMs, CultureInfo.CurrentCulture),
+                    PingTimeAxis.FormatClock(item.EndMs, CultureInfo.CurrentCulture),
+                    item.Seconds)));
+                lines.Add((null, string.Format(
+                    CultureInfo.CurrentCulture,
+                    _localizer["PingTracer.Chart.StripHosts"],
+                    string.Join(", ", item.Hosts))));
+            }
+        }
+        else if (_pointerSource == PointerSource.Plot)
+        {
+            if (plotWidth >= 10)
+            {
+                double frac = Math.Clamp(pointer.X / plotWidth, 0.0, 1.0);
+                long pointerMs = startMs + (long)(frac * windowMs);
+                long toleranceMs = Math.Max((long)(_intervalMs * 1.5), (long)(windowMs * 6.0 / plotWidth));
+                IReadOnlyList<PingHoverRow> rows = PingHoverReadout.Build(
+                    _series.Select(t => new PingSummaryInput(t.Id, t.DisplayName, t.Samples, t.IsGateway)).ToArray(),
+                    pointerMs,
+                    toleranceMs);
+                if (rows.Count > 0)
                 {
-                    lines.AddRange(PingVpnMarkers.FormatClusterTooltipLines(cluster, _localizer, CultureInfo.CurrentCulture));
+                    Crosshair.X1 = pointer.X;
+                    Crosshair.X2 = pointer.X;
+                    Crosshair.Y1 = 0;
+                    Crosshair.Y2 = PlotCanvas.ActualHeight;
+                    Crosshair.Visibility = Visibility.Visible;
+                    lines.Add((null, PingTimeAxis.FormatClock(pointerMs, CultureInfo.CurrentCulture)));
+                    foreach (PingHoverRow row in rows)
+                    {
+                        ChartTargetSeries? owner = _series.FirstOrDefault(t => t.Id == row.TargetId);
+                        string value = row.LatencyMs is double ms
+                            ? ms.ToString("0.#", CultureInfo.CurrentCulture) + " ms"
+                            : _localizer["PingTracer.Chart.HoverRto"];
+                        lines.Add((owner is null ? null : new SolidColorBrush(owner.Color), $"{row.Host}: {value}"));
+                    }
+                }
+            }
+
+            foreach (PingChartHit hit in _hits.Where(h => DistanceToSegment(pointer, h.From, h.To) <= HitDistance))
+            {
+                lines.Add((null, string.Format(CultureInfo.CurrentCulture, _localizer["PingTracer.Chart.Tooltip"], hit.Host, hit.Seconds)));
+            }
+
+            if (_renderedVpnClusters.Count > 0 && plotWidth >= 10)
+            {
+                foreach (PingVpnCluster cluster in _renderedVpnClusters)
+                {
+                    double x = Math.Clamp((double)(cluster.TimestampMs - startMs) / windowMs, 0.0, 1.0) * plotWidth;
+                    if (Math.Abs(pointer.X - x) <= HitDistance)
+                    {
+                        lines.AddRange(PingVpnMarkers
+                            .FormatClusterTooltipLines(cluster, _localizer, CultureInfo.CurrentCulture)
+                            .Select(l => ((Brush?)null, l)));
+                    }
                 }
             }
         }
 
-        if (_wifiSignalSegments.Count > 0 && plotWidth >= 10)
+        if (_pointerSource == PointerSource.WifiLane && _wifiSignalSegments.Count > 0 && plotWidth >= 10)
         {
-            long windowMs = Math.Max(1000L, _windowMs);
-            long startMs = _nowMs - windowMs;
             double frac = Math.Clamp(pointer.X / plotWidth, 0.0, 1.0);
             long pointerMs = startMs + (long)(frac * windowMs);
             long pixelToleranceMs = (long)(windowMs * 16.0 / plotWidth);
@@ -286,11 +391,11 @@ public sealed partial class PingLatencyChart : UserControl
             if (nearest.HasValue)
             {
                 string clock = PingTimeAxis.FormatClock(nearest.Value.TimestampMs, CultureInfo.CurrentCulture);
-                lines.Add(string.Format(
+                lines.Add((null, string.Format(
                     CultureInfo.CurrentCulture,
                     _localizer["PingTracer.Chart.WifiSignalTooltip"],
                     clock,
-                    (int)Math.Round(nearest.Value.SignalPercent)));
+                    (int)Math.Round(nearest.Value.SignalPercent))));
             }
         }
 
@@ -300,19 +405,41 @@ public sealed partial class PingLatencyChart : UserControl
             return;
         }
 
-        HoverTipText.Text = string.Join(Environment.NewLine, lines);
+        HoverTipText.Inlines.Clear();
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (i > 0)
+            {
+                HoverTipText.Inlines.Add(new Microsoft.UI.Xaml.Documents.LineBreak());
+            }
+
+            if (lines[i].Color is Brush dot)
+            {
+                HoverTipText.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "\u25CF ", Foreground = dot });
+            }
+
+            HoverTipText.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = lines[i].Text });
+        }
+
         HoverTip.Visibility = Visibility.Visible;
         HoverTip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Size size = HoverTip.DesiredSize;
-        Canvas.SetLeft(HoverTip, Math.Clamp(pointer.X + 12, 0, Math.Max(0, plotWidth - size.Width)));
-        if (_pointerInSignalLane)
+        bool nearBottom = _pointerSource != PointerSource.Plot;
+        double left = pointer.X + 12;
+        if (left + size.Width > plotWidth)
+        {
+            left = pointer.X - 12 - size.Width;
+        }
+
+        Canvas.SetLeft(HoverTip, Math.Clamp(left, 0, Math.Max(0, plotWidth - size.Width)));
+        if (nearBottom)
         {
             Canvas.SetTop(HoverTip, Math.Max(0, PlotCanvas.ActualHeight - size.Height - 4));
         }
         else
         {
-            double above = pointer.Y - size.Height - 8;
-            Canvas.SetTop(HoverTip, above >= 0 ? above : pointer.Y + 16);
+            double top = pointer.Y - size.Height / 2.0;
+            Canvas.SetTop(HoverTip, Math.Clamp(top, 0, Math.Max(0, PlotCanvas.ActualHeight - size.Height)));
         }
     }
 
@@ -336,14 +463,29 @@ public sealed partial class PingLatencyChart : UserControl
         Brush primaryText = Resource("TextFillColorPrimaryBrush");
         Brush secondaryText = Resource("TextFillColorSecondaryBrush");
 
-        List<UIElement> items = new(_series.Count + 3);
+        List<UIElement> items = new(_series.Count + 5);
+        ChartTargetSeries? focus = _focusedId is null ? null : _series.FirstOrDefault(t => t.Id == _focusedId);
         foreach (ChartTargetSeries target in _series)
         {
             bool allLost = target.Samples.Count > 0 && !target.Samples.Any(s => s.IsSuccess);
-            items.Add(LegendItem(
+            StackPanel item = LegendItem(
                 new Ellipse { Width = 10, Height = 10, Fill = new SolidColorBrush(target.Color) },
                 allLost ? $"{target.DisplayName} ({noReplyText})" : target.DisplayName,
-                allLost ? secondaryText : primaryText));
+                allLost ? secondaryText : primaryText);
+            items.Add(FocusableLegendItem(item, target, focus));
+        }
+
+        if (_viewMode == PingChartViewMode.Summary)
+        {
+            int externalCount = _series.Count(t => !t.IsGateway);
+            items.Add(LegendItem(
+                new Border { Width = 14, Height = 2, Background = primaryText },
+                string.Format(CultureInfo.CurrentCulture, loc["Report.Full.MedianLegend"], externalCount),
+                secondaryText));
+            items.Add(LegendItem(
+                new Border { Width = 14, Height = 8, Background = secondaryText, Opacity = 0.35 },
+                loc["Report.Full.RangeLegend"],
+                secondaryText));
         }
 
         if (_wifiSignalSegments.Count > 0 || _currentWifiSignalPercent.HasValue)
@@ -358,19 +500,51 @@ public sealed partial class PingLatencyChart : UserControl
             items.Add(LegendItem(CreateSignalAreaMarker(wifiBrush), wifiLabel, secondaryText));
         }
 
-        items.Add(LegendItem(
-            new Ellipse { Width = 10, Height = 10, Fill = caution },
-            loc["PingTracer.Chart.AboveLimit"],
-            secondaryText));
+        PingYScale scale = PingNiceAxis.ComputeDataScale(_series.SelectMany(t => t.Samples
+            .Where(x => x.TimestampMs >= _nowMs - _windowMs && x.TimestampMs <= _nowMs)));
+        if (scale.Contains(_highPingMs))
+        {
+            items.Add(LegendItem(
+                new Ellipse { Width = 10, Height = 10, Fill = caution },
+                loc["PingTracer.Chart.AboveLimit"],
+                secondaryText));
+        }
 
-        Canvas cross = new() { Width = 10, Height = 10 };
-        PingChartRenderer.AddCross(cross, 5, 5, 4, critical);
-        items.Add(LegendItem(cross, loc["PingTracer.Chart.Rto"], secondaryText));
+        items.Add(LegendItem(
+            new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = critical },
+            loc["PingTracer.Chart.Rto"],
+            secondaryText));
 
         foreach (UIElement item in items)
         {
             LegendPanel.Children.Add(item);
         }
+    }
+
+    private Border FocusableLegendItem(StackPanel content, ChartTargetSeries target, ChartTargetSeries? focus)
+    {
+        bool isFocus = focus is not null && focus.Id == target.Id;
+        Border wrapper = new()
+        {
+            Child = content,
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 2, 6, 2),
+            Margin = new Thickness(-6, -2, -6, -2),
+            Background = isFocus
+                ? Resource("ControlFillColorSecondaryBrush")
+                : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Opacity = focus is not null && !isFocus ? 0.45 : 1.0
+        };
+        ToolTipService.SetToolTip(wrapper, _localizer?["PingTracer.Chart.FocusHint"]);
+        string id = target.Id;
+        wrapper.Tapped += (_, e) =>
+        {
+            e.Handled = true;
+            _focusedId = string.Equals(_focusedId, id, StringComparison.Ordinal) ? null : id;
+            Render();
+            FocusChanged?.Invoke(this, EventArgs.Empty);
+        };
+        return wrapper;
     }
 
     internal static Border CreateSignalAreaMarker(Brush fill) => new()
