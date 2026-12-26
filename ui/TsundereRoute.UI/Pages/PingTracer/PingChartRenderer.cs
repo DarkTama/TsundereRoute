@@ -434,16 +434,32 @@ internal static class PingChartRenderer
         foreach (PingRtoStripItem item in BuildStrip(scene, series, width).Where(i => i.IsMajor))
         {
             bool dim = focus is not null && !PingRtoStrip.InvolvesHost(item, focus.DisplayName);
+            // The summary chart has no per-host red crosses, so its event bands are drawn stronger
+            // (band plus a thin edge line) to stay visible without hiding the median line.
+            bool strong = scene.ViewMode == PingChartViewMode.Summary;
             Rectangle wash = new()
             {
                 Width = item.WidthPx,
                 Height = height,
                 Fill = style.Critical,
-                Opacity = dim ? 0.03 : 0.10,
+                Opacity = dim ? 0.03 : strong ? 0.24 : 0.10,
                 IsHitTestVisible = false
             };
             Canvas.SetLeft(wash, item.LeftPx);
             plot.Children.Add(wash);
+            if (strong && !dim)
+            {
+                Rectangle edge = new()
+                {
+                    Width = 1.5,
+                    Height = height,
+                    Fill = style.Critical,
+                    Opacity = 0.85,
+                    IsHitTestVisible = false
+                };
+                Canvas.SetLeft(edge, item.LeftPx);
+                plot.Children.Add(edge);
+            }
         }
     }
 

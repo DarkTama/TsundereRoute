@@ -202,7 +202,7 @@ internal static class FullReportImage
         bool dark = p.Background.Color.R < 128;
         Color accent = verdict.Kind switch
         {
-            ReportVerdictKind.AllGood => dark ? Color.FromArgb(255, 74, 222, 128) : Color.FromArgb(255, 21, 128, 61),
+            ReportVerdictKind.AllGood or ReportVerdictKind.MostlyStable => dark ? Color.FromArgb(255, 74, 222, 128) : Color.FromArgb(255, 21, 128, 61),
             ReportVerdictKind.LocalNetwork => p.Critical.Color,
             _ => dark ? Color.FromArgb(255, 245, 176, 75) : Color.FromArgb(255, 180, 83, 9)
         };
@@ -291,7 +291,15 @@ internal static class FullReportImage
             Canvas.SetLeft(name, 16);
             Canvas.SetTop(name, top - 1);
             canvas.Children.Add(name);
-            TextBlock stats = Text($"{info.AverageText} · {info.LossText}", 11, info.HasLoss ? p.Critical : p.Muted);
+            Brush lossBrush = info.LossSeverity switch
+            {
+                ReportLossSeverity.Critical => p.Critical,
+                ReportLossSeverity.Warning => new SolidColorBrush(p.Background.Color.R < 128
+                    ? Color.FromArgb(255, 245, 176, 75)
+                    : Color.FromArgb(255, 180, 83, 9)),
+                _ => p.Muted
+            };
+            TextBlock stats = Text($"{info.AverageText} · {info.LossText}", 11, lossBrush);
             stats.Width = LabelColumn - 18;
             stats.TextTrimming = TextTrimming.CharacterEllipsis;
             Canvas.SetLeft(stats, 16);

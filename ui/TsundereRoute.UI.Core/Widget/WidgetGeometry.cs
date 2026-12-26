@@ -17,7 +17,7 @@ public static class WidgetGeometry
     public const int DefaultSnapDistanceDip = 16;
     public const int DefaultEdgeMarginDip = 16;
 
-    public const double CompactWidthDip = 240.0;
+    public const double CompactWidthDip = 272.0;
     public const double BaseCompactHeightDip = 76.0;
     public const double PrimaryHostLabelExtraHeightDip = 18.0;
     public const double ExtraPinnedSectionTopMarginDip = 6.0;

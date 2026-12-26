@@ -15,6 +15,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using TsundereRoute.UI.Core.Dashboard;
+using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.Services;
 using TsundereRoute.UI.Core.Widget;
@@ -1073,7 +1074,7 @@ public sealed partial class WidgetWindow : Window
             ? loc.Format(
                 "Widget.Hover.Sample",
                 time,
-                WidgetPresentation.FormatLatencyNumber(latency, CultureInfo.CurrentCulture),
+                WidgetPresentation.FormatLatencyNumber(latency, NumberCulture),
                 loc["Dashboard.LatencyUnit"])
             : loc.Format("Widget.Hover.Lost", time);
 
@@ -2001,11 +2002,16 @@ public sealed partial class WidgetWindow : Window
         }
 
         var loc = _services.Localizer;
-        string lossText = WidgetPresentation.FormatLossPercent(_pingMonLossPct, CultureInfo.CurrentCulture);
-        string jitterText = WidgetPresentation.FormatLatencyNumber(_pingMonJitterMs, CultureInfo.CurrentCulture);
+        string lossText = WidgetPresentation.FormatLossPercent(_pingMonLossPct, NumberCulture);
+        string jitterText = WidgetPresentation.FormatLatencyNumber(_pingMonJitterMs, NumberCulture);
+        string unit = jitterText == "--" ? string.Empty : " " + loc["Dashboard.LatencyUnit"];
         LossJitterText.Text =
-            $"{loc["Widget.LossLabel"]} {lossText}{WidgetPresentation.MiddleDotSeparator}{loc["Widget.JitterLabel"]} {jitterText}";
+            $"{loc["Widget.LossLabel"]} {lossText}{WidgetPresentation.MiddleDotSeparator}{loc["Widget.JitterLabel"]} {jitterText}{unit}";
     }
+
+    /// <summary>Numbers follow the app language, not the Windows regional settings.</summary>
+    private CultureInfo NumberCulture => AppCulture.For(_services.Localizer.CurrentLanguage);
+
     private void UpdatePrimaryHostLabel()
     {
         if (HasVisiblePrimaryHostLabel())
@@ -2041,7 +2047,7 @@ public sealed partial class WidgetWindow : Window
             LatencyValueText.Foreground = StatusVisualHelper.GetHighPingBrush();
         }
 
-        string formatted = WidgetPresentation.FormatLatencyNumber(latency, CultureInfo.CurrentCulture);
+        string formatted = WidgetPresentation.FormatLatencyNumber(latency, NumberCulture);
         LatencyValueText.Text = formatted;
         LatencyUnitText.Visibility = formatted == "--" ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -2089,7 +2095,7 @@ public sealed partial class WidgetWindow : Window
             (string latencyText, bool isTimeout) = WidgetPresentation.FormatCompactTargetLatency(
                 target,
                 unit,
-                CultureInfo.CurrentCulture);
+                NumberCulture);
 
             bool isDown = _downDetector.TryGetDown(target.Id, nowMs, out int downSeconds);
             WidgetTargetHealthState health = WidgetVerdict.Classify(target, isDown, _highPingMs);
