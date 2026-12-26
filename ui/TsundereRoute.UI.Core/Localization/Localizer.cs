@@ -61,7 +61,7 @@ public sealed class Localizer : ObservableObject, ILocalizer
     public string Format(string key, params object[] args)
     {
         string template = GetString(key);
-        return args.Length == 0 ? template : string.Format(CultureInfo.CurrentCulture, template, args);
+        return args.Length == 0 ? template : string.Format(AppCulture.For(_currentLanguage), template, args);
     }
 
     public void SetLanguage(string? languageCode)

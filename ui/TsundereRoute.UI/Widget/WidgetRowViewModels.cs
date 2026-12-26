@@ -6,6 +6,7 @@ namespace TsundereRoute.UI.Widget;
 public sealed class WidgetPinnedRowViewModel : INotifyPropertyChanged
 {
     private string _displayName;
+    private string _tooltipText;
     private string _latencyText;
     private Brush _dotBrush;
     private Brush _latencyBrush;
@@ -15,10 +16,12 @@ public sealed class WidgetPinnedRowViewModel : INotifyPropertyChanged
         string displayName,
         string latencyText,
         Brush dotBrush,
-        Brush latencyBrush)
+        Brush latencyBrush,
+        string tooltipText)
     {
         TargetId = targetId;
         _displayName = displayName;
+        _tooltipText = tooltipText;
         _latencyText = latencyText;
         _dotBrush = dotBrush;
         _latencyBrush = latencyBrush;
@@ -28,6 +31,8 @@ public sealed class WidgetPinnedRowViewModel : INotifyPropertyChanged
 
     public string DisplayName => _displayName;
 
+    public string TooltipText => _tooltipText;
+
     public string LatencyText => _latencyText;
 
     public Brush DotBrush => _dotBrush;
@@ -36,8 +41,14 @@ public sealed class WidgetPinnedRowViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public void Update(string displayName, string latencyText, Brush dotBrush, Brush latencyBrush)
+    public void Update(string displayName, string latencyText, Brush dotBrush, Brush latencyBrush, string tooltipText)
     {
+        if (!string.Equals(_tooltipText, tooltipText, StringComparison.Ordinal))
+        {
+            _tooltipText = tooltipText;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TooltipText)));
+        }
+
         if (!string.Equals(_displayName, displayName, StringComparison.Ordinal))
         {
             _displayName = displayName;

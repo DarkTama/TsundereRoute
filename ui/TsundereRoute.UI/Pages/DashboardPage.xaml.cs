@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using TsundereRoute.UI.Core.Dashboard;
+using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.Rendering;
 using TsundereRoute.UI.Core.Services;
@@ -597,7 +598,7 @@ public sealed partial class DashboardPage : Page
         }
 
         HeroLatencyValueText.Text = summary.LatencyMs > 0
-            ? $"{summary.LatencyMs.ToString("0.0", CultureInfo.CurrentCulture)} {loc["Dashboard.LatencyUnit"]}"
+            ? $"{summary.LatencyMs.ToString("0.0", AppCulture.For(loc))} {loc["Dashboard.LatencyUnit"]}"
             : loc["Dashboard.LatencyUnknown"];
 
         InterfaceStats? activeStats = DashboardFormatting.GetActiveLinkStats(summary, _lastStatus);
@@ -687,7 +688,7 @@ public sealed partial class DashboardPage : Page
         InterfaceStats? pStats = _lastStatus?.Primary;
         PrimaryLatencyLabelText.Text = DashboardFormatting.GetLinkLatencyLabel(loc, pStats);
         PrimaryLatencyValueText.Text = pStats is not null && pStats.LatencyMs > 0
-            ? $"{pStats.LatencyMs.ToString("0.0", CultureInfo.CurrentCulture)} {loc["Dashboard.LatencyUnit"]}"
+            ? $"{pStats.LatencyMs.ToString("0.0", AppCulture.For(loc))} {loc["Dashboard.LatencyUnit"]}"
             : loc["Dashboard.LatencyUnknown"];
         PrimaryGatewayValueText.Text = !string.IsNullOrWhiteSpace(pStats?.GatewayIp)
             ? pStats.GatewayIp
@@ -704,7 +705,7 @@ public sealed partial class DashboardPage : Page
         InterfaceStats? sStats = _lastStatus?.Secondary;
         SecondaryLatencyLabelText.Text = DashboardFormatting.GetLinkLatencyLabel(loc, sStats);
         SecondaryLatencyValueText.Text = sStats is not null && sStats.LatencyMs > 0
-            ? $"{sStats.LatencyMs.ToString("0.0", CultureInfo.CurrentCulture)} {loc["Dashboard.LatencyUnit"]}"
+            ? $"{sStats.LatencyMs.ToString("0.0", AppCulture.For(loc))} {loc["Dashboard.LatencyUnit"]}"
             : loc["Dashboard.LatencyUnknown"];
         SecondaryGatewayValueText.Text = !string.IsNullOrWhiteSpace(sStats?.GatewayIp)
             ? sStats.GatewayIp

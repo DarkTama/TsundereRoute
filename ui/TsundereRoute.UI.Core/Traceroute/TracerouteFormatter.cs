@@ -29,7 +29,7 @@ public static class TracerouteVerdictFormatter
         string kind = verdict?.Kind ?? TraceVerdictKind.Collecting;
         int hop = verdict?.Hop ?? 0;
         string suffix = tsundereQuotes ? "Tsundere" : "Neutral";
-        CultureInfo culture = CultureInfo.CurrentCulture;
+        CultureInfo culture = AppCulture.For(localizer);
 
         return kind switch
         {

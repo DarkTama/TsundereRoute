@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using TsundereRoute.UI.Core.Models;
+using TsundereRoute.UI.Core.Localization;
 using TsundereRoute.UI.Core.PingTracer;
 using TsundereRoute.UI.Core.Services;
 using TsundereRoute.UI.Core.Traceroute;
@@ -453,7 +454,7 @@ public sealed partial class TraceroutePage : Page
         }
 
         var loc = _services.Localizer;
-        CultureInfo culture = CultureInfo.CurrentCulture;
+        CultureInfo culture = AppCulture.For(loc);
         IReadOnlyList<TraceSessionStatus> sessions = _currentStatus?.Sessions ?? [];
 
         EmptyStateCard.Visibility = sessions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -804,7 +805,7 @@ public sealed partial class TraceroutePage : Page
 
         FeedbackInfoBar.IsOpen = false;
         var loc = _services.Localizer;
-        CultureInfo culture = PingTimeAxis.CultureFor(loc.CurrentLanguage, CultureInfo.CurrentCulture);
+        CultureInfo culture = AppCulture.For(loc);
         string text = TracerouteReportFormatter.BuildTextReport(
             _currentStatus,
             DateTimeOffset.Now,
@@ -832,7 +833,7 @@ public sealed partial class TraceroutePage : Page
         UpdateControlsState();
         try
         {
-            CultureInfo culture = PingTimeAxis.CultureFor(loc.CurrentLanguage, CultureInfo.CurrentCulture);
+            CultureInfo culture = AppCulture.For(loc);
             bool isDark = ActualTheme == ElementTheme.Dark;
             using InMemoryRandomAccessStream png = await TracerouteReportImage.RenderPngAsync(
                 ReportHost,
@@ -852,7 +853,7 @@ public sealed partial class TraceroutePage : Page
         }
         catch (Exception ex)
         {
-            ShowError(string.Format(CultureInfo.CurrentCulture, loc["Traceroute.CopyImage.Failed"], ex.Message));
+            ShowError(string.Format(AppCulture.For(loc), loc["Traceroute.CopyImage.Failed"], ex.Message));
         }
         finally
         {
