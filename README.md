@@ -18,7 +18,7 @@ TsundereRoute is a Windows network failover manager. When your wired (Ethernet) 
 - **Native Windows app:** A Fluent WinUI 3 dashboard, Ping Tracer, settings, and about page.
 - **English and Indonesian:** The UI and installer switch language, or follow your system language.
 - **Runs as a Windows service:** Every Windows user can use the app with their own settings, with no UAC prompt at sign-in.
-- **Tray icon and notifications:** Status and mode switching from the notification area; alerts appear as tray balloons. A small always-on tray process keeps this running, and the full window only runs while it is open.
+- **Tray icon and notifications:** Status and mode switching from the notification area; alerts appear as toasts. A small always-on tray process keeps this running, and the full window only runs while it is open.
 - **Windows installer:** A single x64 setup program that installs the service and Start Menu shortcuts.
 - **In-app updates and diagnostics:** Tells you about new releases and installs them when you ask, and exports a masked diagnostics zip for bug reports.
 

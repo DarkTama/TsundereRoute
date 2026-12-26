@@ -19,6 +19,9 @@ internal static class Program
             return ApplyAutostart(autostart);
         }
 
+        // Toasts are attributed to this ID, which the installer's Start Menu shortcut also carries.
+        NativeMethods.SetCurrentProcessExplicitAppUserModelID(TrayProcessInfo.AppUserModelId);
+
         TrayCommand command = TrayCommand.Parse(args, out bool startedByUi);
 
         s_instanceMutex = new Mutex(true, TrayProcessInfo.MutexName, out bool isFirstInstance);

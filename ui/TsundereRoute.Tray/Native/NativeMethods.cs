@@ -210,6 +210,9 @@ internal static partial class NativeMethods
     [LibraryImport("shell32.dll")]
     public static partial int SHQueryUserNotificationState(out int state);
 
+    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int SetCurrentProcessExplicitAppUserModelID(string appId);
+
     [LibraryImport("kernel32.dll", EntryPoint = "GetModuleHandleW", StringMarshalling = StringMarshalling.Utf16)]
     public static partial nint GetModuleHandle(string? moduleName);
 

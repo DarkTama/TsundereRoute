@@ -18,6 +18,7 @@ internal sealed class TrayApp : IDisposable
     private const nuint PollTimerId = 1;
 
     private readonly TrayWindow _window = new();
+    private readonly ToastPresenter _toasts = new();
     private readonly HttpClient _apiHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
     private readonly HttpClient _sseHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
     private readonly HttpClient _updateHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
@@ -76,11 +77,12 @@ internal sealed class TrayApp : IDisposable
         _window.CloseRequested += () => Execute(TrayCommand.QuitAll);
         _window.CommandLineReceived += OnCommandLine;
         _window.TimerTick += OnTimer;
+        _toasts.Activated += OnToastActivated;
         _summary.PropertyChanged += OnSummaryChanged;
         _loc.LanguageChanged += (_, _) => RefreshIcon();
         _summary.NotificationReceived += (_, notification) =>
             _window.TryEnqueue(() => OnNotification(notification));
-        _updates.UpdateFound += (_, release) => ShowUpdateBalloon(release.Version);
+        _updates.UpdateFound += (_, release) => ShowUpdateToast(release.Version);
     }
 
     public int Run()
@@ -264,25 +266,69 @@ internal sealed class TrayApp : IDisposable
         }
     }
 
-    // Balloons have no buttons: a click opens the app (the About page for an update).
+    // Toasts keep their buttons; a balloon (no buttons) is only the fallback if the toast API throws.
     private void ShowNotification(BackendNotification notification)
     {
+        if (_toasts.Show(ToastXmlBuilder.ForNotification(notification)))
+        {
+            return;
+        }
+
         (string title, string body) = BalloonText.For(notification);
         _balloonOpensAbout = false;
         _window.ShowBalloon(title, body);
     }
 
-    private void ShowUpdateBalloon(string version)
+    private void ShowUpdateToast(string version)
     {
         if (_disposed || !IsSessionInUse())
         {
             return;
         }
 
+        string title = _loc.Format("Update.Toast.Title", version);
+        string body = _loc["Update.Toast.Body"];
+        if (_toasts.Show(ToastXmlBuilder.ForUpdate(title, body, _loc["Update.UpdateNow"])))
+        {
+            return;
+        }
+
         _balloonOpensAbout = true;
-        _window.ShowBalloon(_loc.Format("Update.Toast.Title", version), _loc["Update.Toast.Body"]);
+        _window.ShowBalloon(title, body);
     }
 
+    private void OnToastActivated(string arguments) =>
+        _window.TryEnqueue(() =>
+        {
+            ToastActivation activation = ToastActions.Route(arguments);
+            switch (activation.Kind)
+            {
+                case ToastActivationKind.OpenAbout:
+                    Execute(TrayCommand.OpenPage("about"));
+                    break;
+                case ToastActivationKind.UpdateNow:
+                    Execute(TrayCommand.InstallUpdate);
+                    break;
+                case ToastActivationKind.BackendAction:
+                    _ = RunBackendActionAsync(activation.Command!, activation.Ssid);
+                    break;
+                default:
+                    Execute(TrayCommand.OpenMain);
+                    break;
+            }
+        });
+
+    private async Task RunBackendActionAsync(string command, string? ssid)
+    {
+        try
+        {
+            await _api.ExecuteActionAsync(command, ssid).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is ApiException or BackendNotRunningException or HttpRequestException or TaskCanceledException)
+        {
+            // The backend is gone or refused; the dashboard shows the real state.
+        }
+    }
     private void OnBalloonClicked() =>
         Execute(_balloonOpensAbout ? TrayCommand.OpenPage("about") : TrayCommand.OpenMain);
 

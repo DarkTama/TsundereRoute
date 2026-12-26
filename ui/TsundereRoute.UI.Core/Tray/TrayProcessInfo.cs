@@ -3,6 +3,9 @@ namespace TsundereRoute.UI.Core.Tray;
 /// <summary>Names and install layout shared by the UI and the tray process.</summary>
 public static class TrayProcessInfo
 {
+    /// <summary>AppUserModelID of the tray process and of the Start Menu shortcut that brands its toasts.</summary>
+    public const string AppUserModelId = "TsundereRoute.Tray";
+
     public const string TrayExeName = "TsundereRoute.Tray.exe";
     public const string UiExeName = "TsundereRoute.UI.exe";
 

@@ -9,7 +9,7 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
-- The tray icon, notifications, daily update check and sign-in entry moved to a small NativeAOT process (`TsundereRoute.Tray.exe`). The WinUI app now exits completely when its window and the widget are closed, and reopens on the page you left. Notifications are tray balloons without buttons; the tray menu has an "Update to x.y.z" entry when a release is waiting.
+- The tray icon, notifications, daily update check and sign-in entry moved to a small NativeAOT process (`TsundereRoute.Tray.exe`). The WinUI app now exits completely when its window and the widget are closed, and reopens on the page you left. Notifications are Windows toasts with their buttons again, shown by the tray; the tray menu has an "Update to x.y.z" entry when a release is waiting.
 
 ## [0.3.0] - 2026-12-11
 

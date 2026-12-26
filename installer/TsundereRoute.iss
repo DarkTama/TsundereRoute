@@ -15,6 +15,7 @@
 #define AppExeName "TsundereRoute.exe"
 #define UIExeName "TsundereRoute.UI.exe"
 #define TrayExeName "TsundereRoute.Tray.exe"
+#define TrayAumid "TsundereRoute.Tray"
 
 [Setup]
 AppId={{8E6D4B7A-3C29-4F92-9A51-7D2F5E1C8A4B}
@@ -76,8 +77,10 @@ Source: "{#DistAppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "TsundereRoute.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\ui\{#UIExeName}"; Parameters: "--show"; IconFilename: "{app}\TsundereRoute.ico"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\ui\{#UIExeName}"; Parameters: "--show"; IconFilename: "{app}\TsundereRoute.ico"; Tasks: desktopicon
+; The shortcuts start the tray (it opens the UI) and carry its AppUserModelID: Windows only shows
+; toasts from an unpackaged app whose ID is on a Start Menu shortcut. Name and icon brand the toasts.
+Name: "{group}\{#AppName}"; Filename: "{app}\tray\{#TrayExeName}"; Parameters: "--show"; IconFilename: "{app}\TsundereRoute.ico"; AppUserModelID: "{#TrayAumid}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\tray\{#TrayExeName}"; Parameters: "--show"; IconFilename: "{app}\TsundereRoute.ico"; Tasks: desktopicon; AppUserModelID: "{#TrayAumid}"
 
 [Registry]
 ; Releases before the Windows service registered a tsundereroute:// handler.
