@@ -46,7 +46,7 @@ type InterfaceStats struct {
 	PacketLoss           float64    `json:"packet_loss"` // 0.0 to 100.0%
 	LastCheck            time.Time  `json:"last_check"`
 	LastError            string     `json:"last_error"`
-	ProbeMode            string     `json:"probe_mode"`  // "direct" | "vpn_fallback"
+	ProbeMode            string     `json:"probe_mode"`   // "direct" | "vpn_fallback"
 	VPNDetected          string     `json:"vpn_detected"` // Name of active tunnel adapter (e.g. "CloudflareWARP")
 	History              []Sample   `json:"history"`
 }
@@ -60,6 +60,7 @@ type Prober struct {
 	stats       map[string]*InterfaceStats
 	maxHistory  int
 	stopCh      chan struct{}
+	doneCh      chan struct{} // closed when the running loop has exited
 	running     bool
 	onCycleDone func(stats map[string]*InterfaceStats)
 }
@@ -115,11 +116,20 @@ func (p *Prober) Start() {
 		return
 	}
 	p.running = true
-	p.stopCh = make(chan struct{})
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	p.stopCh = stopCh
+	p.doneCh = doneCh
 	p.mu.Unlock()
 
-	go p.loop()
+	go func() {
+		defer close(doneCh)
+		p.loop(stopCh)
+	}()
 }
+
+// stopWaitTimeout bounds how long Stop waits for an in-flight probe cycle.
+const stopWaitTimeout = 5 * time.Second
 
 // Stop stops the probe background loop
 func (p *Prober) Stop() {
@@ -130,11 +140,22 @@ func (p *Prober) Stop() {
 	}
 	p.running = false
 	close(p.stopCh)
+	doneCh := p.doneCh
 	p.mu.Unlock()
+
+	// Wait for the loop (and any in-flight cycle with its callback) so nothing
+	// runs after Stop returns. Bounded so shutdown can never hang; a cycle that
+	// outlives the wait still skips its callback because stopCh is closed.
+	if doneCh != nil {
+		select {
+		case <-doneCh:
+		case <-time.After(stopWaitTimeout):
+		}
+	}
 }
 
-func (p *Prober) loop() {
-	p.probeAll()
+func (p *Prober) loop(stopCh <-chan struct{}) {
+	p.probeCycle(stopCh)
 
 	cfg := p.cfg.Clone()
 	interval := time.Duration(cfg.ProbeIntervalMs) * time.Millisecond
@@ -147,7 +168,7 @@ func (p *Prober) loop() {
 
 	for {
 		select {
-		case <-p.stopCh:
+		case <-stopCh:
 			return
 		case <-ticker.C:
 			// Check updated interval safely
@@ -157,7 +178,7 @@ func (p *Prober) loop() {
 				interval = newInterval
 				ticker.Reset(interval)
 			}
-			p.probeAll()
+			p.probeCycle(stopCh)
 		}
 	}
 }
@@ -168,6 +189,12 @@ func (p *Prober) ProbeAll() {
 }
 
 func (p *Prober) probeAll() {
+	p.probeCycle(nil)
+}
+
+// probeCycle runs one cycle. With a non-nil stopCh that has been closed by the
+// time probing finishes, the cycle's result is dropped instead of reported.
+func (p *Prober) probeCycle(stopCh <-chan struct{}) {
 	cfg := p.cfg.Clone()
 
 	var wg sync.WaitGroup
@@ -185,6 +212,14 @@ func (p *Prober) probeAll() {
 	}
 
 	wg.Wait()
+
+	if stopCh != nil {
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+	}
 
 	p.mu.RLock()
 	cb := p.onCycleDone
