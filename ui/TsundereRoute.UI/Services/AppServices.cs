@@ -1,6 +1,7 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using TsundereRoute.UI.Core.Localization;
+using TsundereRoute.UI.Core.Rendering;
 using TsundereRoute.UI.Core.Services;
 using TsundereRoute.UI.Core.Updates;
 
@@ -76,6 +77,7 @@ public sealed class AppServices : IDisposable
     public WindowManager WindowManager { get; }
     public NotificationService Notifications { get; }
     public UpdateController Updates { get; }
+    public UiActivity Activity { get; } = new();
     public TrayController? Tray { get; private set; }
 
     /// <summary>Raised on the UI thread after Settings saved pingmon.high_ping_ms.</summary>

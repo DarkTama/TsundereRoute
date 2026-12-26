@@ -13,6 +13,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using TsundereRoute.UI.Core.Dashboard;
 using TsundereRoute.UI.Core.Models;
+using TsundereRoute.UI.Core.Rendering;
 using TsundereRoute.UI.Core.Services;
 using TsundereRoute.UI.Helpers;
 using TsundereRoute.UI.Services;
@@ -84,6 +85,7 @@ public sealed partial class DashboardPage : Page
     private readonly ObservableCollection<HistoryRowViewModel> _sevenDayHistoryRows = [];
 
     private AppServices? _services;
+    private DeferredRender? _deferredRefresh;
     private ModeController? _modeController;
     private SseClient? _eventsSseClient;
     private DispatcherQueueTimer? _historyTimer;
@@ -126,6 +128,9 @@ public sealed partial class DashboardPage : Page
 
         _services.Localizer.LanguageChanged += OnLanguageChanged;
         _services.SummaryStore.PropertyChanged += OnSummaryPropertyChanged;
+        UiActivity activity = _services.Activity;
+        _deferredRefresh = new DeferredRender(() => activity.IsActive, ApplyBufferedState);
+        activity.Changed += OnActivityChanged;
 
         ApplyLocalizedText();
         StartEventsSse();
@@ -148,8 +153,10 @@ public sealed partial class DashboardPage : Page
         {
             _services.Localizer.LanguageChanged -= OnLanguageChanged;
             _services.SummaryStore.PropertyChanged -= OnSummaryPropertyChanged;
+            _services.Activity.Changed -= OnActivityChanged;
         }
 
+        _deferredRefresh = null;
         StopHistoryTimer();
         StopEventsSse();
 
@@ -157,6 +164,32 @@ public sealed partial class DashboardPage : Page
         _pageCts?.Dispose();
         _pageCts = null;
     }
+
+    private void OnActivityChanged(object? sender, bool active)
+    {
+        if (active)
+        {
+            _deferredRefresh?.Resume();
+            if (_services?.SummaryStore.IsConnected == true)
+            {
+                _ = FetchFullStatusAsync();
+                _ = FetchHistoryAsync(force: true);
+            }
+        }
+    }
+
+    // Renders the latest buffered status/summary once the window is shown again.
+    private void ApplyBufferedState()
+    {
+        if (_lastStatus is not null)
+        {
+            _eventListModel.Update(_lastStatus.RecentEvents);
+        }
+
+        RefreshDynamicState();
+    }
+
+    private bool IsUiActive => _services?.Activity.IsActive ?? true;
 
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -365,8 +398,14 @@ public sealed partial class DashboardPage : Page
     {
         _lastStatus = status;
         _fetchedPendingStatus = status.PendingRecommendation is not null;
-        _eventListModel.Update(status.RecentEvents);
-        RefreshDynamicState();
+        if (_deferredRefresh is null)
+        {
+            _eventListModel.Update(status.RecentEvents);
+            RefreshDynamicState();
+            return;
+        }
+
+        _deferredRefresh.Request();
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
@@ -386,6 +425,13 @@ public sealed partial class DashboardPage : Page
         if (!isPending)
         {
             _fetchedPendingStatus = false;
+        }
+
+        if (!IsUiActive)
+        {
+            // Hidden or minimized: nothing to draw or fetch; resuming re-renders and refetches.
+            _deferredRefresh?.Request();
+            return;
         }
 
         if (e.PropertyName == nameof(SummaryStore.IsConnected) && _services.SummaryStore.IsConnected)
@@ -903,7 +949,7 @@ public sealed partial class DashboardPage : Page
         _historyTimer.Interval = TimeSpan.FromSeconds(30);
         _historyTimer.Tick += (_, _) =>
         {
-            if (_services?.SummaryStore.IsConnected == true)
+            if (IsUiActive && _services?.SummaryStore.IsConnected == true)
             {
                 _ = FetchHistoryAsync(force: true);
             }

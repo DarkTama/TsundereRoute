@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using TsundereRoute.UI.Core.Models;
 using TsundereRoute.UI.Core.PingTracer;
+using TsundereRoute.UI.Core.Rendering;
 using TsundereRoute.UI.Core.Services;
 using TsundereRoute.UI.Core.Updates;
 using TsundereRoute.UI.Core.Widget;
@@ -80,6 +81,7 @@ public sealed partial class PingTracerPage : Page
     private readonly HashSet<string> _historyLoadedTargets = new(StringComparer.Ordinal);
 
     private AppServices? _services;
+    private DeferredRender? _deferredRender;
     private SseClient? _streamSseClient;
     private PingMonStatus? _currentStatus;
     private PingMonConfig? _currentConfig;
@@ -126,6 +128,9 @@ public sealed partial class PingTracerPage : Page
         _showWifiSignal = _services.WindowStateStore.LoadPingTracerState().ShowWifiSignal;
         _services.Localizer.LanguageChanged += OnLanguageChanged;
         _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
+        UiActivity activity = _services.Activity;
+        _deferredRender = new DeferredRender(() => activity.IsActive, RenderChartAndTable);
+        _services.Activity.Changed += OnActivityChanged;
 
         PopulateStaticDropdowns();
         ApplyLocalizedText();
@@ -147,13 +152,35 @@ public sealed partial class PingTracerPage : Page
         {
             _services.Localizer.LanguageChanged -= OnLanguageChanged;
             _services.SummaryStore.PropertyChanged -= OnSummaryStorePropertyChanged;
+            _services.Activity.Changed -= OnActivityChanged;
         }
 
+        _deferredRender = null;
         StopStreamSse();
 
         _pageCts?.Cancel();
         _pageCts?.Dispose();
         _pageCts = null;
+    }
+
+    private void OnActivityChanged(object? sender, bool active)
+    {
+        if (active)
+        {
+            _deferredRender?.Resume();
+        }
+    }
+
+    // Data keeps buffering while the window is hidden or minimized; drawing waits.
+    private void RequestRender()
+    {
+        if (_deferredRender is null)
+        {
+            RenderChartAndTable();
+            return;
+        }
+
+        _deferredRender.Request();
     }
 
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -362,7 +389,7 @@ public sealed partial class PingTracerPage : Page
         }
 
         SyncStatusControls();
-        RenderChartAndTable();
+        RequestRender();
     }
 
     private async Task FetchTargetHistoryAsync(string targetId)
@@ -382,7 +409,7 @@ public sealed partial class PingTracerPage : Page
 
             _seriesBuffer.ReplaceHistory(targetId, history.Samples, sinceMs);
             _vpnTransitions.MergeHistory(history.VpnChanges, sinceMs);
-            RenderChartAndTable();
+            RequestRender();
         }
         catch (OperationCanceledException)
         {
@@ -401,7 +428,7 @@ public sealed partial class PingTracerPage : Page
         PopulateStaticDropdowns();
         ApplyLocalizedText();
         SyncStatusControls();
-        RenderChartAndTable();
+        RequestRender();
     }
 
     private void OnSummaryStorePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -413,7 +440,7 @@ public sealed partial class PingTracerPage : Page
 
         if (e.PropertyName == nameof(SummaryStore.Summary))
         {
-            RenderChartAndTable();
+            RequestRender();
         }
 
         if (e.PropertyName == nameof(SummaryStore.IsConnected))
@@ -682,7 +709,7 @@ public sealed partial class PingTracerPage : Page
         {
             ShowWifiSignal = _showWifiSignal
         });
-        RenderChartAndTable();
+        RequestRender();
     }
 
     private long IntervalMs => _currentStatus?.IntervalMs > 0 ? _currentStatus.IntervalMs : 1000;
@@ -805,7 +832,7 @@ public sealed partial class PingTracerPage : Page
     private void ToggleEventsButton_Click(object sender, RoutedEventArgs e)
     {
         _showAllEvents = !_showAllEvents;
-        RenderChartAndTable();
+        RequestRender();
     }
 
     private async void CopyImageButton_Click(object sender, RoutedEventArgs e)
@@ -1063,7 +1090,7 @@ public sealed partial class PingTracerPage : Page
         if (idx >= 0 && idx < WindowOptionsMs.Length)
         {
             _selectedWindowMs = WindowOptionsMs[idx];
-            RenderChartAndTable();
+            RequestRender();
         }
     }
 

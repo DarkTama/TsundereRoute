@@ -27,7 +27,6 @@ public sealed partial class SettingsPage : Page
     private bool _isSyncingAutostart;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _wifiRefreshTimer;
     private CancellationTokenSource? _pageCts;
-    private MainWindow? _subscribedWindow;
     private readonly StartupRegistration _startup = StartupRegistration.ForCurrentProcess();
 
     public SettingsPage()
@@ -57,11 +56,7 @@ public sealed partial class SettingsPage : Page
         _services.SummaryStore.PropertyChanged += OnSummaryStorePropertyChanged;
 
         _pageCts = new CancellationTokenSource();
-        _subscribedWindow = _services.WindowManager.MainWindow;
-        if (_subscribedWindow is not null)
-        {
-            _subscribedWindow.VisibilityChanged += OnMainWindowVisibilityChanged;
-        }
+        _services.Activity.Changed += OnActivityChanged;
 
         ApplyLocalizedText();
         SyncAllControlsFromViewModel();
@@ -71,7 +66,7 @@ public sealed partial class SettingsPage : Page
         HoldFullscreenToggleSwitch.IsOn = _services.Notifications.HoldDuringFullscreen;
         AutoUpdateToggleSwitch.IsOn = _services.Updates.AutoCheck;
 
-        if (_subscribedWindow?.Visible ?? true)
+        if (_services.Activity.IsActive)
         {
             StartWifiRefreshTimer();
         }
@@ -209,10 +204,9 @@ public sealed partial class SettingsPage : Page
         base.OnNavigatedFrom(e);
 
         StopWifiRefreshTimer();
-        if (_subscribedWindow is not null)
+        if (_services is not null)
         {
-            _subscribedWindow.VisibilityChanged -= OnMainWindowVisibilityChanged;
-            _subscribedWindow = null;
+            _services.Activity.Changed -= OnActivityChanged;
         }
 
         _pageCts?.Cancel();
@@ -231,9 +225,9 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private void OnMainWindowVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args)
+    private void OnActivityChanged(object? sender, bool active)
     {
-        if (args.Visible)
+        if (active)
         {
             StartWifiRefreshTimer();
             _ = RefreshWifiNetworksAsync();
